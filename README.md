@@ -127,3 +127,25 @@ python experiment.py --enable-contacts
 `assets/h1_2/` 来自 Unitree 官方 `unitreerobotics/unitree_rl_gym` 仓库的 `resources/robots/h1_2`，固定提交：`276801e46c5d433564f24658bac64f254b7d2d4b`。
 
 模型及网格资产的权利和使用条件归原作者/权利人所有；分发或商用前请核对上游许可。
+
+## 8. 墙面开关场景（新增）
+
+前面的桌面场景文件保持不变，新增了以下文件：
+
+- `wall_switch_env.py`：H1_2、墙体、开关底座和可按压按钮的 Newton 环境类；
+- `switch_experiment.py`：复用 `robot_controller.py` 中的 MuJoCo IK 和 Newton PD，生成墙前随机可达目标并追踪；
+- `assets/switch/wall_switch.xml`：墙面开关的 MuJoCo 几何参考模型。
+
+运行墙面开关场景：
+
+```bash
+python switch_experiment.py
+```
+
+无界面 CPU 验证：
+
+```bash
+python switch_experiment.py --viewer null --device cpu --num-frames 600 --target-count 5 --target-hold 2.0
+```
+
+当前开关由墙体、底座和黑色按压按钮组成。按钮通过 X 方向滑动关节运动：弹出位置表示 `OFF`，按下位置表示 `ON`。环境类提供 `set_switch_state(True/False)`，下一步再把它接到机器人靠近、接触、按压和状态确认的控制状态机。
