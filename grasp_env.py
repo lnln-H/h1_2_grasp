@@ -32,7 +32,7 @@ class GraspSceneConfig:
     table_top_height: float = 0.92
     table_leg_size: float = 0.07
 
-    block_size: tuple[float, float, float] = (0.28, 0.16, 0.16)
+    block_size: tuple[float, float, float] = (0.14, 0.1, 0.1)
     block_xy: tuple[float, float] = (0.10, 0.0)
 
 

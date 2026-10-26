@@ -5,10 +5,13 @@
     <body name="wall" pos="0.42 0 1.45">
       <geom name="wall_panel" type="box" size="0.04 0.80 0.775" rgba="0.72 0.74 0.78 1"/>
       <body name="switch_plate" pos="-0.055 -0.20 -0.25">
-        <geom name="plate" type="box" size="0.0175 0.08 0.115" rgba="0.93 0.93 0.90 1"/>
-        <body name="switch_toggle" pos="-0.055 0 0">
-          <joint name="switch_press_joint" type="slide" axis="1 0 0" range="0 0.035" damping="0.5"/>
-          <geom name="toggle" type="box" size="0.05 0.0275 0.04" rgba="0.12 0.12 0.14 1"/>
+        <geom name="plate_left" type="box" pos="0 -0.055 0" size="0.0175 0.025 0.085" rgba="0.93 0.93 0.90 1"/>
+        <geom name="plate_right" type="box" pos="0 0.055 0" size="0.0175 0.025 0.085" rgba="0.93 0.93 0.90 1"/>
+        <geom name="plate_bottom" type="box" pos="0 0 -0.10" size="0.0175 0.055 0.015" rgba="0.93 0.93 0.90 1"/>
+        <geom name="plate_top" type="box" pos="0 0 0.10" size="0.0175 0.055 0.015" rgba="0.93 0.93 0.90 1"/>
+        <body name="switch_toggle" pos="-0.01 0 0">
+          <joint name="switch_rocker_joint" type="hinge" axis="0 1 0" range="-0.22 0.22" damping="0.5"/>
+          <geom name="toggle" type="box" size="0.02 0.0525 0.085" rgba="0.12 0.12 0.14 1"/>
         </body>
       </body>
     </body>

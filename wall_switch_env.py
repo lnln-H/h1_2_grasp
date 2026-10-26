@@ -33,8 +33,11 @@ class WallSwitchSceneConfig:
 
     switch_position: tuple[float, float, float] = (0.365, -0.20, 1.20)
     switch_plate_size: tuple[float, float, float] = (0.035, 0.16, 0.23)
-    switch_toggle_size: tuple[float, float, float] = (0.10, 0.055, 0.08)
-    switch_pressed_distance: float = 0.035
+    # 翘板开关绕 Y 轴转动：两个角度分别表示下端按下和上端按下。
+    # 黑色翘板嵌入白色凹槽，只保留少量前后方向的凸出。
+    switch_toggle_size: tuple[float, float, float] = (0.04, 0.105, 0.17)
+    switch_angle_off: float = -0.22
+    switch_angle_on: float = 0.22
     initial_switch_on: bool = False
 
 
@@ -105,7 +108,7 @@ class H12WallSwitchEnv:
         self.state_0 = self.model.state()
         self.state_1 = self.model.state()
         self.control = self.model.control()
-        # 滑动按钮只有一个 q 坐标，后续可通过 set_switch_state() 切换开/关。
+        # 翘板按钮只有一个转动 q 坐标，后续可通过 set_switch_state() 切换开/关。
         self.switch_q_index = int(self.model.joint_q_start.numpy()[self.switch_joint])
         self.switch_is_on = self.config.initial_switch_on
         self._set_switch_target(self.switch_is_on)
@@ -128,7 +131,7 @@ class H12WallSwitchEnv:
             self.viewer.camera.fov = 55.0
 
     def _add_wall_and_switch(self, builder: newton.ModelBuilder) -> int:
-        """加入墙体、开关底座和沿 X 方向滑动的按压按钮。"""
+        """加入墙体、开关底座和绕 Y 轴转动的翘板按钮。"""
 
         cfg = self.config
         wx, wy, wz = cfg.wall_center
@@ -145,19 +148,36 @@ class H12WallSwitchEnv:
 
         px, py, pz = cfg.switch_position
         bx, by, bz = cfg.switch_plate_size
-        builder.add_shape_box(
-            body=-1,
-            xform=_pose(px, py, pz),
-            hx=bx * 0.5,
-            hy=by * 0.5,
-            hz=bz * 0.5,
-            color=wp.vec3(0.93, 0.93, 0.90),
-            label="switch_plate",
-        )
+        # 白色部分用四条边组成框，中心留下凹槽。
+        cavity_y = by - 0.05
+        cavity_z = bz - 0.06
+        frame_y = (by - cavity_y) * 0.5
+        frame_z = (bz - cavity_z) * 0.5
+        frame_color = wp.vec3(0.93, 0.93, 0.90)
+        for y, label in ((py - (by - frame_y) * 0.5, "left"), (py + (by - frame_y) * 0.5, "right")):
+            builder.add_shape_box(
+                body=-1,
+                xform=_pose(px, y, pz),
+                hx=bx * 0.5,
+                hy=frame_y * 0.5,
+                hz=cavity_z * 0.5,
+                color=frame_color,
+                label=f"switch_plate_{label}",
+            )
+        for z, label in ((pz - (bz - frame_z) * 0.5, "bottom"), (pz + (bz - frame_z) * 0.5, "top")):
+            builder.add_shape_box(
+                body=-1,
+                xform=_pose(px, py, z),
+                hx=bx * 0.5,
+                hy=cavity_y * 0.5,
+                hz=frame_z * 0.5,
+                color=frame_color,
+                label=f"switch_plate_{label}",
+            )
 
         tx, ty, tz = cfg.switch_toggle_size
-        # 按钮是独立刚体，通过滑动关节沿墙面法向 X 方向按压。
-        # 使用 add_link()，避免 add_body() 自动附带 FREE 关节，确保按钮只有一个滑动自由度。
+        # 按钮是独立刚体，通过绕 Y 轴的转动关节形成上下两端不同的按压状态。
+        # 使用 add_link()，避免 add_body() 自动附带 FREE 关节。
         toggle_body = builder.add_link(label="switch_toggle")
         builder.add_shape_box(
             body=toggle_body,
@@ -168,29 +188,30 @@ class H12WallSwitchEnv:
             color=wp.vec3(0.10, 0.10, 0.12),
             label="switch_toggle",
         )
-        return builder.add_joint_prismatic(
+        return builder.add_joint_revolute(
             parent=-1,
             child=toggle_body,
-            parent_xform=_pose(px - 0.055, py, pz),
-            axis=newton.Axis.X,
-            target_pos=self.config.switch_pressed_distance if self.config.initial_switch_on else 0.0,
+            # 翘板中心位于凹槽内，只向机器人方向略微突出。
+            parent_xform=_pose(px - 0.010, py, pz),
+            axis=newton.Axis.Y,
+            target_pos=self.config.switch_angle_on if self.config.initial_switch_on else self.config.switch_angle_off,
             target_ke=2.0e3,
             target_kd=40.0,
-            limit_lower=0.0,
-            limit_upper=self.config.switch_pressed_distance,
-            label="switch_press_joint",
+            limit_lower=min(self.config.switch_angle_off, self.config.switch_angle_on),
+            limit_upper=max(self.config.switch_angle_off, self.config.switch_angle_on),
+            label="switch_rocker_joint",
         )
 
     def _set_switch_target(self, is_on: bool) -> None:
-        """设置按钮目标位置：按下为 ON，弹出为 OFF。"""
+        """设置翘板目标角度：上端/下端按下分别代表 ON/OFF。"""
 
-        target = self.config.switch_pressed_distance if is_on else 0.0
+        target = self.config.switch_angle_on if is_on else self.config.switch_angle_off
         target_q = self.control.joint_target_q.numpy()
         target_q[self.switch_q_index] = target
         self.control.joint_target_q.assign(target_q)
 
     def set_switch_state(self, is_on: bool) -> None:
-        """切换开关状态；当前按钮会沿 X 轴按下或弹回。"""
+        """切换开关状态；翘板会上端或下端转动到对应位置。"""
 
         self.switch_is_on = bool(is_on)
         self._set_switch_target(self.switch_is_on)

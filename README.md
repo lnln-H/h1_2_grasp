@@ -148,4 +148,4 @@ python switch_experiment.py
 python switch_experiment.py --viewer null --device cpu --num-frames 600 --target-count 5 --target-hold 2.0
 ```
 
-当前开关由墙体、底座和黑色按压按钮组成。按钮通过 X 方向滑动关节运动：弹出位置表示 `OFF`，按下位置表示 `ON`。环境类提供 `set_switch_state(True/False)`，下一步再把它接到机器人靠近、接触、按压和状态确认的控制状态机。
+当前开关由墙体、四边凹槽框和嵌入式黑色翘板按钮组成。按钮绕 Y 轴转动：上端按下和下端按下是两个不同的状态，分别对应 `ON/OFF`。环境类提供 `set_switch_state(True/False)`，下一步再把它接到机器人靠近、接触、按压和状态确认的控制状态机。
