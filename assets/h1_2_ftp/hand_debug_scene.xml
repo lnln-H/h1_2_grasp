@@ -1,0 +1,51 @@
+<mujoco model="h1_2_ftp_hand_debug">
+  <compiler angle="radian" autolimits="true" />
+  <option timestep="0.002" gravity="0 0 -9.81" integrator="implicitfast" />
+
+  <visual>
+    <global azimuth="135" elevation="-22" />
+    <headlight ambient="0.35 0.35 0.35" diffuse="0.8 0.8 0.8" specular="0.25 0.25 0.25" />
+  </visual>
+
+  <default>
+    <geom condim="4" friction="1.2 0.02 0.002" solref="0.004 1" solimp="0.95 0.99 0.001" />
+  </default>
+
+  <asset>
+    <model name="right_hand_model" file="right_hand.xml" />
+    <texture name="ground_tex" type="2d" builtin="checker" width="256" height="256"
+             rgb1="0.18 0.20 0.24" rgb2="0.26 0.29 0.34" />
+    <material name="ground_mat" texture="ground_tex" texrepeat="4 4" reflectance="0.08" />
+  </asset>
+
+  <worldbody>
+    <light pos="0 -1 2" dir="0 0 -1" directional="true" />
+    <geom name="ground" type="plane" size="2 2 0.05" material="ground_mat" />
+
+    <body name="table" pos="0 0 0.72">
+      <geom name="table_top" type="box" size="0.45 0.35 0.03" rgba="0.55 0.34 0.16 1" />
+    </body>
+
+    <!-- 工具运行时固定此 freejoint 的目标值，只让手指参与动力学。 -->
+    <body name="hand_mount" pos="-0.08 0 1.02" quat="0.70710678 0 0.70710678 0">
+      <freejoint name="hand_freejoint" />
+      <attach model="right_hand_model" body="right_base_link" prefix="" />
+    </body>
+
+    <!-- 75 x 160 x 70 mm，与当前抓取实验保持一致。 -->
+    <body name="debug_block" pos="0.08 0 0.785">
+      <freejoint name="block_freejoint" />
+      <geom name="block_collision" type="box" size="0.0375 0.08 0.035"
+            mass="0.15" rgba="0.92 0.22 0.08 1" />
+    </body>
+  </worldbody>
+
+  <!-- 用户在姿态调节器中示教的预抓取姿态。qpos 顺序：手 freejoint、
+       12 个手指关节、物块 freejoint。 -->
+  <keyframe>
+    <key name="tuned_pregrasp"
+         qpos="0.195 0.132 0.844 -0.25887209 0.24781612 -0.64558305 0.67438486
+               0.253 0 0 0 0 0 0 0 0 0 0 0
+               0.080 0 0.785 1 0 0 0" />
+  </keyframe>
+</mujoco>

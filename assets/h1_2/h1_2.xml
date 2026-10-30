@@ -44,6 +44,9 @@
     <mesh name="link21_L" file="link21_L.STL"/>
     <mesh name="link22_L" file="link22_L.STL"/>
     <mesh name="R_hand_base_link" file="R_hand_base_link.STL"/>
+    <!-- D345I 相机支架：由用户提供的 STL 配件，固定在左右手腕上。 -->
+    <mesh name="left_d345i_support" file="camera_supports/left_d345i_support.stl"/>
+    <mesh name="right_d345i_support" file="camera_supports/right_d345i_support.stl"/>
     <mesh name="link11_R" file="link11_R.STL"/>
     <mesh name="link12_R" file="link12_R.STL"/>
     <mesh name="link13_R" file="link13_R.STL"/>
@@ -176,6 +179,11 @@
                       <inertial pos="0.0770303 -0.00131441 -0.00068617" quat="0.499919 0.510625 0.506813 0.482165" mass="0.26543" diaginertia="0.000854397 0.000723298 0.00022115"/>
                       <joint name="left_wrist_yaw_joint" pos="0 0 0" axis="0 0 1" range="-1.27 1.27" actuatorfrcrange="-19 19"/>
                       <geom type="mesh" contype="0" conaffinity="0" group="1" density="0" rgba="0.1 0.1 0.1 1" mesh="wrist_yaw_link"/>
+                      <!-- 左手腕相机支架；当前只加载支架外观，不包含相机传感器本体。 -->
+                      <body name="left_camera_support" pos="0.015 0 0.0425">
+                        <geom name="left_camera_support_visual" type="mesh" mesh="left_d345i_support"
+                              density="0" contype="0" conaffinity="0" group="2" rgba="0.12 0.62 0.82 1"/>
+                      </body>
                       <geom pos="0.054 0 0" quat="0.707107 0 0 0.707107" type="mesh" contype="0" conaffinity="0" group="1" density="0" rgba="0.1 0.1 0.1 1" mesh="L_hand_base_link"/>
                       <geom pos="0.054 0 0" quat="0.707107 0 0 0.707107" type="mesh" rgba="0.1 0.1 0.1 1" mesh="L_hand_base_link"/>
                       <body name="L_thumb_proximal_base" pos="0.1231 -0.01696 0.02045" quat="-2.59735e-06 0.707107 0 0.707107">
@@ -291,6 +299,11 @@
                       <inertial pos="0.0770303 0.0013013 -0.000699011" quat="0.482149 0.506915 0.510629 0.499827" mass="0.26543" diaginertia="0.00085381 0.000722728 0.000221145"/>
                       <joint name="right_wrist_yaw_joint" pos="0 0 0" axis="0 0 1" range="-1.27 1.27" actuatorfrcrange="-19 19"/>
                       <geom type="mesh" contype="0" conaffinity="0" group="1" density="0" rgba="0.1 0.1 0.1 1" mesh="wrist_yaw_link"/>
+                      <!-- 右手腕相机支架；当前只加载支架外观，不包含相机传感器本体。 -->
+                      <body name="right_camera_support" pos="0.015 0 0.0425">
+                        <geom name="right_camera_support_visual" type="mesh" mesh="right_d345i_support"
+                              density="0" contype="0" conaffinity="0" group="2" rgba="0.95 0.48 0.12 1"/>
+                      </body>
                       <geom pos="0.054 0 0" quat="0 0.707107 -0.707107 0" type="mesh" contype="0" conaffinity="0" group="1" density="0" rgba="0.1 0.1 0.1 1" mesh="R_hand_base_link"/>
                       <geom pos="0.054 0 0" quat="0 0.707107 -0.707107 0" type="mesh" rgba="0.1 0.1 0.1 1" mesh="R_hand_base_link"/>
                       <body name="R_thumb_proximal_base" pos="0.1231 0.01696 0.02045" quat="-0.707107 -2.59735e-06 -0.707107 0">

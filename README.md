@@ -149,3 +149,65 @@ python switch_experiment.py --viewer null --device cpu --num-frames 600 --target
 ```
 
 当前开关由墙体、四边凹槽框和嵌入式黑色翘板按钮组成。按钮绕 Y 轴转动：上端按下和下端按下是两个不同的状态，分别对应 `ON/OFF`。环境类提供 `set_switch_state(True/False)`，下一步再把它接到机器人靠近、接触、按压和状态确认的控制状态机。
+
+## 9. 统一 H1_2 模型来源
+
+机器人本体与 FTP 灵巧手已经拆分：`assets/h1_2_ftp/h1_2_robot.xml` 通过 MuJoCo `attach` 在左右腕部挂接 `ftp_hands.xml` 中的对应手模型，编译后的刚体和关节名称保持不变。`robot_controller.py` 的 MuJoCo IK 使用这个模块化模型。由于 Newton 1.8 的 MJCF 导入器尚不展开 `attach`，两个 Newton 环境暂时读取保留的扁平兼容文件 `scene_h1_2_with_FTP_hand.xml`，避免动力学模型静默漏掉手指。
+
+可直接在 MuJoCo 中打开 `assets/h1_2_ftp/scene.xml`。该场景在组合后的机器人之外增加了地面、固定桌子和一个质量为 0.15 kg 的动态抓取物块。桌面顶面高度、物块尺寸和位置与 `GraspSceneConfig` 的默认值一致。
+
+## 10. 随机物块抓取基线（新增）
+
+新增 `grasp_perception.py` 和 `grasp_experiment.py`。当前识别器 `GroundTruthObjectPose` 用仿真真值模拟唯一目标识别，接口输出物块位姿；以后可替换为 FoundationPose 或 DexGrasp 的推理接口。抓取实验随机放置较小物块，依次执行预抓取、接近、闭合手指和抬升，并用物块高度是否上升判断是否抓住。
+
+正式实验不再使用拇指/中指双目标点联合 IK，也不再叠加掌根退让、向身体偏移或强制掌心朝下等旧目标。预抓取位置直接使用调节器保存的掌心相对物块平移 `[-0.00411561, 0.02353112, 0.04673176] m`，并根据物块实时偏航转换到世界坐标。右臂用三组确定性初值求解该位置，选择关节限位余量最大的分支；示教完整旋转超出整机腕部限位，因此掌心方向采用该位置下的可执行 IK 方向。
+
+到达示教预抓取位置后，手掌保持方向不变并竖直下降 10 mm，再用 3 秒 smoothstep 缓慢闭合手指。Viewer 会显示 `grasp/tcp_target_error_m` 和 `grasp/max_joint_error_deg`，用于判断当前等待原因。
+
+左右臂控制器每个周期都使用 Newton 逆动力学计算并叠加 `g(q)` 重力补偿，输出力矩按 MJCF 中各关节的 `actuatorfrcrange` 限幅。右臂执行抓取；左臂保持初始姿态并持续补偿自身重力。物块位于经过批量 IK 验证的右臂可达区域。
+
+抓取任务使用直接关节阻抗加重力前馈，不启用质量矩阵惯量解耦。当前 FTP 腕部惯量较小，启用惯量解耦会把腕滚转的 PD 力矩缩得过小，导致预抓取长期无法到位；墙面开关实验仍可保留原控制器默认设置。
+
+合指阶段右臂始终保持抓取关节目标，手指从示教预张手型（拇指根部 0.253 rad）缓慢插值到闭合手型。物块在整个抓取实验中都是受重力和桌面支撑的动态刚体，程序不会直接改写物块位姿，也不会把它绑定到手掌。接触门控根据物块局部接触坐标识别 `±X/±Y` 平面；只有拇指接触局部 `-X` 面，食指、中指、无名指和小指全部接触严格正对的 `+X` 面，且五指接触连续保持 10 帧、腕部变化不超过 5°时才允许抬升。反向的 `+X/-X` 组合、顶面、底面、相邻面以及同一根手指的多个碰撞点都不能代替该条件。抬升途中若连续 8 帧失去任一手指接触或严格对立面关系，手臂会停止抬升并回到抓取位重新夹持。
+
+持物动力学实测约有 30 mm 的稳态跟踪差，因此抬升命令设为 130 mm，成功门限仍为物块实际升高至少 80 mm。到达门限前状态机会持续保持抬升目标，不再因为固定时长结束而提前报告失败。Viewer 中的 `grasp/lift_height_m` 显示实际抬升高度。
+
+运行：
+
+```bash
+python grasp_experiment.py
+```
+
+有可用 CUDA 设备时也可显式添加 `--device cuda:0`。
+
+可以通过 `--block-yaw-range-deg` 修改物块随机朝向范围。例如：
+
+```bash
+python grasp_experiment.py --block-yaw-range-deg 15
+```
+
+CPU 调试时可用 `--sim-substeps 2` 降低每帧接触求解开销；正式抓取建议保留默认的 8 个子步并使用 GPU。
+
+实验默认开启接触，GPU 上运行更合适。`grasp_perception.py` 是感知替换点，`robot_controller.py` 和 Newton 环境不需要因为接入视觉模型而重写。
+
+## 11. 独立手—物块姿态调试工具
+
+`assets/h1_2_ftp/right_hand.xml` 从 FTP 原始模型中只抽取右手子树；`assets/h1_2_ftp/hand_debug_scene.xml` 只包含独立右手、带 freejoint 的动态物块、桌子和地面。它们用于先调手型和相对位姿，再把结果带回整机抓取实验。
+
+启动图形调试器：
+
+```bash
+python tools/mujoco_pose_tuner.py
+```
+
+控制窗口可以调整手基座和物块的 XYZ/RPY，以及所有手指关节；MuJoCo Viewer 同步显示结果。“暂停编辑”状态直接预览运动学姿态；点击“运行物理”后，工具固定手基座并用 PD 驱动手指，物块仍受重力、碰撞和摩擦影响。可在闭合手指后提高 `hand Z`，通过接触点数量和物块中心高度检查是否真正抓牢。姿态可以保存为 JSON 或再次载入。
+
+当前示教的预抓取姿态保存在 `hand_debug_pregrasp.json`，并写入调试场景的 `tuned_pregrasp` keyframe；默认启动工具时会自动加载。保存新姿态时，JSON 会自动记录 `hand_base` 和 `right_palm_force_sensor` 相对物块的位姿，不需要再从截图手工相减。该独立手姿态超出当前 H1_2 右腕完整 6D 可达范围，因此整机执行前必须经过 retargeting 投影，不能直接作为右臂关节目标。
+
+也可以导入其他带“手 freejoint”和“物块 freejoint”的 MJCF：
+
+```bash
+python tools/mujoco_pose_tuner.py path/to/scene.xml \
+  --hand-freejoint hand_freejoint \
+  --object-freejoint block_freejoint
+```

@@ -18,8 +18,11 @@ from newton import JointTargetMode
 
 
 PROJECT_DIR = Path(__file__).resolve().parent
-H12_URDF_PATH = PROJECT_DIR / "assets" / "h1_2" / "h1_2.urdf"
-H12_MJCF_PATH = PROJECT_DIR / "assets" / "h1_2" / "h1_2.xml"
+# 开关场景必须和抓取场景使用同一套 FTP 灵巧手 MJCF；旧的
+# assets/h1_2/h1_2.xml 不包含 FTP 手的掌心刚体和手指关节，
+# 会导致 IK/控制器查找刚体失败或场景加载成旧手模型。
+H12_MJCF_PATH = PROJECT_DIR / "assets" / "h1_2_ftp" / "h1_2_robot.xml"
+H12_NEWTON_MJCF_PATH = PROJECT_DIR / "assets" / "h1_2_ftp" / "scene_h1_2_with_FTP_hand.xml"
 SWITCH_ASSET_PATH = PROJECT_DIR / "assets" / "switch" / "wall_switch.xml"
 
 
@@ -57,16 +60,18 @@ class H12WallSwitchEnv:
         enable_contacts: bool = False,
         sim_substeps: int = 8,
     ) -> None:
-        if not H12_URDF_PATH.is_file():
-            raise FileNotFoundError(f"找不到 H1_2 URDF：{H12_URDF_PATH}")
+        if sim_substeps < 1:
+            raise ValueError("sim_substeps 必须至少为 1")
+        if not H12_NEWTON_MJCF_PATH.is_file():
+            raise FileNotFoundError(f"找不到 H1_2 Newton 兼容 MJCF：{H12_NEWTON_MJCF_PATH}")
 
         self.viewer = viewer
         self.config = config or WallSwitchSceneConfig()
         self.enable_contacts = enable_contacts
-        self.fps = 60
+        self.fps = 50
         self.frame_dt = 1.0 / self.fps
         self.sim_substeps = sim_substeps
-        self.sim_dt = self.frame_dt / sim_substeps
+        self.sim_dt = self.frame_dt / self.sim_substeps
         self.sim_time = 0.0
 
         builder = newton.ModelBuilder()
@@ -77,10 +82,12 @@ class H12WallSwitchEnv:
         builder.default_shape_cfg.mu = 0.8
 
         # 固定基座只用于先验证手臂到达；后续接入站立控制器时再改成浮动基座。
-        builder.add_urdf(
-            H12_URDF_PATH,
+        # Newton 和 MuJoCo IK 共用同一个 MJCF，只需维护一套机器人模型。
+        builder.add_mjcf(
+            str(H12_NEWTON_MJCF_PATH),
             xform=_pose(*self.config.robot_position),
             floating=False,
+            override_root_xform=True,
             enable_self_collisions=False,
             collapse_fixed_joints=True,
             parse_visuals_as_colliders=False,
@@ -94,7 +101,9 @@ class H12WallSwitchEnv:
                 builder.joint_target_kd[dof] = 0.0
                 builder.joint_target_mode[dof] = int(JointTargetMode.EFFORT)
             else:
-                is_finger = joint_name.startswith(("L_", "R_"))
+                is_finger = joint_name.startswith(("L_", "R_", "left_", "right_")) and any(
+                    finger in joint_name for finger in ("thumb_", "index_", "middle_", "ring_", "little_")
+                )
                 builder.joint_target_ke[dof] = 10.0 if is_finger else 60.0
                 builder.joint_target_kd[dof] = 1.0 if is_finger else 5.0
                 builder.joint_target_mode[dof] = int(JointTargetMode.POSITION)

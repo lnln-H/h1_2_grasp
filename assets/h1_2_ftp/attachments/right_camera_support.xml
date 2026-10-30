@@ -1,0 +1,6 @@
+<mujocoinclude>
+  <body name="right_camera_support" pos="0.015 0 0.0425">
+    <geom name="right_camera_support_visual" type="mesh" mesh="right_d345i_support"
+          density="0" contype="0" conaffinity="0" group="2" rgba="0.95 0.48 0.12 1"/>
+  </body>
+</mujocoinclude>

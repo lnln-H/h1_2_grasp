@@ -1,0 +1,13 @@
+<mujoco model="h1_2_ftp_right_hand">
+  <!--
+    独立右手模型。几何、惯量和关节仍以 ftp_hands.xml 为唯一数据源，
+    这里只抽取其 right base_link 子树，避免复制后两份模型逐渐不一致。
+  -->
+  <compiler angle="radian" autolimits="true" fusestatic="false" />
+  <asset>
+    <model name="ftp_hands_source" file="ftp_hands.xml" />
+  </asset>
+  <worldbody>
+    <attach model="ftp_hands_source" body="base_link" prefix="right_" />
+  </worldbody>
+</mujoco>
