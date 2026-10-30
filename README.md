@@ -1,151 +1,90 @@
-# H1_2：MuJoCo 逆运动学 + Newton 动力学仿真
+# H1_2 与 Inspire Hand 抓取调试
 
-本项目按照“环境类、控制器类、实验入口”拆成三个 Python 文件：
+本项目提供 MuJoCo 手部抓取姿态编辑器，以及复用相同双手模型的完整 H1_2。每只 Inspire Hand 有 6 个主动关节、6 个传动从动关节；传动、限位和执行器直接定义在手部 XML 中。
 
-| 文件 | 职责 |
-|---|---|
-| `grasp_env.py` | 在 Newton 中创建 H1_2、桌子、长方体、地面和 MuJoCo 动力学求解器 |
-| `robot_controller.py` | 用 MuJoCo 求右臂 IK；用 Newton 的低刚度 PD、重力补偿和力矩限幅跟踪关节目标 |
-| `experiment.py` | 导入前两个模块，生成随机目标、运行仿真、显示误差并写出 CSV |
-
-这里的流程严格是：
-
-```text
-随机末端目标
-    ↓
-MuJoCo 模型 + 雅可比阻尼最小二乘 IK
-    ↓  右臂 7 个关节角
-Newton 环境 + PD/重力补偿控制
-    ↓
-Newton MuJoCo 动力学求解器推进仿真
-    ↓
-测量右手 TCP 误差并保存 CSV
-```
-
-也就是说，逆运动学不是用 Newton 的 `IKSolver` 求的。`MuJoCoRightArmIK` 独立载入 H1_2 的 MJCF，调用 `mujoco.mj_forward` 和 `mujoco.mj_jac` 做 IK；求出的七个右臂关节角再交给 Newton 控制器和 Newton 场景。
-
-## 1. 安装
-
-建议使用 Linux 和 Python 3.11/3.12：
+## 安装与手部调试
 
 ```bash
-cd newton_h1_2_scene
-python3 -m venv .venv
-source .venv/bin/activate
-python -m pip install --upgrade pip
-python -m pip install -r requirements.txt
+uv sync --python 3.12
+uv run python hand_grasp_editor.py
+# 左手
+uv run python hand_grasp_editor.py --hand left
 ```
 
-`newton[examples]` 会安装 Newton、Warp、MuJoCo 及可视化依赖。
+uv 创建 `.venv/`，依赖版本由 `uv.lock` 锁定。手部工具在 CPU 上运行，默认仅安装 MuJoCo、NumPy 和 GLFW，不需要 Newton 或 GPU。
 
-## 2. 运行
+场景包含一只手、地面和 **10 × 5 × 5 cm、100 g** 的动态物块，初始为静态编辑模式。
 
-有图形界面的默认实验：
+| 操作 | 功能 |
+| --- | --- |
+| 左键拖手掌 | 平移整手 |
+| Shift + 左键拖手 | 旋转整手 |
+| 左键拖手指 | 使用含传动关系的 IK 调整该手指 |
+| 右侧滑条 | 手掌 6D 位姿与 6 个主动关节 |
+| 右键 / 中键拖动，滚轮 | 旋转 / 平移视角，缩放 |
+| 空格 | 切换静态编辑与动力学 |
+| S / L / R | 保存姿态 / 加载 / 重置 |
+
+窗口跨显示器移动时会更新字体 DPI，支持 100%、150%、200% 等缩放。姿态默认保存至 `grasp_poses/<hand>.json`。完整操作、传动比例和格式见 [手部工具文档](docs/hand_grasp.md)。
+
+## 共享的手部模型
+
+| 文件 | 内容 |
+| --- | --- |
+| `assets/h1_2/split/right_hand.xml`、`left_hand.xml` | 共享手部：局部坐标几何、惯量、碰撞、6 条传动约束及 6 个位置驱动器 |
+| `assets/h1_2/h1_2.xml` | 完整 H1_2，通过 MuJoCo `asset/model` 和 `attach` 装配上述双手 |
+| `assets/h1_2/scene.xml` | 完整机器人与地面的默认 MuJoCo 场景 |
+| `assets/hand_grasp/right_scene.xml`、`left_scene.xml` | 通过同一机制将单手装配到可拖拽的 mocap 支架，并添加物块 |
+| `assets/h1_2/split/h1_2_without_hands.xml`、`.urdf` | 27 个身体关节的无手机器人 |
+| `hand_grasp.py` | 场景状态、传动读取、手指 IK、接触与 JSON 姿态读写 |
+| `hand_grasp_editor.py` | GLFW 交互窗口与 DPI 字体更新 |
+
+完整机器人保留 **51 个物理关节、39 个主动关节、12 条手部传动约束**，以及浮动基座。双臂和腕关节名称保持不变。手掌惯量与腕部惯量分别定义，避免重复计算。
+
+手部 XML 是手模型的维护入口。修改后重新加载即可；已移除一次性的拆分、场景生成脚本和重复展开的手部配置。完整 URDF 保留相同的 mimic 关系，并对齐拇指屈曲限位；MuJoCo 使用 XML 来执行传动约束。
+
+查看完整机器人（macOS）：
 
 ```bash
-python experiment.py
+uv run mjpython -m mujoco.viewer --mjcf assets/h1_2/scene.xml
 ```
 
-默认参数为 5 个随机点、每点 2 秒、600 帧。画面中：
+Linux/Windows 使用 `uv run python -m mujoco.viewer --mjcf assets/h1_2/scene.xml`。独立抓取编辑器在 macOS 上仍直接使用 `python`。完整机器人保留浮动基座，未加入站立或平衡控制器。
 
-- 绿色：全部目标点；
-- 红色：当前目标；
-- 蓝色：右手 TCP；
-- 黄色线：当前末端位置误差。
+`h1_2_12dof.*` 和 `h1_2_simplified.urdf` 保留为历史简化模型；默认场景使用修正后的完整 `h1_2.xml`。模型坐标、安装变换及来源见 [模型说明](assets/h1_2/README.md)。
 
-无界面 CPU 验证：
+## 验证
 
 ```bash
-python experiment.py \
-  --viewer null \
-  --device cpu \
-  --num-frames 600 \
-  --target-count 5 \
-  --target-hold 2.0 \
-  --metrics-path tracking_results.csv \
-  --quiet
+uv run python hand_grasp_editor.py --headless
+uv run python hand_grasp_editor.py --hand left --headless --frames 600
+uv run python -m unittest discover -s tests -v
+# 需要图形桌面
+HAND_GRASP_GUI_TEST=1 uv run python -m unittest discover -s tests -v
 ```
 
-若机器没有 NVIDIA GPU，启动时可能出现一行 `no CUDA-capable device`，随后指定 `--device cpu` 仍可正常运行。
+检查包括整机与单手模型一致性、传动约束、整机内部传动动力学、手指 IK、碰撞、姿态往返、相机控制及字体 DPI 切换。编辑模式允许穿透；动力学使用凸包碰撞近似和限力驱动器，手部自碰撞关闭，稳定抓取仍需通过接触与抬升验证。
 
-## 3. 控制方法
+## 原有 Newton 实验
 
-右臂控制关节为肩部 3 个、肘部 2 个、腕部 2 个，共 7 自由度。
-
-1. 在 H1_2 右手可达空间中随机采样世界坐标目标；
-2. MuJoCo 用 TCP 位置误差和位置雅可比迭代求解，阻尼最小二乘公式为 `dq = Jᵀ (J Jᵀ + λ²I)⁻¹ dx`；
-3. 对关节角做限位，只接受 IK 误差不超过 2 mm 的目标；
-4. Newton 中用 smoothstep 平滑插值关节目标；
-5. `ControllerJointImpedance` 以 `Kp=25`、`Kd=10` 做低刚度 PD，并启用重力补偿和惯量解耦；
-6. 肩、肘、腕分别做力矩限幅，防止低惯量腕关节数值发散；
-7. 后 25% 时间作为稳定段，统计末端 RMS、最终误差和最大误差。
-
-机器人基座目前固定。这让实验先专注于“抓取前的手臂到达”，避免尚未加入全身站立控制器时机器人摔倒。外观上机器人仍站在桌旁。
-
-## 4. 已验证结果
-
-项目中的 `mujoco_newton_tracking_example.csv` 是在 CPU、随机种子 7、5 个目标、每目标 2 秒条件下的实际运行结果：
-
-- 5/5 个随机目标均由 MuJoCo IK 成功求解；
-- MuJoCo IK 误差为 0.91–1.71 mm；
-- Newton 仿真中的最终 TCP 误差为 1.7–3.8 mm；
-- 稳定段 RMS 为 3.5–9.7 mm。
-
-这些数字不是写死的示例值，而是运行 `experiment.py` 后生成的。
-
-## 5. 接触和后续抓取
-
-当前默认关闭碰撞接触，桌上物块设置为运动学刚体。这是为了先独立验证老师要求的 IK 和手臂控制精度。
-
-可用下面的参数启用桌面、物块和机器人接触，同时让物块成为动态刚体：
+桌面和墙面开关实验保留，需要在支持 Newton 的系统上安装可选依赖：
 
 ```bash
-python experiment.py --enable-contacts
+uv sync --extra newton
+uv run --extra newton python grasp_experiment.py
+uv run --extra newton python switch_experiment.py
 ```
 
-当前版本还没有执行“闭合手指并抬起物块”的完整抓取。下一步可以直接复用现有环境、IK 和控制器，把随机单点改为四阶段状态机：
-
-1. `pre_grasp`：到物块侧前方或上方；
-2. `grasp`：移动到物块抓取位姿；
-3. `close`：闭合手指并检查接触；
-4. `lift`：向上抬升并检查物块是否跟随。
-
-正式抓取时还应加入手掌姿态 IK、手指控制和简化碰撞代理。
-
-## 6. 修改场景
-
-在 `grasp_env.py` 的 `GraspSceneConfig` 中修改：
-
-- `robot_position`：机器人基座位置；
-- `table_center`、`table_size`、`table_top_height`：桌子；
-- `block_size`、`block_xy`：物块。
-
-坐标系为右手系、Z 轴向上，单位采用 SI 制。
-
-## 7. 模型来源
-
-`assets/h1_2/` 来自 Unitree 官方 `unitreerobotics/unitree_rl_gym` 仓库的 `resources/robots/h1_2`，固定提交：`276801e46c5d433564f24658bac64f254b7d2d4b`。
-
-模型及网格资产的权利和使用条件归原作者/权利人所有；分发或商用前请核对上游许可。
-
-## 8. 墙面开关场景（新增）
-
-前面的桌面场景文件保持不变，新增了以下文件：
-
-- `wall_switch_env.py`：H1_2、墙体、开关底座和可按压按钮的 Newton 环境类；
-- `switch_experiment.py`：复用 `robot_controller.py` 中的 MuJoCo IK 和 Newton PD，生成墙前随机可达目标并追踪；
-- `assets/switch/wall_switch.xml`：墙面开关的 MuJoCo 几何参考模型。
-
-运行墙面开关场景：
+无界面桌面跟踪：
 
 ```bash
-python switch_experiment.py
+uv run --extra newton python grasp_experiment.py \
+  --viewer null --device cpu --num-frames 600 \
+  --target-count 5 --target-hold 2.0 --metrics-path tracking_results.csv
 ```
 
-无界面 CPU 验证：
+`grasp_env.py` 与 `wall_switch_env.py` 创建 Newton 场景，`robot_controller.py` 使用 MuJoCo 雅可比求右臂 7 关节 IK，再由 Newton 阻抗控制器跟踪。默认固定机器人基座、关闭接触；`--enable-contacts` 启用场景接触。它们尚未实现完整的闭手抬升状态机。
 
-```bash
-python switch_experiment.py --viewer null --device cpu --num-frames 600 --target-count 5 --target-hold 2.0
-```
+`mujoco_newton_tracking_example.csv` 为此前版本保存的 CPU 跟踪结果，不代表本次共享手部模型的重新测量；本次验证聚焦 MuJoCo 模型和编辑器。原 `requirements.txt` 保留 Newton 安装方式。
 
-当前开关由墙体、四边凹槽框和嵌入式黑色翘板按钮组成。按钮绕 Y 轴转动：上端按下和下端按下是两个不同的状态，分别对应 `ON/OFF`。环境类提供 `set_switch_state(True/False)`，下一步再把它接到机器人靠近、接触、按压和状态确认的控制状态机。
+资产来自 Unitree 官方仓库，具体提交和本地模型修正见 [资产来源](assets/ASSET_SOURCE.md)。

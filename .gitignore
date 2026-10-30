@@ -1,4 +1,6 @@
 .venv/
+.uv-cache/
+grasp_poses/
 __pycache__/
 *.py[cod]
 .pytest_cache/

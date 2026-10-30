@@ -1,11 +1,16 @@
 [project]
 name = "newton-h1-2-table-scene"
 version = "0.1.0"
-description = "Unitree H1_2 table manipulation scene for Newton"
+description = "Unitree H1_2 MuJoCo hand grasp editor and Newton manipulation scenes"
 requires-python = ">=3.10,<3.14"
 dependencies = [
-    "newton[examples]>=1.7,<1.9",
+    "mujoco>=3.3,<4",
+    "numpy>=1.26",
+    "glfw>=2.8",
 ]
+
+[project.optional-dependencies]
+newton = ["newton[examples]>=1.7,<1.9"]
 
 [tool.ruff]
 line-length = 120

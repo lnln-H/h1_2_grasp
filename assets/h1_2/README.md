@@ -1,79 +1,39 @@
-# Unitree H1 Description (URDF & MJCF)
+# Unitree H1_2 与共享 Inspire Hand 模型
 
-## Overview
+`h1_2.xml` 是完整机器人入口，`scene.xml` 添加地面、灯光和相机。它们通过 MuJoCo 子模型装配复用 `split/left_hand.xml`、`split/right_hand.xml`，与独立抓取编辑器使用完全相同的手模型。
 
-This package includes a streamlined robot description (URDF & MJCF) for the [Unitree H1](https://www.unitree.com/h1/), developed by [Unitree Robotics](https://www.unitree.com/).
+## 关节与传动
 
-<p align="center">
-  <img src="h1_5.png" width="500"/>
-</p>
+- 身体：27 个主动关节，双腿 12、腰部 1、双臂（含腕）14。
+- 每只手：12 个物理关节，6 个主动、6 个从动。
+- 完整模型：51 个物理关节、39 个主动关节、12 条传动等式，另有浮动基座。
+- 四指的 intermediate 按 proximal 的 1 倍随动；拇指 intermediate/distal 按 proximal_pitch 的 1.6/2.4 倍随动。
+- 拇指屈曲主动范围为 `0～0.5 rad`，同时满足从动关节限位；四指为 `0～1.7 rad`，拇指旋转为 `-0.1～1.3 rad`。
 
-Unitree H1 have 51 DOFs:
+比例来自原始 URDF mimic 定义。MuJoCo 通过手部 XML 中的 `equality/joint` 实现传动，仅主动关节具有位置驱动器。URDF 作为等价描述保留，MuJoCo 的 URDF 导入器不执行 mimic。
 
-```text
-root [⚓] => /pelvis/
-    left_hip_yaw_joint [⚙+Z] => /left_hip_yaw_link/
-        left_hip_pitch_joint [⚙+Y] => /left_hip_pitch_link/
-            left_hip_roll_joint [⚙+X] => /left_hip_roll_link/
-                left_knee_joint [⚙+Y] => /left_knee_link/
-                    left_ankle_pitch_joint [⚙+Y] => /left_ankle_pitch_link/
-                        left_ankle_roll_joint [⚙+X] => /left_ankle_roll_link/
-    right_hip_yaw_joint [⚙+Z] => /right_hip_yaw_link/
-        right_hip_pitch_joint [⚙+Y] => /right_hip_pitch_link/
-            right_hip_roll_joint [⚙+X] => /right_hip_roll_link/
-                right_knee_joint [⚙+Y] => /right_knee_link/
-                    right_ankle_pitch_joint [⚙+Y] => /right_ankle_pitch_link/
-                        right_ankle_roll_joint [⚙+X] => /right_ankle_roll_link/
-    torso_joint [⚙+Z] => /torso_link/
-        left_shoulder_pitch_joint [⚙+Y] => /left_shoulder_pitch_link/
-            left_shoulder_roll_joint [⚙+X] => /left_shoulder_roll_link/
-                left_shoulder_yaw_joint [⚙+Z] => /left_shoulder_yaw_link/
-                    left_elbow_pitch_joint [⚙+Y] => /left_elbow_pitch_link/
-                        left_elbow_roll_joint [⚙+X] => /left_elbow_roll_link/
-                            left_wrist_pitch_joint [⚙+Y] => /left_wrist_pitch_link/
-                                left_wrist_yaw_joint [⚙+Z] => /left_wrist_yaw_link/
-                                    L_base_link_joint [⚓] => /L_hand_base_link/
-                                        L_thumb_proximal_yaw_joint [⚙+Z] => /L_thumb_proximal_base/
-                                            L_thumb_proximal_pitch_joint [⚙-Z] => /L_thumb_proximal/
-                                                L_thumb_intermediate_joint [⚙-Z] => /L_thumb_intermediate/
-                                                    L_thumb_distal_joint [⚙-Z] => /L_thumb_distal/
-                                        L_index_proximal_joint [⚙-Z] => /L_index_proximal/
-                                            L_index_intermediate_joint [⚙-Z] => /L_index_intermediate/
-                                        L_middle_proximal_joint [⚙-Z] => /L_middle_proximal/
-                                            L_middle_intermediate_joint [⚙-Z] => /L_middle_intermediate/
-                                        L_ring_proximal_joint [⚙-Z] => /L_ring_proximal/
-                                            L_ring_intermediate_joint [⚙-Z] => /L_ring_intermediate/
-                                        L_pinky_proximal_joint [⚙-Z] => /L_pinky_proximal/
-                                            L_pinky_intermediate_joint [⚙-Z] => /L_pinky_intermediate/
-        right_shoulder_pitch_joint [⚙+Y] => /right_shoulder_pitch_link/
-            right_shoulder_roll_joint [⚙+X] => /right_shoulder_roll_link/
-                right_shoulder_yaw_joint [⚙+Z] => /right_shoulder_yaw_link/
-                    right_elbow_pitch_joint [⚙+Y] => /right_elbow_pitch_link/
-                        right_elbow_roll_joint [⚙+X] => /right_elbow_roll_link/
-                            right_wrist_pitch_joint [⚙+Y] => /right_wrist_pitch_link/
-                                right_wrist_yaw_joint [⚙+Z] => /right_wrist_yaw_link/
-                                    R_base_link_joint [⚓] => /R_hand_base_link/
-                                        R_thumb_proximal_yaw_joint [⚙-Z] => /R_thumb_proximal_base/
-                                            R_thumb_proximal_pitch_joint [⚙+Z] => /R_thumb_proximal/
-                                                R_thumb_intermediate_joint [⚙+Z] => /R_thumb_intermediate/
-                                                    R_thumb_distal_joint [⚙+Z] => /R_thumb_distal/
-                                        R_index_proximal_joint [⚙+Z] => /R_index_proximal/
-                                            R_index_intermediate_joint [⚙+Z] => /R_index_intermediate/
-                                        R_middle_proximal_joint [⚙+Z] => /R_middle_proximal/
-                                            R_middle_intermediate_joint [⚙+Z] => /R_middle_intermediate/
-                                        R_ring_proximal_joint [⚙+Z] => /R_ring_proximal/
-                                            R_ring_intermediate_joint [⚙+Z] => /R_ring_intermediate/
-                                        R_pinky_proximal_joint [⚙+Z] => /R_pinky_proximal/
-                                            R_pinky_intermediate_joint [⚙+Z] => /R_pinky_intermediate/
+## 装配与坐标
+
+共享手部根 `L_hand_base_link` / `R_hand_base_link` 位于自身局部原点，不含 mocap 或编辑器世界位姿。完整机器人将其装配到相应 `*_wrist_yaw_link` 的 frame 上：
+
+| 手 | 平移（m） | 四元数（wxyz） |
+| --- | --- | --- |
+| 左 | `0.054 0 0` | `0.707106781187 0 0 0.707106781187` |
+| 右 | `0.054 0 0` | `0 0.707106781187 -0.707106781187 0` |
+
+独立抓取场景将相同子模型装配到 world 下的 mocap 支架。位置驱动、碰撞参数、手部惯量和传动只在共享手部 XML 中维护。腕部使用自身惯量，手掌使用自身惯量，未重复计算。
+
+`split/h1_2_without_hands.*` 为无手身体模型。`h1_2_12dof.*`、`h1_2_simplified.urdf` 保留为历史简化版本，不用于默认整机可视化。
+
+## 查看
+
+从仓库根目录运行，macOS 使用：
+
+```bash
+uv sync
+uv run mjpython -m mujoco.viewer --mjcf assets/h1_2/scene.xml
 ```
 
-## Visulization with [MuJoCo](https://github.com/google-deepmind/mujoco)
+Linux/Windows 将 `mjpython` 换为 `python`。模型保留浮动基座，未配置站立平衡控制器。手部调姿工具见 [操作文档](../../docs/hand_grasp.md)。
 
-1. Open MuJoCo Viewer
-
-   ```bash
-   pip install mujoco
-   python -m mujoco.viewer
-   ```
-
-2. Drag and drop the MJCF model file (`scene.xml`) to the MuJoCo Viewer.
+来源见 [资产记录](../ASSET_SOURCE.md)。
