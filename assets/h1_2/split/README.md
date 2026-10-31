@@ -1,7 +1,8 @@
 # Split H1_2 descriptions
 
 Split from the unchanged upstream `../h1_2.xml` and `../h1_2.urdf`.
-The hand XML files are now the maintained source of hand configuration.
+Hand geometry and transmission relations are maintained in the hand XML files.
+Shared parameters live in `../../mujoco_defaults.xml`, included by each model.
 The complete H1_2 and grasp scenes attach these same submodels directly; no generation scripts are required.
 
 `left_hand` and `right_hand` are palm-rooted models with 12 physical finger joints,
@@ -15,9 +16,13 @@ followers have a 1:1 ratio; thumb intermediate/distal follow thumb pitch with
 ratios 1.6/2.4. Active limits include follower limits (thumb pitch: 0 to 0.5 rad).
 MuJoCo ignores mimic tags when importing URDF; load the MJCF for coupled physics.
 
-Each hand XML defines collision settings, damping, and servo parameters.
+Named default classes define collision settings, damping, and servo parameters:
+`inspire_hand`, `inspire_active`, `inspire_visual`, and `inspire_collision`.
+The grasp environment also inherits the shared `grasp_contact` settings.
 Its root is at the local origin with no mocap flag. The grasp scene attaches it
-to a mocap mount; the humanoid attaches it to a wrist mounting frame.
+to a dynamic wrist mount welded to a mocap target; the humanoid attaches it to
+a wrist mounting frame. Contact response uses a 4-ms time constant; the shared
+hand uses a 2-ms timestep (500 Hz) and 4-ms joint transmission time constants.
 
 See `docs/hand_grasp.md` for frame conventions, scene inclusion, interaction,
 pose export, and validation. Source provenance remains in `assets/ASSET_SOURCE.md`.

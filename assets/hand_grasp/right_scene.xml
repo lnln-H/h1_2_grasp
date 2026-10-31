@@ -1,25 +1,32 @@
 <?xml version='1.0' encoding='utf-8'?>
 <mujoco model="right_hand_grasp_editor">
+  <include file="../mujoco_defaults.xml" />
   <asset>
     <texture name="grid" type="2d" builtin="checker" width="256" height="256" rgb1="0.19 0.23 0.28" rgb2="0.24 0.28 0.33" />
     <material name="floor_mat" texture="grid" texrepeat="12 12" texuniform="true" />
     <model name="right_hand" file="../h1_2/split/right_hand.xml" />
   </asset>
   <worldbody>
-    <body name="hand_mount" mocap="true" pos="-0.14 -0.07 0.10" quat="0 0.707106781187 -0.707106781187 0">
+    <body name="hand_mount" pos="-0.14 -0.07 0.10" quat="0 0.707106781187 -0.707106781187 0">
+      <freejoint name="hand_root_free" />
+      <inertial pos="0 0 0" mass="0.001" diaginertia="0.000001 0.000001 0.000001" />
       <attach model="right_hand" body="R_hand_base_link" prefix="" />
     </body>
     <light pos="0 -0.5 1" dir="0 0 -1" directional="true" />
-    <geom name="floor" type="plane" size="0.6 0.6 0.01" material="floor_mat" contype="2" conaffinity="3" friction="1 0.01 0.001" />
+    <geom name="floor" type="plane" size="0.6 0.6 0.01" material="floor_mat" class="environment_contact" />
     <body name="block" pos="0.04 0 0.025">
       <freejoint name="block_free" />
-      <geom name="block_geom" type="box" size="0.05 0.025 0.025" mass="0.1" rgba="0.95 0.42 0.12 1" contype="2" conaffinity="3" condim="4" friction="1 0.01 0.001" />
+      <geom name="block_geom" type="box" size="0.05 0.025 0.025" mass="0.1" rgba="0.95 0.42 0.12 1" condim="4" class="environment_contact" />
     </body>
+    <body name="hand_target" mocap="true" pos="-0.14 -0.07 0.10" quat="0 0.707106781187 -0.707106781187 0" />
   </worldbody>
-  <option timestep="0.001" integrator="implicitfast" iterations="80" />
+  <option timestep="0.002" integrator="implicitfast" iterations="80" cone="elliptic" impratio="10" />
   <statistic center="0 0 0.07" extent="0.45" />
   <visual>
     <global offwidth="1440" offheight="1000" />
     <headlight ambient="0.35 0.35 0.35" diffuse="0.7 0.7 0.7" />
   </visual>
+  <equality>
+    <weld name="hand_tracking" body1="hand_mount" body2="hand_target" relpose="0 0 0 1 0 0 0" class="grasp_tracking" />
+  </equality>
 </mujoco>

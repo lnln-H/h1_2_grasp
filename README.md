@@ -20,28 +20,35 @@ uv 创建 `.venv/`，依赖版本由 `uv.lock` 锁定。手部工具在 CPU 上�
 | 左键拖手掌 | 平移整手 |
 | Shift + 左键拖手 | 旋转整手 |
 | 左键拖手指 | 使用含传动关系的 IK 调整该手指 |
-| 右侧滑条 | 手掌 6D 位姿与 6 个主动关节 |
+| 右侧滑条 | 暂停时调整手掌 6D 位姿与 6 个主动关节 |
 | 右键 / 中键拖动，滚轮 | 旋转 / 平移视角，缩放 |
-| 空格 | 切换静态编辑与动力学 |
+| 空格 | 运行 PD 合拢和抬升测试 / 暂停并恢复调姿基准 |
 | S / L / R | 保存姿态 / 加载 / 重置 |
 
-窗口跨显示器移动时会更新字体 DPI，支持 100%、150%、200% 等缩放。姿态默认保存至 `grasp_poses/<hand>.json`。完整操作、传动比例和格式见 [手部工具文档](docs/hand_grasp.md)。
+渲染频率为 **50 Hz**，物理仿真为 **500 Hz**，每帧推进 10 个物理步。窗口跨显示器移动时会更新字体 DPI，支持 100%、150%、200% 等缩放。调姿基准自动保存至 `grasp_poses/<hand>.json`，下次启动自动加载。运行前记录基准，暂停后手、手指和物块全部恢复原位，方便反复修改和重试。完整操作、传动比例和格式见 [手部工具文档](docs/hand_grasp.md)。
+
+## 自动合拢与抬升验证
+
+在暂停状态摆好预抓取姿态，点击 **Run grasp** 或按空格：手指目标设为当前角度向内 **+0.1 rad**，拇指 yaw 目标保持不变，由 XML 的 PD 位置驱动器合拢。保持 1.5 秒后，在 2 秒内平滑抬高手掌 **10 cm**，再保持 1 秒并给出 PASS/FAIL。手掌通过动态腕部的 weld 跟踪目标移动，使碰撞求解器获得实际运动速度。
+
+成功要求物块在最后至少 0.5 秒内持续上升 ≥5 cm、相对手掌滑移 ≤3 cm、保持手部受力接触且无地面支撑。运行时锁定调姿；暂停后恢复本次调好的基准，再次测试不会累加闭合量。默认张开的手需先手动调整到物块周围，才能进行有效抓取测试。
 
 ## 共享的手部模型
 
 | 文件 | 内容 |
 | --- | --- |
-| `assets/h1_2/split/right_hand.xml`、`left_hand.xml` | 共享手部：局部坐标几何、惯量、碰撞、6 条传动约束及 6 个位置驱动器 |
+| `assets/mujoco_defaults.xml` | 命名 default 类：手部关节、PD、视觉、碰撞、环境接触、腕部跟踪及人形视觉参数 |
+| `assets/h1_2/split/right_hand.xml`、`left_hand.xml` | 手部几何、惯量、6 条传动关系及 6 个驱动器，参数通过 class/childclass 继承 |
 | `assets/h1_2/h1_2.xml` | 完整 H1_2，通过 MuJoCo `asset/model` 和 `attach` 装配上述双手 |
 | `assets/h1_2/scene.xml` | 完整机器人与地面的默认 MuJoCo 场景 |
-| `assets/hand_grasp/right_scene.xml`、`left_scene.xml` | 通过同一机制将单手装配到可拖拽的 mocap 支架，并添加物块 |
+| `assets/hand_grasp/right_scene.xml`、`left_scene.xml` | 单手装配到动态腕部，由 weld 跟踪 mocap 目标，并添加物块 |
 | `assets/h1_2/split/h1_2_without_hands.xml`、`.urdf` | 27 个身体关节的无手机器人 |
 | `hand_grasp.py` | 场景状态、传动读取、手指 IK、接触与 JSON 姿态读写 |
 | `hand_grasp_editor.py` | GLFW 交互窗口与 DPI 字体更新 |
 
 完整机器人保留 **51 个物理关节、39 个主动关节、12 条手部传动约束**，以及浮动基座。双臂和腕关节名称保持不变。手掌惯量与腕部惯量分别定义，避免重复计算。
 
-手部 XML 是手模型的维护入口。修改后重新加载即可；已移除一次性的拆分、场景生成脚本和重复展开的手部配置。完整 URDF 保留相同的 mimic 关系，并对齐拇指屈曲限位；MuJoCo 使用 XML 来执行传动约束。
+公共参数在 `assets/mujoco_defaults.xml` 中维护，修改后同时作用于左右手和引用它们的场景。手部 XML 保留各关节轴向、特殊限位、惯量和传动比例；通过 `childclass="inspire_hand"` 继承基础参数，主动关节显式使用 `class="inspire_active"`。修改后重新加载即可。完整 URDF 保留相同的 mimic 关系，并对齐拇指屈曲限位；MuJoCo 使用 XML 来执行传动约束。
 
 查看完整机器人（macOS）：
 
@@ -57,13 +64,13 @@ Linux/Windows 使用 `uv run python -m mujoco.viewer --mjcf assets/h1_2/scene.xm
 
 ```bash
 uv run python hand_grasp_editor.py --headless
+uv run python hand_grasp_editor.py --headless --grasp-test
 uv run python hand_grasp_editor.py --hand left --headless --frames 600
-uv run python -m unittest discover -s tests -v
-# 需要图形桌面
-HAND_GRASP_GUI_TEST=1 uv run python -m unittest discover -s tests -v
 ```
 
-检查包括整机与单手模型一致性、传动约束、整机内部传动动力学、手指 IK、碰撞、姿态往返、相机控制及字体 DPI 切换。编辑模式允许穿透；动力学使用凸包碰撞近似和限力驱动器，手部自碰撞关闭，稳定抓取仍需通过接触与抬升验证。
+抓取场景采用椭圆摩擦锥、4 ms 接触时间常数和 2 ms（500 Hz）求解步长，手/物块滑动摩擦系数为 1.0。可以通过已保存的 `grasp_poses/<hand>.json` 复现自己的抓取姿态。
+
+无界面命令可检查模型运行状态并输出抓取判定；姿态调整和接触观察请使用图形编辑器。编辑模式允许穿透；动力学使用凸包碰撞近似和限力驱动器，手部自碰撞关闭，稳定抓取仍需通过接触与抬升验证。
 
 ## 原有 Newton 实验
 

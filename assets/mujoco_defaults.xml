@@ -1,0 +1,35 @@
+<mujoco>
+  <!-- Named classes keep defaults scoped when submodels are attached. -->
+  <default>
+    <default class="grasp_contact">
+      <geom friction="1 0.01 0.001" solref="0.004 1" solimp="0.95 0.99 0.001" />
+      <default class="inspire_collision">
+        <geom type="mesh" rgba="0.1 0.1 0.1 1" contype="1" conaffinity="2" group="3" condim="4" />
+      </default>
+      <default class="environment_contact">
+        <geom contype="2" conaffinity="3" />
+      </default>
+    </default>
+    <default class="inspire_hand">
+      <joint pos="0 0 0" range="0 1.7" damping="0.03" armature="0.0001" actuatorfrcrange="-1 1" />
+      <position kp="10" kv="0.05" ctrlrange="0 1.7" forcerange="-20 20" />
+      <equality solref="0.004 1" solimp="0.999 0.9999 0.0001" />
+      <default class="inspire_active">
+        <joint actuatorfrcrange="-20 20" />
+      </default>
+    </default>
+    <default class="inspire_visual">
+      <geom type="mesh" contype="0" conaffinity="0" group="1" density="0" rgba="0.58 0.65 0.73 1" />
+    </default>
+    <default class="grasp_tracking">
+      <equality solref="0.006 1" solimp="0.99 0.999 0.001" />
+    </default>
+    <default class="h1_body">
+      <joint pos="0 0 0" />
+      <geom rgba="0.1 0.1 0.1 1" />
+      <default class="h1_visual">
+        <geom type="mesh" contype="0" conaffinity="0" group="1" density="0" />
+      </default>
+    </default>
+  </default>
+</mujoco>
