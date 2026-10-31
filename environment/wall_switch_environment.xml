@@ -1,0 +1,60 @@
+<?xml version='1.0' encoding='utf-8'?>
+<mujoco model="Full H1-2 + Inspire | Wrist vision manipulation">
+  <compiler angle="radian" meshdir="assets/h1_2/meshes" />
+  <asset>
+    <texture name="ground_tex" type="2d" builtin="checker" rgb1=".16 .19 .23" rgb2=".22 .26 .30" width="512" height="512" />
+    <material name="ground_mat" texture="ground_tex" texrepeat="6 6" reflectance=".1" />
+  </asset>
+  <worldbody>
+    <light pos="0 -1 2.5" dir=".2 .3 -1" directional="true" castshadow="true" />
+    <light pos="-1 -2 2.5" dir="1 1 -.4" diffuse=".8 .8 .8" />
+    <geom name="floor" type="plane" size="3 3 .1" material="ground_mat" contype="2" conaffinity="3" friction=".8 .008 .0002" condim="4" />
+    <body name="table" pos=".38 -.25 .925">
+      <geom name="tabletop" type="box" size=".23 .28 .025" rgba=".55 .41 .29 1" contype="2" conaffinity="3" friction=".8 .008 .0002" condim="4" />
+      <geom type="box" pos="-0.18 -0.23 -.475" size=".025 .025 .45" rgba=".25 .28 .32 1" contype="2" conaffinity="3" friction=".8 .008 .0002" condim="4" />
+      <geom type="box" pos="-0.18 0.23 -.475" size=".025 .025 .45" rgba=".25 .28 .32 1" contype="2" conaffinity="3" friction=".8 .008 .0002" condim="4" />
+      <geom type="box" pos="0.18 -0.23 -.475" size=".025 .025 .45" rgba=".25 .28 .32 1" contype="2" conaffinity="3" friction=".8 .008 .0002" condim="4" />
+      <geom type="box" pos="0.18 0.23 -.475" size=".025 .025 .45" rgba=".25 .28 .32 1" contype="2" conaffinity="3" friction=".8 .008 .0002" condim="4" />
+    </body>
+    <body name="object" pos=".35 -.25 .971">
+      <freejoint name="object_free" />
+      <geom name="object_geom" type="box" size=".02 .015 .02" mass=".06" rgba=".92 .12 .06 1" solref=".012 1" contype="2" conaffinity="3" friction=".8 .008 .0002" condim="4" />
+    </body>
+    <site name="place_target" pos=".44 -.17 .951" type="cylinder" size=".045 .0006" rgba=".1 .8 .6 .6" group="4" />
+    <body name="wall" pos=".70 0 1.1">
+      <geom name="wall_surface" type="box" size=".04 1.0 1.1" rgba=".78 .80 .77 1" contype="2" conaffinity="3" friction=".8 .008 .0002" condim="4" />
+    </body>
+    <body name="switch_panel" pos=".64 -.18 1.27" quat=".707106781 0 -.707106781 0">
+      <geom name="switch_base" type="box" pos="0 0 -.01" size=".055 .055 .015" rgba=".06 .28 .80 1" contype="2" conaffinity="3" friction=".8 .008 .0002" condim="4" />
+      <geom name="switch_face" type="box" pos="0 0 .006" size=".046 .046 .001" rgba=".92 .93 .90 1" contype="2" conaffinity="3" friction=".8 .008 .0002" condim="4" />
+      <geom type="cylinder" pos="-0.039 0 .0075" size=".002 .0005" rgba=".3 .32 .34 1" contype="0" conaffinity="0" />
+      <geom type="cylinder" pos="0.039 0 .0075" size=".002 .0005" rgba=".3 .32 .34 1" contype="0" conaffinity="0" />
+      <body name="rocker" pos="0 0 .012">
+        <inertial pos="0 0 0" mass=".025" diaginertia=".00001 .00001 .00001" />
+        <joint name="switch_hinge" type="hinge" axis="0 1 0" range="-.32 .32" damping=".006" armature=".00001" solreflimit=".004 1" solimplimit=".99 .99 .001" />
+        <geom name="switch_rocker" type="box" size=".033 .025 .007" mass=".025" rgba=".97 .97 .94 1" contype="2" conaffinity="3" friction=".8 .008 .0002" condim="4" />
+        <geom type="box" pos=".022 0 .0073" size=".005 .001 .0003" rgba=".13 .15 .17 1" contype="0" conaffinity="0" />
+        <geom type="cylinder" pos="-.022 0 .0073" size=".003 .0003" rgba=".13 .15 .17 1" contype="0" conaffinity="0" />
+        <site name="switch_on_target" pos=".023 0 .009" size=".003" group="4" />
+        <site name="switch_off_target" pos="-.023 0 .009" size=".003" group="4" />
+      </body>
+      <geom name="switch_led" type="sphere" pos="0 .039 .008" size=".003" rgba=".1 .9 .4 1" contype="0" conaffinity="0" />
+    </body>
+    <body name="pelvis">
+      <body name="R_hand_base_link">
+        <body name="R_index_intermediate">
+          <site name="index_tip" pos="0 .026 0" size=".004" group="4" />
+        </body>
+        <site name="grasp_site" pos="-.07414 -.13659 -.0366" size=".004" rgba="0 1 .6 .7" group="4" />
+        <site name="hand_frame" pos="0 0 0" size=".006" group="4" />
+        <camera name="wrist_camera" pos="-0.065 -0.01 0.12" quat="-0.0297498606159722 -0.019636595376050472 0.5505250852576218 0.8340572404921953" fovy="70" />
+      </body>
+    </body>
+  </worldbody>
+  <option timestep=".002" integrator="implicitfast" gravity="0 0 -9.81" cone="elliptic" iterations="80" />
+  <visual>
+    <global offwidth="960" offheight="720" />
+    <headlight ambient=".35 .35 .35" diffuse=".7 .7 .7" />
+  </visual>
+  <statistic center=".25 0 1.0" extent="2.0" />
+</mujoco>
