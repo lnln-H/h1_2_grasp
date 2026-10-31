@@ -107,7 +107,7 @@ python3 -m venv .venv-switch
 .venv-switch/bin/python mujoco_switch.py
 ```
 
-首次启动自动从 `assets/h1_2/h1_2.xml` 构建场景；模型修改后运行 `python build_wall_switch_scene.py` 重新生成。生成的 `wall_switch_scene.xml` 和 `wall_switch_robot.json` 不需要手动修改。
+首次启动自动从 `assets/h1_2/h1_2.xml` 构建场景；模型修改后运行 `python build_wall_switch_scene.py` 重新生成。生成的 `environment/scene.xml` 和 `environment/robot_config.json` 不需要手动修改。
 
 在 MuJoCo 三维窗口按 **B** 开启、**N** 关闭、**R** 重置、**空格** 暂停/继续，**G** 可测试小物块抓取。物理默认直接运行，控制目标经过限速，不在交互中瞬移关节。
 
@@ -123,3 +123,25 @@ python3 -m venv .venv-switch
 视觉当前针对 110 mm 蓝色边框、白色翘板的合成开关，使用颜色、已知尺寸及模拟深度，并非任意真实开关识别器。目标定位不读取开关真实世界位姿，接触阶段使用关节状态反馈。手臂肩肘 PD 刚度 35 N·m/rad、腕部 14 N·m/rad，机器人各连杆开启重力补偿；场景启用接触并关闭机器人自碰撞。
 
 代码分工：`build_wall_switch_scene.py` 构建完整机器人及任务环境，`switch_control.py` 负责 PD/IK/RGB-D，`switch_tasks.py` 负责交互状态机，`switch_display.py` 负责画面叠加，`mujoco_switch.py` 是运行入口。环境模板仅包含墙面、翘板、桌面小物块和工具传感器，复用仓库原有模型网格与传动。
+
+
+## 三模块代码结构
+
+腕部视觉任务的实现已拆分为三个目录：
+
+| 模块 | 文件与职责 |
+| --- | --- |
+| 环境 `environment/` | `world.py`：模型加载、物理步进、接触与 RGB-D 采集；`build_scene.py`：复用仓库资产构建场景；XML/JSON：环境与控制参数模板 |
+| 控制器 `controllers/` | `robot.py`：PD、IK 和手指目标；`vision.py`：RGB-D 定位和状态识别；`tasks.py`：抓取和开关状态机；`constants.py`：目标姿态 |
+| 仿真 `simulation/` | `app.py`：主循环、窗口、按键与日志；`display.py`：画面叠加；`verify.py`：自动验收 |
+
+调用关系：仿真 → 控制器 → 环境；环境不导入上层模块。根目录的 `mujoco_switch.py`、`build_wall_switch_scene.py`、`verify_wall_switch.py` 及 `switch_*.py` 为兼容旧命令的薄入口，不含重复实现。根目录旧 XML/JSON 是上一版保留的参考模板；当前构建只使用 `environment/` 中的模板。原有 Newton 实验及独立手部编辑器保持原入口。
+
+```bash
+.venv-switch/bin/python -m environment.build_scene
+.venv-switch/bin/python -m simulation.app --task switch-on
+.venv-switch/bin/python -m simulation.verify --switch-only
+.venv-switch/bin/python -m simulation.verify
+```
+
+首次启动自动构建 `environment/scene.xml` 和 `environment/robot_config.json`。修改模板后需重建；PD、场景与相机采集在环境模块，感知及交互策略在控制器模块，显示与运行在仿真模块。生成文件和日志不提交。
