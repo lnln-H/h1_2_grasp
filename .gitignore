@@ -9,3 +9,10 @@ __pycache__/
 *.usda
 *.usdc
 .vscode/
+
+# MuJoCo wrist vision switch runtime
+.venv-switch/
+outputs/
+.switch_robot_flat.xml
+wall_switch_scene.xml
+wall_switch_robot.json

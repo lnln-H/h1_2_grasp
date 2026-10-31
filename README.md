@@ -95,3 +95,31 @@ uv run --extra newton python grasp_experiment.py \
 `mujoco_newton_tracking_example.csv` 为此前版本保存的 CPU 跟踪结果，不代表本次共享手部模型的重新测量；本次验证聚焦 MuJoCo 模型和编辑器。原 `requirements.txt` 保留 Newton 安装方式。
 
 资产来自 Unitree 官方仓库，具体提交和本地模型修正见 [资产来源](assets/ASSET_SOURCE.md)。
+
+
+## 完整 H1_2 腕部视觉墙面开关（MuJoCo）
+
+此入口使用本仓库的完整 H1_2 和共享 Inspire 双手模型，固定骨盆，使用低刚度关节 PD、重力补偿与真实接触。腕部 RGB-D 图像先定位墙面翘板开关，再控制食指按上端开启、按下端关闭；撤手后由深度图确认状态。原有 Newton 实验和手部编辑器继续使用原来的入口。
+
+```bash
+python3 -m venv .venv-switch
+.venv-switch/bin/python -m pip install -r requirements-switch.txt
+.venv-switch/bin/python mujoco_switch.py
+```
+
+首次启动自动从 `assets/h1_2/h1_2.xml` 构建场景；模型修改后运行 `python build_wall_switch_scene.py` 重新生成。生成的 `wall_switch_scene.xml` 和 `wall_switch_robot.json` 不需要手动修改。
+
+在 MuJoCo 三维窗口按 **B** 开启、**N** 关闭、**R** 重置、**空格** 暂停/继续，**G** 可测试小物块抓取。物理默认直接运行，控制目标经过限速，不在交互中瞬移关节。
+
+```bash
+.venv-switch/bin/python mujoco_switch.py --task switch-on
+.venv-switch/bin/python mujoco_switch.py --headless --task switch-off --snapshot
+.venv-switch/bin/python verify_wall_switch.py --switch-only
+.venv-switch/bin/python verify_wall_switch.py
+```
+
+验收覆盖 4 种开关位置/姿态 × ON/OFF 共 8 组、食指真实接触、撤手后视觉确认，以及丢失视觉标记时禁止按压。完整验收另外检查无物块绑定的抓取与抬升。日志和图像输出到 `outputs/`。
+
+视觉当前针对 110 mm 蓝色边框、白色翘板的合成开关，使用颜色、已知尺寸及模拟深度，并非任意真实开关识别器。目标定位不读取开关真实世界位姿，接触阶段使用关节状态反馈。手臂肩肘 PD 刚度 35 N·m/rad、腕部 14 N·m/rad，机器人各连杆开启重力补偿；场景启用接触并关闭机器人自碰撞。
+
+代码分工：`build_wall_switch_scene.py` 构建完整机器人及任务环境，`switch_control.py` 负责 PD/IK/RGB-D，`switch_tasks.py` 负责交互状态机，`switch_display.py` 负责画面叠加，`mujoco_switch.py` 是运行入口。环境模板仅包含墙面、翘板、桌面小物块和工具传感器，复用仓库原有模型网格与传动。
