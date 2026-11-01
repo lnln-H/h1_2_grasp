@@ -1,0 +1,65 @@
+{
+  "xml": "assets/h1_2_ftp/hand_debug_scene.xml",
+  "freejoints": {
+    "hand_freejoint": [
+      0.195,
+      0.132,
+      0.844,
+      -0.25887208972076187,
+      0.24781611973268763,
+      -0.6455830493036275,
+      0.6743848592725598
+    ],
+    "block_freejoint": [
+      0.08,
+      0.0,
+      0.785,
+      1.0,
+      0.0,
+      0.0,
+      0.0
+    ]
+  },
+  "joints": {
+    "right_thumb_1_joint": 0.0,
+    "right_thumb_2_joint": 0.0,
+    "right_thumb_3_joint": 0.0,
+    "right_thumb_4_joint": 0.0,
+    "right_index_1_joint": 0.0,
+    "right_index_2_joint": 0.0,
+    "right_middle_1_joint": 0.0,
+    "right_middle_2_joint": 0.0,
+    "right_ring_1_joint": 0.0,
+    "right_ring_2_joint": 0.0,
+    "right_little_1_joint": 0.0,
+    "right_little_2_joint": 0.0
+  },
+  "relative_to_object": {
+    "hand_base": {
+      "position": [
+        0.115,
+        0.132,
+        0.05899999999999994
+      ],
+      "quaternion_wxyz": [
+        -0.25887208972076187,
+        0.24781611973268763,
+        -0.6455830493036275,
+        0.6743848592725598
+      ]
+    },
+    "palm_force_sensor": {
+      "position": [
+        -0.0041156142876589,
+        0.02353111954052249,
+        0.0467317652201118
+      ],
+      "quaternion_wxyz": [
+        0.008869748898951089,
+        0.9133281485225955,
+        -0.4066398455113702,
+        0.0199262819724718
+      ]
+    }
+  }
+}

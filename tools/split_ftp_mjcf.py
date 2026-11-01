@@ -8,11 +8,10 @@ model used by MuJoCo's ``attach`` meta-element.
 from __future__ import annotations
 
 import re
-from pathlib import Path
 
+from h1_2_scene.paths import ASSET_DIR
 
-ROOT = Path(__file__).resolve().parents[1]
-MODEL_DIR = ROOT / "assets" / "h1_2_ftp"
+MODEL_DIR = ASSET_DIR / "h1_2_ftp"
 SOURCE = MODEL_DIR / "scene_h1_2_with_FTP_hand.xml"
 
 
@@ -34,7 +33,12 @@ def section(lines: list[str], tag: str) -> tuple[int, int, list[str]]:
 
 
 def is_hand_reference(line: str) -> bool:
-    return bool(re.search(r'(?:name|joint|joint1|joint2|body1|body2)="(?:mimic_)?(?:left|right)_(?:base_link|palm|thumb|index|middle|ring|little)', line))
+    return bool(
+        re.search(
+            r'(?:name|joint|joint1|joint2|body1|body2)="(?:mimic_)?(?:left|right)_(?:base_link|palm|thumb|index|middle|ring|little)',
+            line,
+        )
+    )
 
 
 def main() -> None:
@@ -42,11 +46,7 @@ def main() -> None:
     left_start, left_end, left_body = body_block(lines, "left_base_link")
     right_start, right_end, right_body = body_block(lines, "right_base_link")
 
-    hand_meshes = {
-        match.group(1)
-        for line in left_body + right_body
-        for match in re.finditer(r'mesh="([^"]+)"', line)
-    }
+    hand_meshes = {match.group(1) for line in left_body + right_body for match in re.finditer(r'mesh="([^"]+)"', line)}
 
     _, _, contact_lines = section(lines, "contact")
     _, _, equality_lines = section(lines, "equality")
@@ -70,40 +70,44 @@ def main() -> None:
     # the same globally-named mesh assets twice while preserving all names seen
     # by the existing controllers in the compiled parent model.
     neutral_right_body = [line.replace("right_", "") for line in right_body]
-    neutral_hand_assets = [line.replace('name="right_', 'name="') if 'name="right_' in line else line for line in hand_assets]
+    neutral_hand_assets = [
+        line.replace('name="right_', 'name="') if 'name="right_' in line else line for line in hand_assets
+    ]
     neutral_hand_contacts = [line.replace("right_", "") if 'name="right_' in line else line for line in hand_contacts]
-    neutral_hand_equalities = [line.replace("right_", "") if 'name="mimic_right_' in line else line for line in hand_equalities]
+    neutral_hand_equalities = [
+        line.replace("right_", "") if 'name="mimic_right_' in line else line for line in hand_equalities
+    ]
     neutral_hand_actuators = [line.replace("right_", "") if 'name="right_' in line else line for line in hand_actuators]
     neutral_hand_sensors = [line.replace("right_", "") if 'name="right_' in line else line for line in hand_sensors]
 
     hand_lines = [
         '<mujoco model="ftp_hands">\n',
         '  <compiler angle="radian" meshdir="assets" autolimits="true" fusestatic="false" />\n',
-        '  <default>\n',
+        "  <default>\n",
         '    <default class="ftp_hand">\n',
         '      <joint damping="0.01" armature="0.0001" frictionloss="0" />\n',
-        '    </default>\n',
-        '  </default>\n',
-        '  <asset>\n',
+        "    </default>\n",
+        "  </default>\n",
+        "  <asset>\n",
         *["  " + line for line in neutral_hand_assets],
-        '  </asset>\n',
-        '  <worldbody>\n',
+        "  </asset>\n",
+        "  <worldbody>\n",
         *[indent + line.lstrip() if i == 0 else line for i, line in enumerate(left_body)],
         *[indent + line.lstrip() if i == 0 else line for i, line in enumerate(neutral_right_body)],
-        '  </worldbody>\n',
-        '  <contact>\n',
+        "  </worldbody>\n",
+        "  <contact>\n",
         *neutral_hand_contacts,
-        '  </contact>\n',
-        '  <equality>\n',
+        "  </contact>\n",
+        "  <equality>\n",
         *neutral_hand_equalities,
-        '  </equality>\n',
-        '  <actuator>\n',
+        "  </equality>\n",
+        "  <actuator>\n",
         *neutral_hand_actuators,
-        '  </actuator>\n',
-        '  <sensor>\n',
+        "  </actuator>\n",
+        "  <sensor>\n",
         *neutral_hand_sensors,
-        '  </sensor>\n',
-        '</mujoco>\n',
+        "  </sensor>\n",
+        "</mujoco>\n",
     ]
 
     robot_lines: list[str] = []
@@ -126,10 +130,10 @@ def main() -> None:
         if '<default class="ftp_hand">' in line:
             i += 3
             continue
-        if '<texture ' in line or '<material name="groundplane"' in line:
+        if "<texture " in line or '<material name="groundplane"' in line:
             i += 1
             continue
-        if '<light ' in line or '<geom name="floor"' in line:
+        if "<light " in line or '<geom name="floor"' in line:
             i += 1
             continue
         if line.strip().startswith("<statistic"):
@@ -150,10 +154,10 @@ def main() -> None:
         ):
             i += 1
             continue
-        if line.startswith('<mujoco model='):
+        if line.startswith("<mujoco model="):
             line = '<mujoco model="h1_2_robot">\n'
         robot_lines.append(line)
-        if line.strip() == '<asset>':
+        if line.strip() == "<asset>":
             robot_lines.append('    <model name="ftp_hands" file="ftp_hands.xml" />\n')
         i += 1
 

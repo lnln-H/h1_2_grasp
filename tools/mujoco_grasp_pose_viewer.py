@@ -3,20 +3,18 @@
 from __future__ import annotations
 
 import argparse
-import sys
 import time
-from pathlib import Path
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import mujoco
 import mujoco.viewer
 import numpy as np
 
-from grasp_env import H12_MJCF_PATH, PROJECT_DIR
-from grasp_experiment import GraspExperiment
-from grasp_pose import quaternion_multiply, yaw_quaternion, yaw_rotation
-from robot_controller import RIGHT_ARM_JOINTS, MuJoCoRightArmIK
+from h1_2_scene.controllers.ftp_constants import POSITION_IK_SEEDS, RIGHT_ARM_JOINTS
+from h1_2_scene.controllers.ik import MuJoCoRightArmIK
+from h1_2_scene.paths import ASSET_DIR, DEFAULT_GRASP_POSE
+from h1_2_scene.poses import load_grasp_pose, quaternion_multiply, yaw_quaternion, yaw_rotation
+
+H12_MJCF_PATH = ASSET_DIR / "h1_2_ftp/h1_2_robot.xml"
 
 
 def main() -> None:
@@ -25,7 +23,7 @@ def main() -> None:
     args = parser.parse_args()
 
     robot_position = (-0.35, 0.0, 1.005)
-    saved = GraspExperiment.SAVED_GRASP
+    saved = load_grasp_pose(DEFAULT_GRASP_POSE)
     block_position = np.array((*saved.recommended_block_xy, 0.955), dtype=np.float64)
     block_yaw = saved.recommended_block_yaw_rad
     object_quaternion = yaw_quaternion(block_yaw)
@@ -33,11 +31,9 @@ def main() -> None:
     ik = MuJoCoRightArmIK(H12_MJCF_PATH, robot_position)
     object_rotation = yaw_rotation(block_yaw)
     target = block_position + object_rotation @ saved.wrist_position_in_object
-    target_quaternion = quaternion_multiply(
-        object_quaternion, saved.wrist_quaternion_in_object
-    )
+    target_quaternion = quaternion_multiply(object_quaternion, saved.wrist_quaternion_in_object)
     candidates = []
-    for values in GraspExperiment.POSITION_IK_SEEDS:
+    for values in POSITION_IK_SEEDS:
         result = ik.solve(
             target,
             seed=dict(zip(RIGHT_ARM_JOINTS, values, strict=True)),
@@ -48,7 +44,7 @@ def main() -> None:
     if not candidates:
         raise RuntimeError("当前抓取姿态无可用 IK 解")
     result = min(candidates, key=lambda item: item.error_m)
-    model = mujoco.MjModel.from_xml_path(str(PROJECT_DIR / "assets/h1_2_ftp/scene.xml"))
+    model = mujoco.MjModel.from_xml_path(str(ASSET_DIR / "h1_2_ftp/scene.xml"))
     data = mujoco.MjData(model)
     block_geom = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_GEOM, "table_block_collision")
     # 与 grasp_experiment.py 的 75 x 160 x 70 mm 动态物块完全一致；
@@ -65,9 +61,7 @@ def main() -> None:
         data.qpos[model.jnt_qposadr[joint]] = value
     # 默认显示示教预张手型；--open-hand 则完全张开。
     if not args.open_hand:
-        joint = mujoco.mj_name2id(
-            model, mujoco.mjtObj.mjOBJ_JOINT, "right_thumb_1_joint"
-        )
+        joint = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, "right_thumb_1_joint")
         data.qpos[model.jnt_qposadr[joint]] = 0.253
 
     mujoco.mj_forward(model, data)

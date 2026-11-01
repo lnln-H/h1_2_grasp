@@ -1,6 +1,6 @@
 .venv/
 .uv-cache/
-grasp_poses/
+/grasp_poses/
 __pycache__/
 *.py[cod]
 .pytest_cache/
@@ -17,7 +17,9 @@ outputs/
 wall_switch_scene.xml
 wall_switch_robot.json
 
-# Three-module generated scene
-environment/.switch_robot_flat.xml
-environment/scene.xml
-environment/robot_config.json
+# Python package build products and viewer preferences
+dist/
+build/
+*.egg-info/
+imgui.ini
+MUJOCO_LOG.TXT

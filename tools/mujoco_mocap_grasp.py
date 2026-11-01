@@ -4,20 +4,17 @@ from __future__ import annotations
 
 import argparse
 import json
-import sys
 import time
 from pathlib import Path
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import mujoco
 import mujoco.viewer
 import numpy as np
 
+from h1_2_scene.paths import ASSET_DIR, DEFAULT_GRASP_POSE
 
-PROJECT_DIR = Path(__file__).resolve().parents[1]
-DEFAULT_XML = PROJECT_DIR / "assets" / "h1_2_ftp" / "hand_debug_scene.xml"
-DEFAULT_POSE = PROJECT_DIR / "grasp_poses" / "right_ftp_table_grasp.json"
+DEFAULT_XML = ASSET_DIR / "h1_2_ftp" / "hand_debug_scene.xml"
+DEFAULT_POSE = DEFAULT_GRASP_POSE
 
 PHYSICS_HZ = 500
 CONTROL_HZ = 50
@@ -43,9 +40,7 @@ class MocapGraspSimulation:
         # 物块仍使用默认 contype=1 与桌面接触，并用 conaffinity=2 接收手。
         for geom_id in range(self.model.ngeom):
             body_id = int(self.model.geom_bodyid[geom_id])
-            body_name = mujoco.mj_id2name(
-                self.model, mujoco.mjtObj.mjOBJ_BODY, body_id
-            ) or ""
+            body_name = mujoco.mj_id2name(self.model, mujoco.mjtObj.mjOBJ_BODY, body_id) or ""
             if body_name.startswith("right_") and self.model.geom_contype[geom_id]:
                 self.model.geom_contype[geom_id] = 2
                 self.model.geom_conaffinity[geom_id] = 0
@@ -53,44 +48,30 @@ class MocapGraspSimulation:
                 self.model.geom_conaffinity[geom_id] = 2
         expected_timestep = 1.0 / PHYSICS_HZ
         if not np.isclose(self.model.opt.timestep, expected_timestep):
-            raise ValueError(
-                f"场景 timestep={self.model.opt.timestep}，应为 {expected_timestep}"
-            )
+            raise ValueError(f"场景 timestep={self.model.opt.timestep}，应为 {expected_timestep}")
         if PHYSICS_HZ % CONTROL_HZ:
             raise ValueError("物理频率必须是控制频率的整数倍")
 
         self.data = mujoco.MjData(self.model)
-        key = mujoco.mj_name2id(
-            self.model, mujoco.mjtObj.mjOBJ_KEY, "tuned_pregrasp"
-        )
+        key = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_KEY, "tuned_pregrasp")
         if key < 0:
             raise ValueError("场景缺少 tuned_pregrasp keyframe")
         mujoco.mj_resetDataKeyframe(self.model, self.data, key)
 
-        target_body = mujoco.mj_name2id(
-            self.model, mujoco.mjtObj.mjOBJ_BODY, "hand_target"
-        )
+        target_body = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_BODY, "hand_target")
         self.mocap_id = int(self.model.body_mocapid[target_body])
         if self.mocap_id < 0:
             raise ValueError("hand_target 不是 mocap body")
 
-        hand_joint = mujoco.mj_name2id(
-            self.model, mujoco.mjtObj.mjOBJ_JOINT, "hand_freejoint"
-        )
-        block_joint = mujoco.mj_name2id(
-            self.model, mujoco.mjtObj.mjOBJ_JOINT, "block_freejoint"
-        )
+        hand_joint = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_JOINT, "hand_freejoint")
+        block_joint = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_JOINT, "block_freejoint")
         self.hand_qpos = int(self.model.jnt_qposadr[hand_joint])
         self.block_qpos = int(self.model.jnt_qposadr[block_joint])
         self.block_body = int(self.model.jnt_bodyid[block_joint])
 
         # weld 初始误差必须为零，避免第一步产生冲击。
-        self.data.mocap_pos[self.mocap_id] = self.data.qpos[
-            self.hand_qpos : self.hand_qpos + 3
-        ]
-        self.data.mocap_quat[self.mocap_id] = self.data.qpos[
-            self.hand_qpos + 3 : self.hand_qpos + 7
-        ]
+        self.data.mocap_pos[self.mocap_id] = self.data.qpos[self.hand_qpos : self.hand_qpos + 3]
+        self.data.mocap_quat[self.mocap_id] = self.data.qpos[self.hand_qpos + 3 : self.hand_qpos + 7]
         self.initial_target_position = self.data.mocap_pos[self.mocap_id].copy()
         self.initial_target_quaternion = self.data.mocap_quat[self.mocap_id].copy()
         self.initial_block_z = float(self.data.qpos[self.block_qpos + 2])
@@ -107,12 +88,7 @@ class MocapGraspSimulation:
             "right_little_1_joint",
         )
         self.actuator_ids = np.array(
-            [
-                mujoco.mj_name2id(
-                    self.model, mujoco.mjtObj.mjOBJ_ACTUATOR, name
-                )
-                for name in actuator_names
-            ],
+            [mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_ACTUATOR, name) for name in actuator_names],
             dtype=np.int32,
         )
         if np.any(self.actuator_ids < 0):
@@ -120,12 +96,8 @@ class MocapGraspSimulation:
         joint_ids = self.model.actuator_trnid[self.actuator_ids, 0]
         self.finger_qpos = self.model.jnt_qposadr[joint_ids].astype(np.int32)
         self.finger_dofs = self.model.jnt_dofadr[joint_ids].astype(np.int32)
-        self.open_target = np.array(
-            [float(open_values.get(name, 0.0)) for name in actuator_names]
-        )
-        self.closed_target = np.array(
-            [float(closed_values[name]) for name in actuator_names]
-        )
+        self.open_target = np.array([float(open_values.get(name, 0.0)) for name in actuator_names])
+        self.closed_target = np.array([float(closed_values[name]) for name in actuator_names])
         self.current_finger_target = self.open_target.copy()
         self.step_count = 0
         self.max_block_z = self.initial_block_z
@@ -149,9 +121,7 @@ class MocapGraspSimulation:
             self._update_control()
         mujoco.mj_step(self.model, self.data)
         self.step_count += 1
-        self.max_block_z = max(
-            self.max_block_z, float(self.data.qpos[self.block_qpos + 2])
-        )
+        self.max_block_z = max(self.max_block_z, float(self.data.qpos[self.block_qpos + 2]))
 
     def hand_block_contacts(self) -> int:
         contacts = 0
@@ -162,9 +132,7 @@ class MocapGraspSimulation:
             if self.block_body not in (body1, body2):
                 continue
             other = body2 if body1 == self.block_body else body1
-            name = mujoco.mj_id2name(
-                self.model, mujoco.mjtObj.mjOBJ_BODY, other
-            ) or ""
+            name = mujoco.mj_id2name(self.model, mujoco.mjtObj.mjOBJ_BODY, other) or ""
             if name.startswith("right_"):
                 contacts += 1
         return contacts
@@ -184,13 +152,9 @@ class MocapGraspSimulation:
         sync_interval = max(1, PHYSICS_HZ // 60)
         for index in range(steps):
             blend = smoothstep((index + 1) / steps)
-            self._set_finger_target(
-                (1.0 - blend) * finger_start + blend * finger_end
-            )
+            self._set_finger_target((1.0 - blend) * finger_start + blend * finger_end)
             lift = (1.0 - blend) * lift_start + blend * lift_end
-            self.data.mocap_pos[self.mocap_id] = (
-                self.initial_target_position + np.array((0.0, 0.0, lift))
-            )
+            self.data.mocap_pos[self.mocap_id] = self.initial_target_position + np.array((0.0, 0.0, lift))
             self.data.mocap_quat[self.mocap_id] = self.initial_target_quaternion
             self.step()
             if viewer is not None and index % sync_interval == 0:
@@ -262,10 +226,7 @@ def main() -> None:
     args = parser.parse_args()
 
     simulation = MocapGraspSimulation(args.xml.resolve(), args.pose.resolve())
-    print(
-        f"physics={PHYSICS_HZ} Hz, control={CONTROL_HZ} Hz, "
-        f"finger torque limit={FINGER_MAX_TORQUE:.1f} N·m"
-    )
+    print(f"physics={PHYSICS_HZ} Hz, control={CONTROL_HZ} Hz, finger torque limit={FINGER_MAX_TORQUE:.1f} N·m")
     if args.headless:
         result = simulation.execute(realtime=False)
     else:

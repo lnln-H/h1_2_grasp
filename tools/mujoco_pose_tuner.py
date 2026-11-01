@@ -15,17 +15,17 @@ import json
 import math
 import threading
 import time
-from pathlib import Path
 import tkinter as tk
+from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
 import mujoco
 import mujoco.viewer
 import numpy as np
 
+from h1_2_scene.paths import ASSET_DIR, PROJECT_DIR
 
-PROJECT_DIR = Path(__file__).resolve().parents[1]
-DEFAULT_XML = PROJECT_DIR / "assets" / "h1_2_ftp" / "hand_debug_scene.xml"
+DEFAULT_XML = ASSET_DIR / "h1_2_ftp" / "hand_debug_scene.xml"
 
 
 def euler_xyz_to_quaternion(roll: float, pitch: float, yaw: float) -> np.ndarray:
@@ -90,8 +90,7 @@ def find_joint(model: mujoco.MjModel, requested: str, keyword: str) -> int:
     candidates = [
         joint_id
         for joint_id in range(model.njnt)
-        if model.jnt_type[joint_id] == mujoco.mjtJoint.mjJNT_FREE
-        and keyword in joint_name(model, joint_id).lower()
+        if model.jnt_type[joint_id] == mujoco.mjtJoint.mjJNT_FREE and keyword in joint_name(model, joint_id).lower()
     ]
     if not candidates:
         raise ValueError(f"找不到名称包含 {keyword!r} 的 freejoint，请用命令行参数指定")
@@ -115,16 +114,13 @@ class TunerState:
         self.hand_dof = int(model.jnt_dofadr[hand_joint])
         self.object_dof = int(model.jnt_dofadr[object_joint])
         target_body = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, "hand_target")
-        self.hand_target_mocap = (
-            int(model.body_mocapid[target_body]) if target_body >= 0 else -1
-        )
+        self.hand_target_mocap = int(model.body_mocapid[target_body]) if target_body >= 0 else -1
         self.initial_qpos = self.data.qpos.copy()
         self.target_qpos = self.data.qpos.copy()
         self.scalar_joint_ids = [
             joint_id
             for joint_id in range(model.njnt)
-            if int(model.jnt_type[joint_id])
-            in (int(mujoco.mjtJoint.mjJNT_HINGE), int(mujoco.mjtJoint.mjJNT_SLIDE))
+            if int(model.jnt_type[joint_id]) in (int(mujoco.mjtJoint.mjJNT_HINGE), int(mujoco.mjtJoint.mjJNT_SLIDE))
         ]
         self.lock = threading.RLock()
         self.running = False
@@ -273,9 +269,7 @@ class PoseTunerGUI:
 
     def _current_free_pose(self, prefix: str) -> tuple[np.ndarray, np.ndarray]:
         xyz = np.array([self.scales[f"{prefix}_{axis}"].get() for axis in "xyz"], dtype=np.float64)
-        rpy = np.deg2rad(
-            [self.scales[f"{prefix}_{axis}"].get() for axis in ("roll", "pitch", "yaw")]
-        )
+        rpy = np.deg2rad([self.scales[f"{prefix}_{axis}"].get() for axis in ("roll", "pitch", "yaw")])
         return xyz, rpy
 
     def update_freejoint(self, prefix: str, _axis: str, _value: float) -> None:
@@ -353,9 +347,7 @@ class PoseTunerGUI:
         document["relative_to_object"] = {
             "hand_base": relative_body_pose(self.model, pose_data, object_body, hand_body)
         }
-        palm_body = mujoco.mj_name2id(
-            self.model, mujoco.mjtObj.mjOBJ_BODY, "right_palm_force_sensor"
-        )
+        palm_body = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_BODY, "right_palm_force_sensor")
         if palm_body >= 0:
             document["relative_to_object"]["palm_force_sensor"] = relative_body_pose(
                 self.model, pose_data, object_body, palm_body
@@ -429,9 +421,7 @@ def run_viewer(state: TunerState) -> None:
     controlled_qpos = []
     controlled_dofs = []
     for actuator_id in range(model.nu):
-        name = mujoco.mj_id2name(
-            model, mujoco.mjtObj.mjOBJ_ACTUATOR, actuator_id
-        ) or ""
+        name = mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_ACTUATOR, actuator_id) or ""
         if not name.startswith("right_"):
             continue
         joint_id = int(model.actuator_trnid[actuator_id, 0])
@@ -448,12 +438,8 @@ def run_viewer(state: TunerState) -> None:
     def set_mocap_target(target_qpos: np.ndarray) -> None:
         if state.hand_target_mocap < 0:
             raise RuntimeError("场景缺少 hand_target mocap body")
-        data.mocap_pos[state.hand_target_mocap] = target_qpos[
-            state.hand_qpos : state.hand_qpos + 3
-        ]
-        data.mocap_quat[state.hand_target_mocap] = target_qpos[
-            state.hand_qpos + 3 : state.hand_qpos + 7
-        ]
+        data.mocap_pos[state.hand_target_mocap] = target_qpos[state.hand_qpos : state.hand_qpos + 3]
+        data.mocap_quat[state.hand_target_mocap] = target_qpos[state.hand_qpos + 3 : state.hand_qpos + 7]
 
     with mujoco.viewer.launch_passive(model, data) as viewer:
         while viewer.is_running():
@@ -488,9 +474,7 @@ def run_viewer(state: TunerState) -> None:
                     if physics_step % control_decimation == 0:
                         error = target[controlled_qpos] - data.qpos[controlled_qpos]
                         velocity = data.qvel[controlled_dofs]
-                        data.ctrl[controlled_actuators] = np.clip(
-                            45.0 * error - 3.0 * velocity, -18.0, 18.0
-                        )
+                        data.ctrl[controlled_actuators] = np.clip(45.0 * error - 3.0 * velocity, -18.0, 18.0)
                     mujoco.mj_step(model, data)
                     physics_step += 1
                 applied_revision = revision
@@ -513,7 +497,7 @@ def create_parser() -> argparse.ArgumentParser:
     parser.add_argument("--object-freejoint", default="", help="物块 freejoint 名称")
     parser.add_argument(
         "--pose-file",
-        default=str(PROJECT_DIR / "hand_debug_pose.json"),
+        default=str(PROJECT_DIR / "grasp_poses/ftp_debug_pose.json"),
         help="保存姿态时的默认 JSON 路径",
     )
     return parser
@@ -528,9 +512,7 @@ def main() -> None:
     # 手只与物块碰撞；物块仍与桌面碰撞。
     for geom_id in range(model.ngeom):
         body_id = int(model.geom_bodyid[geom_id])
-        body_name = mujoco.mj_id2name(
-            model, mujoco.mjtObj.mjOBJ_BODY, body_id
-        ) or ""
+        body_name = mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_BODY, body_id) or ""
         if body_name.startswith("right_") and model.geom_contype[geom_id]:
             model.geom_contype[geom_id] = 2
             model.geom_conaffinity[geom_id] = 0

@@ -15,7 +15,7 @@ The model is split into three layers:
 Open the complete scene with:
 
 ```bash
-/home/lnln/miniconda3/envs/Newton/bin/python -m mujoco.viewer \
+uv run mjpython -m mujoco.viewer \
   --mjcf assets/h1_2_ftp/scene.xml
 ```
 
@@ -25,3 +25,7 @@ can use the split model without remapping names.
 
 `tools/split_ftp_mjcf.py` documents and reproduces the mechanical split from the
 legacy monolithic `scene_h1_2_with_FTP_hand.xml` source.
+
+On Linux/Windows, use `uv run python` instead of `uv run mjpython`.
+The default taught grasp is `assets/grasp_poses/right_ftp_table_grasp.json`.
+Run the Newton experiment with `uv run --extra newton python -m experiments.newton_grasp`.

@@ -1,0 +1,193 @@
+"""Editable single-hand MuJoCo environment and pose persistence."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import mujoco
+import numpy as np
+
+from h1_2_scene.paths import ASSET_DIR
+from h1_2_scene.transforms import quat_matrix
+
+
+class HandEnvironment:
+    def __init__(self, side="right"):
+        self.side = side
+        self.prefix = "R" if side == "right" else "L"
+        scene_path = ASSET_DIR / f"hand_grasp/{side}_scene.xml"
+        self.model = mujoco.MjModel.from_xml_path(str(scene_path))
+        self.data = mujoco.MjData(self.model)
+        self.hand_id = self.model.body(f"{self.prefix}_hand_base_link").id
+        self.mocap_id = int(self.model.body_mocapid[self.model.body("hand_target").id])
+        self.base_adr = int(self.model.jnt_qposadr[self.model.joint("hand_root_free").id])
+        self.block_id = self.model.body("block").id
+        self.block_adr = int(self.model.jnt_qposadr[self.model.joint("block_free").id])
+        self.joint_ids = self.model.actuator_trnid[:, 0].copy()
+        self.qadr = self.model.jnt_qposadr[self.joint_ids]
+        self.limits = self.model.jnt_range[self.joint_ids].copy()
+        self.joint_names = [self.model.joint(int(j)).name for j in self.joint_ids]
+        self.thumb_yaw = self.joint_names.index(f"{self.prefix}_thumb_proximal_yaw_joint")
+        self.all_joint_ids = np.array(
+            [j for j in range(self.model.njnt) if self.model.joint(j).name.startswith(self.prefix + "_")]
+        )
+        self.all_qadr = self.model.jnt_qposadr[self.all_joint_ids]
+        self.all_joint_names = [self.model.joint(int(j)).name for j in self.all_joint_ids]
+        # dq_full = coupling @ dq_active. Include follower contributions in IK.
+        self.coupling = np.zeros((self.model.nv, self.model.nu))
+        self.coupling[self.model.jnt_dofadr[self.joint_ids], np.arange(self.model.nu)] = 1
+        self.mimics = []
+        for eq in range(self.model.neq):
+            if self.model.eq_type[eq] != mujoco.mjtEq.mjEQ_JOINT:
+                continue
+            slave, master = int(self.model.eq_obj1id[eq]), int(self.model.eq_obj2id[eq])
+            offset, ratio = self.model.eq_data[eq, :2]
+            self.mimics.append((slave, master, float(ratio), float(offset)))
+            self.coupling[self.model.jnt_dofadr[slave]] = ratio * self.coupling[self.model.jnt_dofadr[master]]
+        self.reset()
+
+    @property
+    def position(self):
+        return self.data.mocap_pos[self.mocap_id]
+
+    @property
+    def quaternion(self):
+        return self.data.mocap_quat[self.mocap_id]
+
+    def reset(self):
+        self.simulating = False
+        self.grasp_phase = "edit"
+        self.grasp_result = None
+        self._step_remainder = 0.0
+        mujoco.mj_resetData(self.model, self.data)
+        self.data.ctrl[:] = np.clip(0, self.limits[:, 0], self.limits[:, 1])
+        self.refresh()
+        self.prepared_pose = self.pose()
+
+    def refresh(self):
+        if not self.simulating:
+            self.data.qpos[self.base_adr : self.base_adr + 3] = self.position
+            self.data.qpos[self.base_adr + 3 : self.base_adr + 7] = self.quaternion
+            self.data.qpos[self.qadr] = self.data.ctrl
+            for slave, master, ratio, offset in self.mimics:
+                self.data.qpos[self.model.jnt_qposadr[slave]] = (
+                    offset + ratio * self.data.qpos[self.model.jnt_qposadr[master]]
+                )
+            self.data.qvel[:] = 0
+        mujoco.mj_forward(self.model, self.data)
+
+    def set_joint(self, index, angle):
+        if self.simulating:
+            raise ValueError("Pause physics before editing the hand")
+        self.data.ctrl[index] = np.clip(angle, *self.limits[index])
+        self.refresh()
+
+    def step_physics(self):
+        """Advance one physics step using the current XML actuator targets."""
+        mujoco.mj_step(self.model, self.data)
+
+    def set_simulating(self, enabled):
+        if enabled == self.simulating:
+            return
+        if not enabled:
+            result = self.grasp_result
+            self._restore_pose(self.prepared_pose)
+            self.grasp_result = result
+            return
+        self.refresh()
+        self.prepared_pose = self.pose()
+        self.simulating = True
+        self._step_remainder = 0.0
+
+    def finger_chain(self, body_id):
+        chain = []
+        while body_id > 0 and body_id != self.hand_id:
+            for i, jid in enumerate(self.joint_ids):
+                if self.model.jnt_bodyid[jid] == body_id:
+                    chain.append(i)
+            body_id = int(self.model.body_parentid[body_id])
+        return chain if body_id == self.hand_id else []
+
+    def _block_contacts(self):
+        for i, contact in enumerate(self.data.contact):
+            bodies = self.model.geom_bodyid[[contact.geom1, contact.geom2]]
+            if self.block_id in bodies:
+                other = int(bodies[0] if bodies[1] == self.block_id else bodies[1])
+                yield i, contact, other
+
+    def contacts(self):
+        return [
+            {"body": self.model.body(other).name, "distance_m": float(contact.dist)}
+            for _, contact, other in self._block_contacts()
+            if other == self.hand_id or self.finger_chain(other)
+        ]
+
+    def pose(self):
+        hand_pos = self.data.xpos[self.hand_id]
+        hand_quat = self.data.xquat[self.hand_id]
+        block_pos = self.data.xpos[self.block_id]
+        block_quat = self.data.xquat[self.block_id]
+        inverse = block_quat * [1, -1, -1, -1]
+        relative_quat = np.empty(4)
+        mujoco.mju_mulQuat(relative_quat, inverse, hand_quat)
+        return {
+            "version": 2,
+            "side": self.side,
+            "units": "m,rad",
+            "quaternion_order": "wxyz",
+            "hand_frame": f"{self.prefix}_hand_base_link",
+            "hand_world": {"position": hand_pos.tolist(), "quaternion": hand_quat.tolist()},
+            "hand_in_block": {
+                "position": (quat_matrix(block_quat).T @ (hand_pos - block_pos)).tolist(),
+                "quaternion": relative_quat.tolist(),
+            },
+            "block_world": {"position": block_pos.tolist(), "quaternion": block_quat.tolist()},
+            "block_size_m": [0.1, 0.05, 0.05],
+            "joints": dict(zip(self.joint_names, self.data.qpos[self.qadr].tolist())),
+            "all_joints": dict(zip(self.all_joint_names, self.data.qpos[self.all_qadr].tolist())),
+            "joint_targets": dict(zip(self.joint_names, self.data.ctrl.tolist())),
+            "contacts": self.contacts(),
+            "grasp_test": self.grasp_result,
+        }
+
+    def save(self, path):
+        path = Path(path)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if not self.simulating:
+            self.prepared_pose = self.pose()
+        path.write_text(json.dumps(self.prepared_pose, indent=2) + "\n")
+
+    def load(self, path):
+        self._restore_pose(json.loads(Path(path).read_text()))
+
+    def _restore_pose(self, pose):
+        if pose.get("version") not in (1, 2) or pose.get("side") != self.side:
+            raise ValueError("Pose version or hand side does not match this scene")
+        if pose.get("quaternion_order") != "wxyz" or pose.get("units") != "m,rad":
+            raise ValueError("Expected meters, radians, and wxyz quaternions")
+        expected_names = self.all_joint_names if pose["version"] == 1 else self.joint_names
+        if set(pose["joints"]) != set(expected_names):
+            raise ValueError(f"Pose must contain {len(expected_names)} joint angles for version {pose['version']}")
+
+        def transform(key):
+            p = np.asarray(pose[key]["position"], dtype=float)
+            q = np.asarray(pose[key]["quaternion"], dtype=float)
+            if p.shape != (3,) or q.shape != (4,) or not np.all(np.isfinite(np.r_[p, q])):
+                raise ValueError(f"Invalid transform: {key}")
+            if np.linalg.norm(q) < 1e-8:
+                raise ValueError(f"Zero quaternion: {key}")
+            return p, q / np.linalg.norm(q)
+
+        hand_pos, hand_quat = transform("hand_world")
+        block_pos, block_quat = transform("block_world")
+        joints = np.array([pose["joints"][name] for name in self.joint_names], dtype=float)
+        if not np.all(np.isfinite(joints)):
+            raise ValueError("Joint angles must be finite")
+        self.reset()
+        self.position[:] = hand_pos
+        self.quaternion[:] = hand_quat
+        self.data.qpos[self.block_adr : self.block_adr + 7] = np.r_[block_pos, block_quat]
+        self.data.ctrl[:] = np.clip(joints, self.limits[:, 0], self.limits[:, 1])
+        self.refresh()
+        self.prepared_pose = self.pose()

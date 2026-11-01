@@ -212,6 +212,6 @@ uv run python hand_grasp_editor.py --headless --grasp-test --pose grasp_poses/my
 uv run python hand_grasp_editor.py --frames 5
 ```
 
-`hand_grasp.py` 提供不创建窗口的 `GraspEditor` 状态、IK、碰撞与姿态读写接口；`hand_grasp_editor.py` 提供 GLFW 交互窗口。原有 Newton 实验脚本保留。
+`h1_2_scene.runtime.hand_editor.GraspEditor` 提供不创建窗口的编辑会话；环境、手指 IK 和抓取任务分别位于 `envs.hand`、`controllers.finger_ik` 和 `tasks.hand_grasp`。`h1-hand-editor` 提供 GLFW 窗口，根目录 `hand_grasp_editor.py` 保留为兼容入口。Newton 实验位于外部 `experiments/`。安装与完整目录结构见 [架构说明](architecture.md)。
 
 模型来源及许可说明沿用 [资产来源](../assets/ASSET_SOURCE.md)。
