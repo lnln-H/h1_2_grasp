@@ -9,6 +9,7 @@ import mujoco
 from omegaconf import OmegaConf
 
 from h1_2_wbc.configuration import CONFIG_DIR, asset_path, timing
+from h1_2_wbc.joints import is_hand_joint
 from h1_2_wbc.models import robot_xml_tree
 from h1_2_wbc.paths import PROJECT_DIR
 
@@ -32,7 +33,7 @@ def build_scene(config, output_dir):
     dt, _, _ = timing(config)
     sim, robot = config.simulation, config.simulation.robot
     root = robot_xml_tree(*(asset_path(robot[key]) for key in ("body_xml", "left_hand_xml", "right_hand_xml")))
-    root.set("model", "h1_2_" + config.task.name)
+    root.set("model", "h1_2_" + Path(config.scene.xml).stem)
     root.find("compiler").set("inertiafromgeom", "auto")
     root.find("option").attrib.update(
         timestep=str(dt),
@@ -90,7 +91,7 @@ def build_scene(config, output_dir):
         joint = model.joint(model.actuator_trnid[aid, 0]).name
         category = (
             "hand"
-            if any(d in joint for d in ("thumb_", "index_", "middle_", "ring_", "little_"))
+            if is_hand_joint(joint)
             else "wrist"
             if "wrist" in joint
             else "arm"
@@ -101,7 +102,8 @@ def build_scene(config, output_dir):
         actuators.append(
             dict(joint=joint, kp=gains.kp, kd=gains.kd, limit=float(max(abs(model.actuator_ctrlrange[aid]))))
         )
-    table = model.geom("tabletop") if config.task.name == "grasp" else None
+    table_id = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_GEOM, "tabletop")
+    table = model.geom(table_id) if table_id >= 0 else None
     table_height = (
         float(model.geom_pos[table.id, 2] + model.body_pos[model.geom_bodyid[table.id], 2] + table.size[2])
         if table
@@ -112,8 +114,6 @@ def build_scene(config, output_dir):
         base_fixed=not robot.floating_base,
         actuators=actuators,
         table_height=table_height,
-        wall_observe_tip=list(config.task.observe),
-        grasp_observe=list(config.task.observe),
     )
     return path, metadata
 

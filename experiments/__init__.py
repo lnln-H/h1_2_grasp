@@ -1,1 +1,1 @@
-"""Executable experiments and acceptance checks; not part of the library."""
+"""Standalone task controllers, launchers, and source-only verification scripts."""

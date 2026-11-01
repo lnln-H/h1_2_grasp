@@ -1,63 +1,165 @@
-"""Compose physics, robot control and wrist vision for task execution."""
+"""Run a workbench task through the environment and configured viewer."""
 
-from h1_2_wbc.controllers.workbench import WorkbenchController
-from h1_2_wbc.envs.workbench import WorkbenchEnvironment
-from h1_2_wbc.perception.wrist import WristVision
+import csv
+import json
+import os
+import sys
+import time
+
+import numpy as np
+from omegaconf import OmegaConf
+
+from h1_2_wbc.configuration import timing
+from h1_2_wbc.envs.interaction import WorkbenchState, hand_object_contacts
+from h1_2_wbc.paths import PROJECT_DIR
 
 
-class Workbench:
-    def __init__(self, environment=None, config=None):
-        self.env = environment if environment is not None else WorkbenchEnvironment(config)
-        self.controller = WorkbenchController(self.env)
-        self.vision = WristVision(self.env)
-        self.model, self.data, self.config = self.env.model, self.env.data, self.env.config
-        self.object_body, self.switch_q = self.env.object_body, self.env.switch_q
-        self.observation = None
-        self.switch_observation = None
+class WorkbenchSimulation:
+    """Own the environment, task lifecycle, viewer and experiment outputs."""
 
-    @property
-    def switch_state(self):
-        return self.env.switch_state
+    def __init__(self, config, task_factory):
+        timing(config)
+        if config.run.seconds <= 0 or config.run.log_hz <= 0:
+            raise ValueError("run.seconds and run.log_hz must be positive")
+        if (config.run.headless or not config.viewer.enabled) and sys.platform.startswith("linux"):
+            os.environ.setdefault("MUJOCO_GL", "egl")
+        self.config, self.task_factory = config, task_factory
+        self.output = PROJECT_DIR / config.run.output_dir
+        self.output.mkdir(parents=True, exist_ok=True)
+        OmegaConf.save(config, self.output / "config.yaml", resolve=True)
+        self.env = self.viewer = None
+        self.controller = self.task = self.state = None
+        self.rows, self.last_log = [], -1.0
+        self.start_wall = None
 
-    @switch_state.setter
-    def switch_state(self, value):
-        self.env.switch_state = value
+    def __enter__(self):
+        from h1_2_wbc.envs.workbench import WorkbenchEnvironment
 
-    @property
-    def last_rgb(self):
-        return self.env.last_rgb
+        self.env = WorkbenchEnvironment(config=self.config)
+        self.start_wall = time.monotonic()
+        return self
 
-    def reset(self):
-        self.controller.reset()
-        self.observation = self.switch_observation = None
+    def __exit__(self, exc_type, exc_value, traceback):
+        try:
+            if self.viewer is not None:
+                self.viewer.close()
+        finally:
+            if self.env is not None:
+                self.env.close()
 
-    def move(self, position, **kwargs):
-        self.controller.move(position, **kwargs)
+    def make_task(self):
+        """Reset the physical state and recreate the task and its controller."""
+        from h1_2_wbc.controllers.workbench import WorkbenchController
 
-    def set_hand(self, closure, pointing=False):
-        self.controller.set_hand(closure, pointing)
+        _, info = self.env.reset()
+        self.controller = WorkbenchController(self.env.model, self.env.config, self.config)
+        positions = self.controller.reset(WorkbenchState(**info["state"]))
+        _, info = self.env.reset(options={"joint_position": positions})
+        self.state = WorkbenchState(**info["state"])
+        self.controller.update(self.state)
+        self.task = self.task_factory(self.controller, self.config, self.state)
+        self.last_log = -1.0
 
-    def set_grasp_hand(self, closure):
-        self.controller.set_grasp_hand(closure)
-
-    def step(self):
-        self.env.step_physics(self.controller.compute_torques())
-
-    def render_camera(self, force=False):
-        if not force and self.data.time - self.env.last_camera < 1 / self.env.settings.simulation.camera_hz:
-            return self.last_rgb
-        rgb, depth = self.env.capture_camera()
-        if self.env.settings.task.name == "grasp":
-            self.observation = self.vision.estimate_object(rgb, depth)
+    def _advance(self):
+        if not self.task.finished:
+            detect, force = self.task.camera_request(self.state)
+            if detect is not None:
+                self.state = self.env.observe(detect=detect, force_camera=force)
+            action = self.task.act(self.state)
         else:
-            self.switch_observation = self.vision.estimate_switch(rgb, depth)
-        return rgb
+            action = self.controller.action()
+        _, _, _, _, info = self.env.step(action)
+        self.state = WorkbenchState(**info["state"])
+        if self.state.time - self.last_log >= 1 / self.config.run.log_hz - 1e-9:
+            self.last_log = self.state.time
+            position = self.state.object_position.tolist() if self.state.object_position is not None else [None] * 3
+            self.rows.append(
+                [
+                    self.state.time,
+                    self.task.stage,
+                    *position,
+                    self.state.switch_angle,
+                    len(hand_object_contacts(self.state.contacts)),
+                    float(np.max(np.abs(self.state.torque))),
+                ]
+            )
 
-    def hand_contacts(self):
-        return self.env.hand_contacts()
+    def simulate(self):
+        """Advance one control period per iteration and let the viewer schedule rendering."""
+        from h1_2_wbc.apps.workbench_viewer import create_workbench_viewer
 
-    def opposing_contacts(self):
-        return self.env.opposing_contacts()
+        if self.task is None:
+            raise RuntimeError("Call make_task() before simulate()")
+        self.viewer = create_workbench_viewer(
+            self.config, self.env, lambda: self.task, self.make_task, lambda closure: self.controller.set_hand(closure)
+        )
+        run = self.config.run
+        while self.env.data.time + self.env.control_dt * 0.5 < run.seconds and self.viewer.is_running():
+            tick_wall = time.monotonic()
+            self.viewer.process_actions()
+            if self.viewer.should_step():
+                self._advance()
+            self.viewer.render()
+            if self.task.finished and run.stop_on_completion:
+                break
+            if self.viewer.interactive and run.realtime:
+                delay = self.env.control_dt - (time.monotonic() - tick_wall)
+                if delay > 0:
+                    time.sleep(delay)
+        if run.snapshot:
+            self._save_snapshot()
+        result = self._result()
+        self._save_results(result)
+        print(json.dumps(result, indent=2))
+        if run.require_success and not (self.task.finished and self.task.success):
+            raise RuntimeError(f"{self.config.task.name} did not succeed: {self.task.stage}: {self.task.reason}")
+        return result
 
-    def close(self):
-        self.env.close()
+    def _save_snapshot(self):
+        import cv2
+
+        from h1_2_wbc.apps.display import camera_overlay
+
+        self.env.render_camera(True)
+        cv2.imwrite(str(self.output / "wrist.png"), camera_overlay(self.env, self.task.stage, self.viewer.is_paused()))
+
+    def _result(self):
+        env, task, cfg = self.env, self.task, self.config
+        result = dict(
+            task=cfg.task.name,
+            backend="newton.solvers.SolverMuJoCo",
+            use_mujoco_cpu=True,
+            simulated_seconds=float(env.data.time),
+            physics_hz=cfg.simulation.physics_hz,
+            control_hz=cfg.simulation.control_hz,
+            physics_steps=env.physics_steps,
+            control_steps=env.control_steps,
+            wall_seconds=time.monotonic() - self.start_wall,
+            base_fixed=not cfg.simulation.robot.floating_base,
+            gravity=list(cfg.simulation.gravity),
+            stage=task.stage,
+            finished=task.finished,
+            success=task.success,
+            reason=task.reason,
+            events=task.events,
+        )
+        result.update(task.result_details(self.state))
+        return result
+
+    def _save_results(self, result):
+        (self.output / "last_run.json").write_text(json.dumps(result, indent=2))
+        with (self.output / "telemetry.csv").open("w", newline="") as file:
+            writer = csv.writer(file)
+            writer.writerow(
+                [
+                    "time_s",
+                    "stage",
+                    "object_x",
+                    "object_y",
+                    "object_z",
+                    "switch_rad",
+                    "hand_object_contacts",
+                    "max_motor_torque_Nm",
+                ]
+            )
+            writer.writerows(self.rows)

@@ -4,6 +4,8 @@ Unitree H1-2 + Inspire FTP Hand 的模型、调姿工具与抓取/开关实验�
 机器人以官方 [h1_2_with_FTP_hand.urdf](https://github.com/unitreerobotics/unitree_ros/blob/c0b722ba32084e2d75305014fdcc33b1d907ec4a/robots/h1_2_description/h1_2_with_FTP_hand.urdf)
 为基准，身体和左右手分别保存为 XML，保留浮动基座。
 
+给学生的架构教程：[机器人仿真项目的架构与设计原则](docs/simulation_architecture.md)，解释各模块如何协作、为什么这样分层，以及如何继续开发任务和仿真。
+
 ## 安装与运行
 
 ```bash
@@ -29,6 +31,8 @@ MuJoCo 自身的碰撞求解。默认 **500 Hz 物理、50 Hz 控制、50 Hz 目
 空格暂停，R 重置任务，O/C 张手/闭手，中键拖动旋转视角，滚轮缩放。
 腕部 RGB-D 图像由 MuJoCo 离屏传感器生成，按需在 ViewerGL 内显示并用于任务感知。
 窗口渲染跟不上时，实际运行可能慢于实时；仿真内部的物理与控制步长不变。
+窗口尺寸、相机视角和按键可通过 [viewer 配置](config/viewer/default.yaml) 调整，
+例如 `viewer.keys.reset=X`、`viewer.width=1000`；`viewer.enabled=false` 关闭窗口。
 
 也可在 ViewerGL 左侧 **Visualization → Show Contacts** 中启用。原生 MuJoCo CPU
 后端显示黄色接触点、绿色法向和红色接触力；仅有几何接触而无约束力时不显示力箭头。
@@ -51,6 +55,41 @@ uv run python -m experiments.verify_model
 界面和日志。每次运行在 `outputs/grasp/` 或 `outputs/switch/` 保存解析配置、
 生成场景 XML、结果及遥测；Hydra 保存参数覆盖记录。
 设置 `run.require_success=true` 可将任务未完成/失败作为非零退出状态。
+
+## 强化学习交互接口
+
+`WorkbenchEnvironment` 实现 Gymnasium 的 `reset(seed=..., options=...)` 和
+`step(action)`，并提供 `action_space`、`observation_space`。单次 `step` 推进一个
+50 Hz 控制周期，即 10 个 500 Hz 物理步。任务控制器读取状态后，发送以下两组数组：
+
+- `joint_position`：身体主动关节目标位置。
+- `hand_position`：双手主动关节目标位置。
+
+数组顺序分别由环境的 `robot_joint_names`、`hand_joint_names` 提供，角度单位为弧度。
+PD 增益由 [config/controller/pd.yaml](config/controller/pd.yaml) 按身体、手臂、手腕和手指配置，
+不随动作变化。环境对目标限速，按 `Kp * (目标 - 位置) - Kd * 速度` 计算力矩并按电机上限裁剪；
+从动关节仍由 XML mimic 约束驱动。观测包括关节位置、速度和场景物体状态；`info["state"]`
+还包含时间、接触、力矩和可选相机观测的快照。数组是副本，修改不会改变仿真状态。
+
+```python
+from h1_2_wbc.configuration import load_config
+from h1_2_wbc.envs.workbench import WorkbenchEnvironment
+
+env = WorkbenchEnvironment(load_config(["run.headless=true"]))
+obs, info = env.reset(seed=0)
+action = {
+    "joint_position": obs["joint_position"].copy(),
+    "hand_position": obs["hand_position"].copy(),
+}
+obs, reward, terminated, truncated, info = env.step(action)
+env.close()
+```
+
+基础环境不定义具体任务的奖励或结束条件：它返回零奖励且不会自行终止或截断。
+强化学习训练需要在外层任务 wrapper 中定义奖励、成功/失败终止和时间截断；当前
+动作空间使用物理单位且未归一化，训练时可按算法需要包装和归一化。
+抓取和开关的现有状态机分别在实验脚本中，它们只接收状态快照、生成动作，
+不会持有仿真环境。需要图像时由运行器按任务请求获取 RGB-D 与识别结果。
 
 ## 场景和机器人
 
@@ -126,12 +165,14 @@ uv run python scripts/hand_grasp_editor.py headless=true grasp_test=true pose=/t
 
 ## 代码与发行
 
-[逐文件结构](docs/architecture.md)。`src/h1_2_wbc/` 为包，`scripts/` 为调姿工具，
-`experiments/` 为外部实验/验收，`config/` 为 Hydra 配置。
+[逐文件结构](docs/architecture.md)。后续任务开发主要编辑 `experiments/newton_grasp.py`
+和 `experiments/newton_switch.py`，两者各自包含完整的任务状态机和成功判据。
+`src/h1_2_wbc/` 提供共享环境、控制器、感知和运行器；`scripts/` 为调姿工具，
+`config/` 为 Hydra 配置。`h1-workbench task=...` 由 `experiments/launch.py` 分发到对应实验。
 
 ```bash
 uv build
 ```
 
-wheel 包含模型资产和同一套 Hydra 配置；源码发行另含工具与实验。
+wheel 包含模型资产、同一套 Hydra 配置和两个实验入口；两个 verify 验收脚本仅随源码发行。
 包不会写入安装目录。用 `H1_2_WBC_WORKSPACE` 指定输出根目录。

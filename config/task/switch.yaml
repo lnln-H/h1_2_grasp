@@ -1,12 +1,11 @@
 name: switch
 desired_on: true
 observe: [0.38, -0.18, 1.27]
+initial_site: index_tip
+initial_rotation: ${controller.wall_rotation}
 pointing_closure: 0.85
 # null starts in the opposite detent to desired_on.
 initial_angle: null
-detent_angle: 0.28
-detent_stiffness: 1.2
-state_threshold: 0.16
 press_area_offset: 0.023
 face_offset: 0.016
 observe_delay: 3.0

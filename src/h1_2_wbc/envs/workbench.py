@@ -4,18 +4,28 @@ The source MjModel/Data are a read-only kinematics/rendering mirror. Physics is
 advanced only by SolverMuJoCo.step; no second MuJoCo simulation is stepped.
 """
 
+from copy import deepcopy
+from dataclasses import asdict
+
+import gymnasium as gym
 import mujoco
 import newton
 import numpy as np
 
 from h1_2_wbc.configuration import load_config, timing
+from h1_2_wbc.joints import actuator_groups
 from h1_2_wbc.paths import PROJECT_DIR
 
 from .build_scene import build_scene
+from .interaction import WorkbenchState, hand_object_contacts
 from .render_geometry import show_scene_geometry
 
 
-class WorkbenchEnvironment:
+class WorkbenchEnvironment(gym.Env):
+    """Gymnasium environment: task-free physics and position-controlled actuators."""
+
+    metadata = {"render_modes": []}
+
     def __init__(self, config=None):
         self.settings = config if config is not None else load_config()
         cfg = self.settings
@@ -31,10 +41,25 @@ class WorkbenchEnvironment:
         self.last_camera = -1.0
         self.switch_state = False
         self.physics_steps = self.control_steps = 0
-        self.object_body = self.model.body("object").id if cfg.task.name == "grasp" else None
+        object_body = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_BODY, "object")
+        switch_joint = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_JOINT, "switch_hinge")
+        self.object_body = object_body if object_body >= 0 else None
         self.object_geom = self.model.geom("object_geom").id if self.object_body is not None else None
-        self.switch_j = self.model.joint("switch_hinge").id if cfg.task.name == "switch" else None
+        self.switch_j = switch_joint if switch_joint >= 0 else None
         self.switch_q = self.model.jnt_qposadr[self.switch_j] if self.switch_j is not None else None
+        builder = self._build_solver()
+        self._map_backend(builder)
+        self._configure_actuators()
+        self._configure_spaces()
+        self.observation = self.switch_observation = None
+        from h1_2_wbc.perception.wrist import WristVision
+
+        self.vision = WristVision(self)
+        self.reset()
+
+    def _build_solver(self):
+        """Import the XML scene and initialize Newton's MuJoCo solver."""
+        cfg = self.settings
         builder = newton.ModelBuilder()
         newton.solvers.SolverMuJoCo.register_custom_attributes(builder)
         builder.add_mjcf(
@@ -75,6 +100,10 @@ class WorkbenchEnvironment:
             njmax=sim.njmax,
             nconmax=sim.nconmax,
         )
+        return builder
+
+    def _map_backend(self, builder):
+        """Map source joints and bodies to their solver counterparts."""
         backend = self.solver.mj_model
         self._joints = []
         for j in range(self.model.njnt):
@@ -127,6 +156,165 @@ class WorkbenchEnvironment:
             raise ValueError("Source actuator order/count was not preserved")
         self.validate_backend()
 
+    def _configure_actuators(self):
+        """Set up actuator indices, configured gains and target rate limits."""
+        cfg = self.settings
+        self.actuator_names = tuple(a["joint"] for a in self.config["actuators"])
+        self._qadr = self.model.jnt_qposadr[[self.model.joint(n).id for n in self.actuator_names]]
+        self._vadr = self.model.jnt_dofadr[[self.model.joint(n).id for n in self.actuator_names]]
+        self._robot, self._hand = actuator_groups(self.actuator_names)
+        self.robot_joint_names = tuple(self.actuator_names[i] for i in self._robot)
+        self.hand_joint_names = tuple(self.actuator_names[i] for i in self._hand)
+        self._command = np.zeros(self.model.nu)
+        self._kp = np.array([a["kp"] for a in self.config["actuators"]], dtype=float)
+        self._kd = np.array([a["kd"] for a in self.config["actuators"]], dtype=float)
+        if any(not np.isfinite(g).all() or np.any(g < 0) for g in (self._kp, self._kd)):
+            raise ValueError("Configured PD gains must be finite and non-negative")
+        self._joint_speed = np.full(self.model.nu, cfg.controller.joint_speed, dtype=float)
+        self._joint_speed[self._hand] = cfg.controller.hand.speed
+        if not np.isfinite(self._joint_speed).all() or np.any(self._joint_speed < 0):
+            raise ValueError("Configured joint speeds must be finite and non-negative")
+
+    def _configure_spaces(self):
+        """Describe the Gymnasium action and observation arrays."""
+        float_box = lambda n: gym.spaces.Box(-np.inf, np.inf, shape=(n,), dtype=np.float64)
+        nr, nh = len(self._robot), len(self._hand)
+        self.action_space = gym.spaces.Dict(
+            {
+                "joint_position": float_box(nr),
+                "hand_position": float_box(nh),
+            }
+        )
+        self.observation_space = gym.spaces.Dict(
+            {
+                "qpos": float_box(self.model.nq),
+                "qvel": float_box(self.model.nv),
+                "joint_position": float_box(nr),
+                "joint_velocity": float_box(nr),
+                "hand_position": float_box(nh),
+                "hand_velocity": float_box(nh),
+                "object_position": float_box(3),
+                "switch_angle": float_box(1),
+                "object_present": gym.spaces.Discrete(2),
+                "switch_present": gym.spaces.Discrete(2),
+                "switch_on": gym.spaces.Discrete(2),
+                "opposing_contacts": gym.spaces.Discrete(2),
+            }
+        )
+
+    def reset(self, *, seed=None, options=None):
+        """Reset and return Gymnasium observation/info; options may set joint_position."""
+        super().reset(seed=seed)
+        options = options or {}
+        joint_position = options.get("joint_position")
+        mujoco.mj_resetData(self.model, self.data)
+        if joint_position is not None:
+            positions = np.asarray(joint_position, dtype=float)
+            if positions.shape != (self.model.nu,) or not np.isfinite(positions).all():
+                raise ValueError("Initial position must contain one finite value per actuator")
+            self.data.qpos[self._qadr] = positions
+        for e in range(self.model.neq):
+            if self.model.eq_type[e] == mujoco.mjtEq.mjEQ_JOINT:
+                a, b = self.model.eq_obj1id[e], self.model.eq_obj2id[e]
+                x = self.data.qpos[self.model.jnt_qposadr[b]]
+                self.data.qpos[self.model.jnt_qposadr[a]] = sum(self.model.eq_data[e, k] * x**k for k in range(5))
+        mujoco.mj_forward(self.model, self.data)
+        self.last_rgb = self.last_depth = None
+        self.observation = self.switch_observation = None
+        self.reset_physics()
+        self._command = self.data.qpos[self._qadr].copy()
+        state = self.observe()
+        return self._observation_dict(state), self._info(state)
+
+    def observe(self, *, detect=None, force_camera=False):
+        """Return a detached state snapshot; camera acquisition is optional."""
+        if detect is not None:
+            self.render_camera(force_camera, detect=detect)
+        contacts = tuple(self.contact_bodies())
+        return WorkbenchState(
+            time=float(self.data.time),
+            qpos=self.data.qpos.copy(),
+            qvel=self.data.qvel.copy(),
+            joint_position=self.data.qpos[self._qadr[self._robot]].copy(),
+            joint_velocity=self.data.qvel[self._vadr[self._robot]].copy(),
+            hand_position=self.data.qpos[self._qadr[self._hand]].copy(),
+            hand_velocity=self.data.qvel[self._vadr[self._hand]].copy(),
+            robot_joint_names=self.robot_joint_names,
+            hand_joint_names=self.hand_joint_names,
+            object_position=None if self.object_body is None else self.data.xpos[self.object_body].copy(),
+            switch_angle=None if self.switch_q is None else float(self.data.qpos[self.switch_q]),
+            switch_on=None if self.switch_q is None else self.switch_state,
+            contacts=contacts,
+            opposing_contacts=self.opposing_contacts(contacts),
+            object_observation=deepcopy(self.observation),
+            switch_observation=deepcopy(self.switch_observation),
+            rgb=None if self.last_rgb is None else self.last_rgb.copy(),
+            depth=None if self.last_depth is None else self.last_depth.copy(),
+            torque=self.data.ctrl.copy(),
+            physics_steps=self.physics_steps,
+            control_steps=self.control_steps,
+        )
+
+    def render_camera(self, force=False, *, detect=None):
+        if not force and self.data.time - self.last_camera < 1 / self.settings.simulation.camera_hz:
+            rgb, depth = self.last_rgb, self.last_depth
+        else:
+            rgb, depth = self.capture_camera()
+        if detect == "object":
+            self.observation = self.vision.estimate_object(rgb, depth)
+        elif detect == "switch":
+            self.switch_observation = self.vision.estimate_switch(rgb, depth)
+        elif detect is not None:
+            raise ValueError(f"Unknown camera detection: {detect}")
+        return rgb
+
+    def _observation_dict(self, state):
+        return {
+            "qpos": state.qpos.copy(),
+            "qvel": state.qvel.copy(),
+            "joint_position": state.joint_position.copy(),
+            "joint_velocity": state.joint_velocity.copy(),
+            "hand_position": state.hand_position.copy(),
+            "hand_velocity": state.hand_velocity.copy(),
+            "object_position": np.zeros(3) if state.object_position is None else state.object_position.copy(),
+            "switch_angle": np.array([state.switch_angle if state.switch_angle is not None else 0.0]),
+            "object_present": int(state.object_position is not None),
+            "switch_present": int(state.switch_angle is not None),
+            "switch_on": int(bool(state.switch_on)),
+            "opposing_contacts": int(state.opposing_contacts),
+        }
+
+    def _info(self, state):
+        return {
+            "state": asdict(state),
+            "time": state.time,
+            "torque": state.torque.copy(),
+            "robot_joint_names": state.robot_joint_names,
+            "hand_joint_names": state.hand_joint_names,
+            "contacts": state.contacts,
+            "physics_steps": state.physics_steps,
+            "control_steps": state.control_steps,
+        }
+
+    def step(self, action):
+        """Advance one control period; reward and episode termination belong to task wrappers."""
+        if not isinstance(action, dict) or set(action) != set(self.action_space.spaces):
+            raise ValueError("Action must contain joint_position and hand_position")
+        target = np.empty(self.model.nu)
+        for name, indices in (("joint_position", self._robot), ("hand_position", self._hand)):
+            position = np.asarray(action[name], dtype=float)
+            if position.shape != (len(indices),) or not np.isfinite(position).all():
+                raise ValueError(f"{name} must match its joint order and contain finite values")
+            target[indices] = position
+        delta = np.clip(
+            target - self._command, -self._joint_speed * self.control_dt, self._joint_speed * self.control_dt
+        )
+        self._command += delta
+        torque = self._kp * (self._command - self.data.qpos[self._qadr]) - self._kd * self.data.qvel[self._vadr]
+        self.step_physics(torque)
+        state = self.observe()
+        return self._observation_dict(state), 0.0, False, False, self._info(state)
+
     def validate_backend(self):
         """Fail on import drift of the editor contact profile and robot dynamics."""
         backend = self.solver.mj_model
@@ -165,10 +353,7 @@ class WorkbenchEnvironment:
             target.qpos[qb] = self.data.qpos[qa]
             target.qvel[vb] = self.data.qvel[va]
         if self.switch_q is not None:
-            task = self.settings.task
-            angle = task.initial_angle
-            if angle is None:
-                angle = -task.detent_angle if task.desired_on else task.detent_angle
+            angle = self.settings.scene.switch.initial_angle
             self.data.qpos[self.switch_q] = angle
             for qa, qb, _, _ in self._joints:
                 if qa.start == self.switch_q:
@@ -212,7 +397,7 @@ class WorkbenchEnvironment:
             if self.apply_external_forces is not None:
                 self.apply_external_forces(self.state_0)
             if self._switch_dof is not None:
-                t = self.settings.task
+                t = self.settings.scene.switch
                 theta = self.solver.mj_data.qpos[self._backend_switch_q]
                 self._joint_forces[self._switch_dof] = t.detent_stiffness * theta * (t.detent_angle**2 - theta**2)
                 self.control.joint_f.assign(self._joint_forces)
@@ -224,7 +409,7 @@ class WorkbenchEnvironment:
         if not np.isfinite(self.data.qpos).all() or not np.isfinite(self.data.qvel).all():
             raise RuntimeError("Non-finite simulation state")
         if self.switch_q is not None:
-            threshold = self.settings.task.state_threshold
+            threshold = self.settings.scene.switch.state_threshold
             theta = self.data.qpos[self.switch_q]
             if theta > threshold:
                 self.switch_state = True
@@ -255,18 +440,16 @@ class WorkbenchEnvironment:
             contacts.append((self.model.body(bodies[0]).name, self.model.body(bodies[1]).name, float(force[0])))
         return contacts
 
-    def hand_contacts(self):
-        return [
-            (b if a == "object" else a, force)
-            for a, b, force in self.contact_bodies()
-            if (a == "object" and b.startswith("right_")) or (b == "object" and a.startswith("right_"))
-        ]
+    def hand_contacts(self, contacts=None):
+        return hand_object_contacts(self.contact_bodies() if contacts is None else contacts)
 
-    def opposing_contacts(self):
-        contacts = [
-            name for name, force in self.hand_contacts() if force > self.settings.simulation.contact_force_threshold
+    def opposing_contacts(self, contacts=None):
+        names = [
+            name
+            for name, force in self.hand_contacts(contacts)
+            if force > self.settings.simulation.contact_force_threshold
         ]
-        return any("thumb" in name for name in contacts) and any("thumb" not in name for name in contacts)
+        return any("thumb" in name for name in names) and any("thumb" not in name for name in names)
 
     def capture_camera(self):
         if self.renderer is None:

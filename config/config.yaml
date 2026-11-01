@@ -2,6 +2,7 @@ defaults:
   - simulation: mujoco
   - controller: pd
   - perception: rgbd
+  - viewer: default
   - task: grasp
   - scene: ${task}
   - _self_

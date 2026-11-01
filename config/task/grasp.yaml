@@ -1,5 +1,7 @@
 name: grasp
 observe: [0.40, -0.25, 1.17]
+initial_site: grasp_site
+initial_rotation: ${controller.grasp_rotation}
 observe_delay: 3.0
 observe_timeout: 7.0
 pregrasp_height: 0.13
