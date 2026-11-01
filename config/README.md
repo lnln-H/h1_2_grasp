@@ -12,7 +12,7 @@
 | `controller/pd.yaml` | PD、关节限速、初始左臂姿态、手型、IK 和末端朝向 |
 | `task/grasp.yaml` | 观察、接近、闭指、试抬、抬升、保持及成功判据 |
 | `task/switch.yaml` | ON/OFF 目标、双稳态机构、按压路径、阶段时长和视觉确认 |
-| `scene/grasp.yaml`、`scene/switch.yaml` | 场景 XML、传感器附件 XML、机器人初始位姿、相机分辨率 |
+| `scene/grasp.yaml`、`scene/switch.yaml` | 场景 XML、传感器附件 XML、机器人初始位姿、相机分辨率、ViewerGL 地面颜色 |
 | `perception/rgbd.yaml` | 颜色、深度、平面拟合和开关状态识别参数 |
 | `editor.yaml`、`task/hand.yaml` | 独立手编辑器启动选项及闭指/抬升测试 |
 | `model.yaml`、`export.yaml` | 官方 URDF 转换和整机 XML 导出的输入输出路径 |
@@ -37,6 +37,7 @@ uv run --extra newton --extra vision h1-workbench task=switch task.desired_on=fa
 uv run h1-build-scene task=switch
 uv run h1-workbench task=grasp simulation.robot.floating_base=false
 uv run h1-workbench task=switch --cfg job --resolve
+uv run h1-workbench task=grasp run.camera_window=true
 uv run python scripts/hand_grasp_editor.py hand=left
 ```
 
@@ -44,3 +45,6 @@ uv run python scripts/hand_grasp_editor.py hand=left
 显式设置 `task.initial_angle` 可覆盖该规则。`run.require_success=true` 会在任务未完成
 或失败时返回非零退出状态。每次运行保存完整解析配置、生成场景、结果和遥测；
 Hydra 另存命令行覆盖记录。wheel 内含相同配置，安装后也可以覆盖。
+
+图形窗口均使用 Newton ViewerGL；`run.camera_window=true` 将腕部 RGB-D 图像显示在
+ViewerGL 内。相机图像仍由 MuJoCo 离屏传感器生成，用于 RGB-D 任务感知。

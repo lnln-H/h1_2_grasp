@@ -22,21 +22,18 @@ def run_experiment(config):
     if run.headless and sys.platform.startswith("linux"):
         os.environ.setdefault("MUJOCO_GL", "egl")
     import cv2
-    import mujoco
-    import mujoco.viewer
 
     from h1_2_wbc.runtime.workbench import Workbench
     from h1_2_wbc.tasks.wall_switch import SwitchTask
     from h1_2_wbc.tasks.workbench_grasp import GraspTask
 
-    from .display import camera_overlay, configure_overview
+    from .display import camera_overlay
 
     output = PROJECT_DIR / run.output_dir
     output.mkdir(parents=True, exist_ok=True)
     OmegaConf.save(config, output / "config.yaml", resolve=True)
     w = Workbench(config=config)
     viewer = None
-    paused = False
     keys, rows = [], []
     start_wall, last_log, last_ui = time.monotonic(), -1.0, -1.0
 
@@ -46,8 +43,38 @@ def run_experiment(config):
     try:
         task = make_task()
         if not run.headless:
-            viewer = mujoco.viewer.launch_passive(w.model, w.data, key_callback=keys.append)
-            configure_overview(viewer.cam)
+            import newton.viewer
+            import pyglet
+            import warp as wp
+
+            viewer = newton.viewer.ViewerGL(width=1360, height=980)
+            viewer.renderer.set_title("H1-2 manipulation | Newton ViewerGL")
+            viewer.set_model(w.env.newton_model)
+            viewer.set_camera(wp.vec3(2.0, -2.0, 1.8))
+            viewer.camera.look_at((0.25, -0.08, 1.0))
+            w.env.apply_external_forces = viewer.apply_forces
+            viewer.renderer.register_key_press(
+                lambda symbol, modifiers: (
+                    keys.append(symbol) if not viewer.gui or not viewer.gui.is_keyboard_capturing() else None
+                )
+            )
+            viewer.set_reset_callback(lambda: keys.append(pyglet.window.key.R))
+
+            def draw_task(imgui):
+                imgui.separator()
+                imgui.text(f"Task: {task_cfg.name} / {task.stage}")
+                imgui.text(f"Time: {w.data.time:.2f} s")
+                if imgui.button("Reset [R]"):
+                    keys.append(pyglet.window.key.R)
+                if imgui.button("Open hand [O]"):
+                    keys.append(pyglet.window.key.O)
+                imgui.same_line()
+                if imgui.button("Close hand [C]"):
+                    keys.append(pyglet.window.key.C)
+                if task.finished:
+                    imgui.text_wrapped(task.reason or ("Task succeeded" if task.success else "Task failed"))
+
+            viewer.register_ui_callback(draw_task)
             print("SPACE: pause | R: reset scene/task | O/C: open/close | ESC: close viewer", flush=True)
         while w.data.time + w.env.control_dt * 0.5 < run.seconds:
             if viewer is not None and not viewer.is_running():
@@ -55,17 +82,16 @@ def run_experiment(config):
             tick_wall = time.monotonic()
             while keys:
                 key = keys.pop(0)
-                if key == ord("R"):
+                if key == pyglet.window.key.R:
                     w.reset()
                     task = make_task()
-                    paused, last_log = False, -1.0
-                elif key == ord("O"):
+                    viewer._paused = False
+                    last_log = -1.0
+                elif key == pyglet.window.key.O:
                     w.set_hand(0)
-                elif key == ord("C"):
+                elif key == pyglet.window.key.C:
                     w.set_hand(1)
-                elif key == 32:
-                    paused = not paused
-            if not paused:
+            if viewer is None or viewer.should_step():
                 if not task.finished:
                     task.tick()
                 w.step()
@@ -87,9 +113,18 @@ def run_experiment(config):
                 last_ui = now
                 if run.camera_window:
                     w.render_camera()
-                    cv2.imshow("H1-2 wrist RGB-D", camera_overlay(w, task.stage, paused))
-                    cv2.waitKey(1)
-                viewer.sync()
+                # MuJoCo's offscreen RGB-D sensor uses a separate GL context.
+                # Restore the ViewerGL context after any task camera capture.
+                viewer.renderer.window.switch_to()
+                if run.camera_window:
+                    if w.last_rgb is not None:
+                        viewer.log_image(
+                            "Wrist RGB-D",
+                            cv2.cvtColor(camera_overlay(w, task.stage, viewer.is_paused()), cv2.COLOR_BGR2RGB),
+                        )
+                viewer.begin_frame(float(w.data.time))
+                viewer.log_state(w.env.state_0)
+                viewer.end_frame()
             if task.finished and run.stop_on_completion:
                 break
             if not run.headless and run.realtime:
@@ -98,7 +133,9 @@ def run_experiment(config):
                     time.sleep(delay)
         if run.snapshot:
             w.render_camera(True)
-            cv2.imwrite(str(output / "wrist.png"), camera_overlay(w, task.stage, paused))
+            cv2.imwrite(
+                str(output / "wrist.png"), camera_overlay(w, task.stage, viewer.is_paused() if viewer else False)
+            )
         result = dict(
             task=task_cfg.name,
             backend="newton.solvers.SolverMuJoCo",
@@ -151,10 +188,10 @@ def run_experiment(config):
         return result
     finally:
         if viewer:
+            if not viewer.renderer.has_exit():
+                viewer.renderer.window.switch_to()
             viewer.close()
         w.close()
-        if not run.headless and run.camera_window:
-            cv2.destroyAllWindows()
 
 
 @hydra.main(version_base="1.3", config_path=str(CONFIG_DIR), config_name="config")

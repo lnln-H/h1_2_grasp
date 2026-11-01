@@ -34,6 +34,7 @@ experiments/                grasp/switch 入口及验收
 | `envs/build_scene.py` | 读取机器人和独立场景 XML，挂载传感器，应用运行参数，生成并校验场景；不创建程序化几何。对应 `h1-build-scene`。 |
 | `envs/workbench.py` | grasp/switch 共用的 Newton `SolverMuJoCo` 环境；原生 CPU MuJoCo 接触、十个物理子步、实际接触力、相机、重置及后端参数校验。 |
 | `envs/hand.py` | 独立左右手模型、mimic、静态调姿、接触及 v3 JSON 保存/加载。 |
+| `envs/render_geometry.py` | 为 ViewerGL 标记任务场景可见几何及可配置地面颜色，不修改碰撞行为。 |
 | `controllers/workbench.py` | 整机七自由度右臂 IK、六主动手指目标、关节限速和受官方电机上限约束的 PD；每控制周期更新一次。 |
 | `controllers/hand_pd.py` | 独立手角度目标到限幅 PD 力矩。 |
 | `controllers/finger_ik.py` | 暂停时用耦合雅可比拖拽指节，计入从动关节传动关系。 |
@@ -43,14 +44,15 @@ experiments/                grasp/switch 入口及验收
 | `tasks/hand_grasp.py` | 独立手闭指/抬升/保持；检查抬升、相对跟随、承载力及地面支撑。 |
 | `runtime/workbench.py` | 组合整机环境、PD/IK 和视觉；一次 `step()` 完成一个控制周期。 |
 | `runtime/hand_editor.py` | 组合独立手环境、手指 IK、50 Hz PD 和抓取状态机。 |
-| `apps/workbench.py` | Hydra 配置、任务构造、交互/无界面循环、结果和遥测；对应 `h1-workbench`。 |
-| `apps/display.py` | 总览相机和 RGB-D 识别结果叠加。 |
+| `apps/workbench.py` | Hydra 配置、任务构造、ViewerGL 交互/无界面循环、结果和遥测；对应 `h1-workbench`。 |
+| `apps/hand_viewer.py` | 手部 ViewerGL、手掌/手指射线拾取、鼠标拖拽和 ImGui 调姿面板；显示状态从独立手 MuJoCo 状态同步。 |
+| `apps/display.py` | 腕部 RGB-D 识别结果叠加。 |
 
 各子包的 `__init__.py` 仅声明 Python 包，无隐藏初始化。
 
 | 包外代码 | 职责 |
 | --- | --- |
-| `scripts/hand_grasp_editor.py` | GLFW 拖拽和滑块、DPI 字体、按键、保存加载；由 Hydra `editor.yaml` 启动。 |
+| `scripts/hand_grasp_editor.py` | Hydra `editor.yaml` 入口，负责左右手、位姿加载和无界面运行，并启动 ViewerGL 调姿窗口。 |
 | `experiments/newton_grasp.py` | 使用默认 grasp 配置启动同一个应用。 |
 | `experiments/newton_switch.py` | 使用 switch 配置启动同一个应用。 |
 | `experiments/verify_model.py` | 官方 URDF、网格、惯性、关节、mimic、浮动基座和 FK/导出一致性校验。 |
@@ -72,6 +74,12 @@ Newton 导入后可能改变名称和内部顺序。环境按源关节名建立�
 `control.mujoco.ctrl` 按 XML 电机顺序传入。碰撞和接触力取自实际求解器，
 再映射回官方身体名称。CPU 后端保留自身双精度状态和 warm start，避免每子步
 重新导入 Newton 单精度 FK。重置时才将准备好的状态发布给后端。
+
+整机窗口通过 Newton ViewerGL 直接显示 Newton `State`；鼠标拾取产生的外力在每个
+物理子步传给 Newton。手部工具保留原生 MuJoCo 物理，将刚体位姿同步到 ViewerGL
+显示模型；拖拽拾取用 MuJoCo 射线查询，指节调整仍走耦合 IK。腕部 RGB-D 是任务
+感知输入，由 MuJoCo 离屏传感器生成；可选图像窗口由 ViewerGL 显示。两个 OpenGL
+上下文在采集和显示时显式切换。
 
 XML 保留碰撞掩码：默认机器人内部不碰撞，任务物体仍能与手、桌面、地面或开关
 接触。不能对整个导入场景关闭 self collisions，否则物块与桌面也可能被过滤。

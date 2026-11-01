@@ -3,11 +3,6 @@
 import cv2
 
 
-def configure_overview(camera):
-    camera.lookat[:] = [0.25, -0.08, 1.0]
-    camera.distance, camera.azimuth, camera.elevation = 3.1, 80, -12
-
-
 def camera_overlay(w, stage="MANUAL: B=ON N=OFF G=grasp", paused=False):
     image = cv2.cvtColor(w.last_rgb, cv2.COLOR_RGB2BGR)
     if w.observation:

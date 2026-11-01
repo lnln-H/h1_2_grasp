@@ -14,13 +14,19 @@ uv run python -m experiments.newton_grasp run.headless=true
 uv run python -m experiments.newton_switch run.headless=true
 uv run h1-workbench task=switch task.desired_on=false run.headless=true
 
-# macOS 图形界面（Linux/Windows 使用 python）
-uv run mjpython -m h1_2_wbc.apps.workbench task=switch
+# Newton ViewerGL 窗口（macOS、Linux、Windows 均使用普通 Python）
+uv run python -m experiments.newton_grasp
+uv run python -m experiments.newton_switch
+# 在 ViewerGL 中显示腕部相机图像
+uv run python -m experiments.newton_grasp run.camera_window=true
 ```
 
 两个整机环境均由 **Newton `SolverMuJoCo(use_mujoco_cpu=True)`** 推进物理，使用
-MuJoCo 自身的碰撞求解。默认 **500 Hz 物理、50 Hz 控制、50 Hz 显示**；PD 每
-20 ms 计算一次力矩，保持 10 个 2 ms 子步。界面按空格暂停，R 重置任务，O/C 张手/闭手。
+MuJoCo 自身的碰撞求解。默认 **500 Hz 物理、50 Hz 控制、50 Hz 目标显示频率**；PD 每
+20 ms 计算一次力矩，保持 10 个 2 ms 子步。可视化统一使用 Newton ViewerGL：
+空格暂停，R 重置任务，O/C 张手/闭手，中键拖动旋转视角，滚轮缩放。
+腕部 RGB-D 图像由 MuJoCo 离屏传感器生成，按需在 ViewerGL 内显示并用于任务感知。
+窗口渲染跟不上时，实际运行可能慢于实时；仿真内部的物理与控制步长不变。
 
 所有入口使用 Hydra 的 `key=value` 覆盖配置，不再使用旧 argparse 参数：
 
@@ -96,7 +102,8 @@ uv run python scripts/hand_grasp_editor.py headless=true grasp_test=true pose=/t
 
 拖动手掌/手指或使用滑块；S 保存，L 加载，空格开始 PD 闭指、抬升和保持；再次暂停
 恢复准备好的位姿。拇指 yaw 保持，屈曲目标从当前角度向内增加 0.1 rad。
-调姿工具继续使用原生 MuJoCo；它与整机实验共用手模型、碰撞配置和 PD 增益。
+调姿窗口使用 Newton ViewerGL，独立手物理仍由原生 MuJoCo 推进；它与整机实验共用
+手模型、碰撞配置和 PD 增益。
 [交互与姿态格式](docs/hand_grasp.md)。个人文件不会被覆盖。
 
 ## 当前验证结果

@@ -12,6 +12,7 @@ from h1_2_wbc.configuration import load_config, timing
 from h1_2_wbc.paths import PROJECT_DIR
 
 from .build_scene import build_scene
+from .render_geometry import show_scene_geometry
 
 
 class WorkbenchEnvironment:
@@ -25,6 +26,7 @@ class WorkbenchEnvironment:
         self.model = mujoco.MjModel.from_xml_path(str(self.scene_path))
         self.data = mujoco.MjData(self.model)
         self.renderer = None
+        self.apply_external_forces = None
         self.last_rgb = self.last_depth = None
         self.last_camera = -1.0
         self.switch_state = False
@@ -43,12 +45,17 @@ class WorkbenchEnvironment:
             enable_self_collisions=True,
             parse_visuals_as_colliders=False,
         )
+        show_scene_geometry(builder, "pelvis", ground_color=cfg.scene.viewer_ground_color)
         self.newton_model = builder.finalize(device=cfg.simulation.device)
         # Newton regularizes positive sensor-frame inertias below 1e-10 by
         # adding about 1e-6. MuJoCo has already validated this XML, so retain
         # its imported physical tensors before constructing the solver.
         self.newton_model.body_inertia.assign(np.asarray(builder.body_inertia, dtype=np.float32))
         self.newton_model.body_inv_inertia.assign(np.asarray(builder.body_inv_inertia, dtype=np.float32))
+        self._switch_shape = next(
+            (i for i, label in enumerate(self.newton_model.shape_label) if label.endswith("/switch_led")), None
+        )
+        self._visual_switch_state = None
         self.state_0, self.state_1 = self.newton_model.state(), self.newton_model.state()
         self.control = self.newton_model.control()
         sim = cfg.simulation
@@ -171,6 +178,7 @@ class WorkbenchEnvironment:
         self.last_camera = -1.0
         mujoco.mj_forward(self.solver.mj_model, target)
         self._sync_observation()
+        self._update_switch_visual()
         q = self.newton_model.joint_q.numpy().copy()
         for j, start in self._newton_joints:
             adr = self.model.jnt_qposadr[j]
@@ -201,6 +209,8 @@ class WorkbenchEnvironment:
         self.control.mujoco.ctrl.assign(torques.astype(np.float32))
         for _ in range(self.substeps):
             self.state_0.clear_forces()
+            if self.apply_external_forces is not None:
+                self.apply_external_forces(self.state_0)
             if self._switch_dof is not None:
                 t = self.settings.task
                 theta = self.solver.mj_data.qpos[self._backend_switch_q]
@@ -220,8 +230,18 @@ class WorkbenchEnvironment:
                 self.switch_state = True
             elif theta < -threshold:
                 self.switch_state = False
-            led = self.model.geom("switch_led").id
-            self.model.geom_rgba[led] = [0.05, 0.85, 0.3, 1] if self.switch_state else [0.55, 0.12, 0.08, 1]
+            self._update_switch_visual()
+
+    def _update_switch_visual(self):
+        if self.switch_q is None:
+            return
+        color = [0.05, 0.85, 0.3, 1] if self.switch_state else [0.55, 0.12, 0.08, 1]
+        self.model.geom_rgba[self.model.geom("switch_led").id] = color
+        if self._switch_shape is not None and self._visual_switch_state != self.switch_state:
+            colors = self.newton_model.shape_color.numpy()
+            colors[self._switch_shape] = color[:3]
+            self.newton_model.shape_color.assign(colors)
+            self._visual_switch_state = self.switch_state
 
     def contact_bodies(self):
         """Actual solver contacts/forces, mapped back to source XML body names."""

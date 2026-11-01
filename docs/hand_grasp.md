@@ -6,13 +6,15 @@
 ## 启动与交互
 
 ```bash
-uv sync --python 3.12
+uv sync --python 3.12 --extra newton
 uv run python scripts/hand_grasp_editor.py
 uv run python scripts/hand_grasp_editor.py hand=left
 ```
 
-GLFW 编辑器在 macOS 也使用普通 Python。左键拖动手掌平移，Shift+左键旋转；
-拖动指节用耦合点 IK。右键/中键和滚轮控制相机，滑块调整手掌及六个主动角。
+编辑器使用 Newton ViewerGL，在 macOS、Linux 和 Windows 均使用普通 Python。
+暂停时左键拖动手掌平移，Shift+左键旋转；拖动指节用耦合点 IK。
+中键拖动旋转相机，Shift+中键平移，滚轮缩放；左侧面板的 Example Options 中提供
+手掌位姿、六个主动关节滑块以及保存、加载和张闭手按钮。空格或 Pause 控制仿真。
 
 ## 主动关节与 mimic
 
@@ -38,7 +40,7 @@ GLFW 编辑器在 macOS 也使用普通 Python。左键拖动手掌平移，Shif
 空格记录当前状态，屈曲主动目标向内增加 0.1 rad 并裁剪到限位，拇指
 `thumb_1_joint` 目标保持不变。闭合 1.5 秒，两秒 smoothstep 上移 10 cm，再保持一秒。
 角度目标独立于电机 ctrl，PD Kp=10、Kd=0.05，受官方 **±10 N·m** 限幅。
-物理 500 Hz、PD 控制 50 Hz、GLFW 显示 50 Hz，字体适应显示器缩放。
+物理 500 Hz、PD 控制 50 Hz、ViewerGL 目标显示频率为 50 Hz，界面随显示器 DPI 缩放；渲染负载较高时实际帧率可能下降。
 
 成功要求最终持续至少 0.5 秒满足：物块抬升 5 cm、相对跟随误差小于 3 cm、
 有手部承载接触且没有地面支撑。再次暂停恢复准备好的手、关节和物块，速度及时间
@@ -66,5 +68,5 @@ v3 格式记录 `model=unitree_h1_2_inspire_ftp`、side、米/弧度、wxyz 四�
 物块，不加载该历史示教，也不能直接加载编辑器的 v3 文件。
 
 启动选项、频率和控制参数使用 [Hydra 配置](../config/README.md)，可以通过
-`--cfg job --resolve` 查看。编辑器仍使用原生 MuJoCo 交互，整机 grasp/switch 环境
-统一使用 Newton 的 MuJoCo CPU 后端。
+`--cfg job --resolve` 查看。编辑器的物理模拟使用原生 MuJoCo，显示使用 Newton
+ViewerGL；整机 grasp/switch 使用 Newton 的 MuJoCo CPU 后端和相同的 ViewerGL。
