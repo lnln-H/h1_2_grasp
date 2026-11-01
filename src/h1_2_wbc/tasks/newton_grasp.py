@@ -102,10 +102,7 @@ class NewtonGraspTask:
         retreat_in_object /= np.linalg.norm(retreat_in_object)
         self.pregrasp_approach_distance = self.saved_grasp.pregrasp_clearance_m
         self.pregrasp = self.grasp + object_rotation @ (retreat_in_object * self.pregrasp_approach_distance)
-        # 按老师给出的动态方案让腕部目标上升 10 cm。完整机器人首个
-        # 验收要求物块至少离桌 2 cm 并持续保持 1.5 秒；独立动态手的
-        # 完整手臂采用保守的 5 cm 带载规划；10 cm 极限验证由
-        # scripts/mujoco_mocap_grasp.py 的独立动态手场景保留。
+        # 完整手臂采用 5 cm 带载规划；验收要求物块至少离桌 2 cm 并保持 1.5 秒。
         self.requested_lift_height = 0.050
         self.required_lift_height = 0.020
         self.lift = self.grasp + np.array([0.0, 0.0, self.requested_lift_height])

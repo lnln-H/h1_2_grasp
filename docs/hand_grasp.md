@@ -57,14 +57,8 @@ v3 格式记录 `model=unitree_h1_2_inspire_ftp`、side、米/弧度、wxyz 四�
 和物块位姿、六个主动角、十二个实测角及结果。旧普通 Inspire 的 v1/v2 和 `R_/L_`
 抓姿不能直接作为 FTP 抓姿，程序明确拒绝；个人旧文件不被覆盖。
 
-## 其他调试脚本
+## 与整机实验的姿态格式
 
-- `mujoco_pose_tuner.py`：Tk 调姿，保存 `freejoints/joints`，仅显示主动关节并同步 mimic。
-- `mujoco_grasp_pose_viewer.py`：整机 6D IK 示教预览。
-- `mujoco_mocap_grasp.py`：同一右手的动态诊断，±10 N·m 限幅；保留示教物块
-  **7.5×16×7 cm**，与编辑器的小物块不同。
-
-独立手旧 freejoint 在腕部安装 frame，现在位于真正的手掌根。包内样例已转换，
-保持同一几何姿态；外部旧 FTP freejoint 文件需要先转换。Newton 的
-`wrist_in_object/finger_targets` 是另一种格式，其中 wrist_body 实际指
-`right_palm_force_sensor`，不等同于腕关节 frame。
+独立手编辑器是唯一调姿入口，使用上述 v3 格式。Newton 实验保留相对物体的
+`wrist_in_object/finger_targets` 格式，其中 wrist_body 指
+`right_palm_force_sensor`，不等同于腕关节 frame；不能直接加载编辑器的 v3 文件。

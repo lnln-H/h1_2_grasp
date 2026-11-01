@@ -24,7 +24,7 @@
 | `controllers/finger_ik.py` | `FingerIK`：暂停时以阻尼最小二乘法拖动所选手指；雅可比包含从动关节耦合，限制调整到该手指链。 |
 | `controllers/ik.py` | `MuJoCoRightArmIK` 和 `IKResult`：在独立 MuJoCo 状态中求 FTP 右臂 6D IK，返回关节目标，不改写实时仿真状态。 |
 | `controllers/newton_arm.py` | `NewtonArmController`：关节目标插值、阻抗控制、重力补偿、当前状态绑定和力矩限幅；可分别控制双臂。 |
-| `controllers/ftp_constants.py` | FTP 双臂关节名、TCP 坐标和确定性 IK 初值；统一实验与预览工具的命名。 |
+| `controllers/ftp_constants.py` | FTP 双臂关节名、TCP 坐标和确定性 IK 初值；统一整机实验的命名。 |
 | `controllers/workbench.py` | `WorkbenchController`：完整 Inspire FTP 机器人的 IK、目标限速、手型设置及关节 PD；`compute_torques()` 返回力矩，由环境执行。 |
 | `controllers/workbench_constants.py` | 完整机器人抓取与按压开关所用的目标手掌朝向。 |
 | `perception/object_pose.py` | `ObjectPoseEstimate` 与 `GroundTruthObjectPose`：Newton 实验的可替换物体位姿接口；当前显式使用仿真真值。 |
@@ -47,13 +47,10 @@
 | 文件 | 作用 |
 | --- | --- |
 | `scripts/hand_grasp_editor.py` | Inspire 左右手 GLFW 调姿界面：相机、拾取拖动、滑块、DPI 字体、保存加载及无界面回放；底层调用包内 `GraspEditor`。 |
-| `scripts/mujoco_pose_tuner.py` | FTP/Tk 通用滑块调姿：调整手和物块自由位姿、手指关节，保存和加载 freejoint 格式 JSON，支持暂停编辑和物理运行。 |
-| `scripts/mujoco_grasp_pose_viewer.py` | 把默认示教抓姿变换到整机工作空间，以 6D IK 显示 FTP 右臂目标；属于姿态预览，不执行完整抓取。 |
-| `scripts/mujoco_mocap_grasp.py` | 独立 FTP 动态手抓取诊断：mocap 目标通过 weld 驱动真实动态腕部，PD 闭指后抬升；输出接触数和物块抬升结果。 |
 
-两种调姿 JSON 不同：Inspire FTP 编辑器使用 `hand_world/block_world/joints`；
-FTP 通用调姿器使用 `freejoints/joints`；Newton 默认示教文件使用相对物体的
-`wrist_in_object/finger_targets`。不要把不同格式直接互换。
+独立手编辑器使用带模型标记的 v3 `hand_world/block_world/joints` 格式；
+Newton 默认示教文件使用相对物体的 `wrist_in_object/finger_targets`。
+两种格式不能直接互换。
 
 ## experiments：实验与验收
 
@@ -73,8 +70,8 @@ FTP 通用调姿器使用 `freejoints/joints`；Newton 默认示教文件使用�
 `right_hand.xml`、`defaults.xml` 和来源校验记录。身体提供腕部安装 frame，
 `models.robot_spec()` 装配双手，独立工具直接加载相同手文件。`scene.xml` 是环境模板。
 
-`assets/hand_grasp/` 保存左右手小物块场景及右手示教诊断场景；`assets/workbench/`
-保存墙面开关和传感器模板；`assets/grasp_poses/` 保存任务抓姿及调姿样例。
+`assets/hand_grasp/` 保存左右手小物块场景；`assets/workbench/`
+保存墙面开关和传感器模板；`assets/grasp_poses/` 保存整机任务使用的相对物体抓姿。
 旧普通 Inspire 和单独编辑的 FTP 整机已移除。Newton/原生查看器使用
 `outputs/models/h1_2.xml` 装配缓存，不维护第二套机器人参数。
 

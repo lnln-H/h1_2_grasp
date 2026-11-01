@@ -58,13 +58,10 @@ Linux/Windows 用 `python` 替换 `mjpython`。装配导出位于 `outputs/model
 uv run python scripts/hand_grasp_editor.py
 uv run python scripts/hand_grasp_editor.py --hand left
 uv run python scripts/hand_grasp_editor.py --headless --grasp-test --pose /tmp/ftp-right.json
-uv run python scripts/mujoco_mocap_grasp.py --headless
-uv run mjpython scripts/mujoco_grasp_pose_viewer.py
-uv run python scripts/mujoco_pose_tuner.py
 ```
 
-依次提供 GLFW 拖拽调姿、独立动态手验证、整机抓姿预览和 Tk 滑块调姿。
-Tk 工具需要 Python 的 Tk 支持。六个主动关节可编辑，从动关节按 mimic 更新。
+统一使用 GLFW 编辑器完成拖拽调姿、滑块调整、保存加载和闭指抬升测试。
+六个主动关节可编辑，从动关节按 mimic 更新。
 物理 500 Hz、GLFW 界面 50 Hz；角度目标由 PD 转成遵守官方限幅的电机力矩。
 
 GLFW 编辑器默认保存 `grasp_poses/ftp_right.json` / `ftp_left.json`。
