@@ -491,6 +491,40 @@ wheels = [
 ]
 
 [[package]]
+name = "h1-2-wbc"
+version = "0.1.0"
+source = { editable = "." }
+dependencies = [
+    { name = "glfw" },
+    { name = "mujoco" },
+    { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
+    { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version == '3.11.*'" },
+    { name = "numpy", version = "2.5.4", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
+]
+
+[package.optional-dependencies]
+newton = [
+    { name = "newton", extra = ["examples"] },
+]
+vision = [
+    { name = "opencv-python" },
+    { name = "scipy", version = "1.15.3", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
+    { name = "scipy", version = "1.17.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version == '3.11.*'" },
+    { name = "scipy", version = "1.18.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "glfw", specifier = ">=2.8" },
+    { name = "mujoco", specifier = ">=3.3,<4" },
+    { name = "newton", extras = ["examples"], marker = "extra == 'newton'", specifier = ">=1.7,<1.9" },
+    { name = "numpy", specifier = ">=1.26" },
+    { name = "opencv-python", marker = "extra == 'vision'", specifier = ">=4.10,<6" },
+    { name = "scipy", marker = "extra == 'vision'", specifier = ">=1.15,<2" },
+]
+provides-extras = ["newton", "vision"]
+
+[[package]]
 name = "idna"
 version = "3.20"
 source = { registry = "https://pypi.org/simple" }
@@ -1058,40 +1092,6 @@ examples = [
     { name = "usd-exchange", marker = "platform_machine == 'aarch64'" },
     { name = "warp-nn", extra = ["onnx"] },
 ]
-
-[[package]]
-name = "newton-h1-2-table-scene"
-version = "0.1.0"
-source = { editable = "." }
-dependencies = [
-    { name = "glfw" },
-    { name = "mujoco" },
-    { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
-    { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version == '3.11.*'" },
-    { name = "numpy", version = "2.5.4", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
-]
-
-[package.optional-dependencies]
-newton = [
-    { name = "newton", extra = ["examples"] },
-]
-vision = [
-    { name = "opencv-python" },
-    { name = "scipy", version = "1.15.3", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
-    { name = "scipy", version = "1.17.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version == '3.11.*'" },
-    { name = "scipy", version = "1.18.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "glfw", specifier = ">=2.8" },
-    { name = "mujoco", specifier = ">=3.3,<4" },
-    { name = "newton", extras = ["examples"], marker = "extra == 'newton'", specifier = ">=1.7,<1.9" },
-    { name = "numpy", specifier = ">=1.26" },
-    { name = "opencv-python", marker = "extra == 'vision'", specifier = ">=4.10,<6" },
-    { name = "scipy", marker = "extra == 'vision'", specifier = ">=1.15,<2" },
-]
-provides-extras = ["newton", "vision"]
 
 [[package]]
 name = "newton-usd-schemas"

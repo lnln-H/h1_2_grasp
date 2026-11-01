@@ -6,8 +6,8 @@
 
 ```bash
 uv sync --python 3.12
-uv run python hand_grasp_editor.py
-uv run python hand_grasp_editor.py --hand left
+uv run python scripts/hand_grasp_editor.py
+uv run python scripts/hand_grasp_editor.py --hand left
 ```
 
 uv 会创建 `.venv/`，`uv.lock` 锁定依赖。默认安装 MuJoCo、NumPy、GLFW，不需要 GPU、Newton 或训练框架。可在 macOS/Linux 的图形桌面运行。这里使用主线程上的独立 GLFW 窗口，在 macOS 上直接使用 `python`，不需要 `mjpython`。
@@ -20,7 +20,7 @@ uv 会创建 `.venv/`，`uv.lock` 锁定依赖。默认安装 MuJoCo、NumPy、G
 
 ## 使用 default 共享参数
 
-公共参数集中在 [`assets/mujoco_defaults.xml`](../assets/mujoco_defaults.xml)，模型通过 `<include>` 引入，以 `class` / `childclass` 继承：
+公共参数集中在 [`src/h1_2_wbc/assets/mujoco_defaults.xml`](../src/h1_2_wbc/assets/mujoco_defaults.xml)，模型通过 `<include>` 引入，以 `class` / `childclass` 继承：
 
 | 类 | 维护内容 | 使用位置 |
 | --- | --- | --- |
@@ -55,7 +55,7 @@ uv 会创建 `.venv/`，`uv.lock` 锁定依赖。默认安装 MuJoCo、NumPy、G
 
 ## 模型拆分
 
-完整机器人 `assets/h1_2/h1_2.xml` 与独立场景共享手部子模型；`h1_2.urdf` 保留对应的传动描述并对齐拇指限位。已拆分的描述文件位于 `assets/h1_2/split/`：
+完整机器人 `src/h1_2_wbc/assets/h1_2/h1_2.xml` 与独立场景共享手部子模型；`h1_2.urdf` 保留对应的传动描述并对齐拇指限位。已拆分的描述文件位于 `src/h1_2_wbc/assets/h1_2/split/`：
 
 | 描述文件 | 内容 |
 | --- | --- |
@@ -63,7 +63,7 @@ uv 会创建 `.venv/`，`uv.lock` 锁定依赖。默认安装 MuJoCo、NumPy、G
 | `right_hand.xml` / `.urdf` | 右手，6 个主动关节 + 6 个从动关节 |
 | `left_hand.xml` / `.urdf` | 左手，6 个主动关节 + 6 个从动关节 |
 
-左右手的根坐标系分别是 `R_hand_base_link`、`L_hand_base_link`。上游 MJCF 将手掌几何、惯量合并到了腕部；拆分后的手指已变换到手掌局部坐标系，使用 URDF 的手掌惯量，无手机器人也已恢复腕部自身的惯量。所有网格继续引用现有 `assets/h1_2/meshes/`，没有复制 STL。
+左右手的根坐标系分别是 `R_hand_base_link`、`L_hand_base_link`。上游 MJCF 将手掌几何、惯量合并到了腕部；拆分后的手指已变换到手掌局部坐标系，使用 URDF 的手掌惯量，无手机器人也已恢复腕部自身的惯量。所有网格继续引用现有 `src/h1_2_wbc/assets/h1_2/meshes/`，没有复制 STL。
 
 手掌相对腕部 `*_wrist_yaw_link` 的安装变换：
 
@@ -188,9 +188,9 @@ URDF 保留上游 mimic 标签。MuJoCo 的 URDF 导入器不会自动实现 mim
 可以指定其他基准文件，存在时会自动加载，也可显式加载：
 
 ```bash
-uv run python hand_grasp_editor.py --pose grasp_poses/my_grasp.json
-uv run python hand_grasp_editor.py --load grasp_poses/my_grasp.json
-uv run python hand_grasp_editor.py --hand left --load grasp_poses/left.json
+uv run python scripts/hand_grasp_editor.py --pose grasp_poses/my_grasp.json
+uv run python scripts/hand_grasp_editor.py --load grasp_poses/my_grasp.json
+uv run python scripts/hand_grasp_editor.py --hand left --load grasp_poses/left.json
 ```
 
 JSON 版本为 2，包含手侧、坐标系名称、手掌世界位姿 `hand_world`、物块世界位姿 `block_world`、手掌相对物块位姿 `hand_in_block`、6 个主动关节实际角度 `joints`、6 个电机目标 `joint_targets`、12 个物理关节的实际角度快照 `all_joints` 及接触摘要。长度单位为米，关节角为弧度，四元数顺序为 **wxyz**。
@@ -201,17 +201,17 @@ JSON 版本为 2，包含手侧、坐标系名称、手掌世界位姿 `hand_wor
 
 ```bash
 # 无窗口动力学运行
-uv run python hand_grasp_editor.py --headless
-uv run python hand_grasp_editor.py --hand left --headless --frames 600
+uv run python scripts/hand_grasp_editor.py --headless
+uv run python scripts/hand_grasp_editor.py --hand left --headless --frames 600
 
 # 无窗口执行自动抓取测试；默认运行 5 秒并输出判定 JSON
-uv run python hand_grasp_editor.py --headless --grasp-test
-uv run python hand_grasp_editor.py --headless --grasp-test --pose grasp_poses/my_grasp.json
+uv run python scripts/hand_grasp_editor.py --headless --grasp-test
+uv run python scripts/hand_grasp_editor.py --headless --grasp-test --pose grasp_poses/my_grasp.json
 
 # 打开窗口，渲染后自动退出
-uv run python hand_grasp_editor.py --frames 5
+uv run python scripts/hand_grasp_editor.py --frames 5
 ```
 
-`h1_2_scene.runtime.hand_editor.GraspEditor` 提供不创建窗口的编辑会话；环境、手指 IK 和抓取任务分别位于 `envs.hand`、`controllers.finger_ik` 和 `tasks.hand_grasp`。`h1-hand-editor` 提供 GLFW 窗口，根目录 `hand_grasp_editor.py` 保留为兼容入口。Newton 实验位于外部 `experiments/`。安装与完整目录结构见 [架构说明](architecture.md)。
+`h1_2_wbc.runtime.hand_editor.GraspEditor` 提供不创建窗口的编辑会话；环境、手指 IK 和抓取任务分别位于 `envs.hand`、`controllers.finger_ik` 和 `tasks.hand_grasp`。`scripts/hand_grasp_editor.py` 提供 GLFW 窗口。Newton 实验位于外部 `experiments/`。安装与完整目录结构见 [架构说明](architecture.md)。
 
-模型来源及许可说明沿用 [资产来源](../assets/ASSET_SOURCE.md)。
+模型来源及许可说明沿用 [资产来源](../src/h1_2_wbc/assets/ASSET_SOURCE.md)。

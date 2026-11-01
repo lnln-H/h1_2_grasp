@@ -3,7 +3,7 @@ requires = ["hatchling>=1.26"]
 build-backend = "hatchling.build"
 
 [project]
-name = "newton-h1-2-table-scene"
+name = "h1_2_wbc"
 version = "0.1.0"
 description = "Unitree H1_2 MuJoCo hand grasp editor and Newton manipulation scenes"
 requires-python = ">=3.10,<3.14"
@@ -18,23 +18,16 @@ newton = ["newton[examples]>=1.7,<1.9"]
 vision = ["scipy>=1.15,<2", "opencv-python>=4.10,<6"]
 
 [project.scripts]
-h1-hand-editor = "h1_2_scene.apps.hand_editor:main"
-h1-workbench = "h1_2_scene.apps.workbench:cli"
-h1-build-scene = "h1_2_scene.envs.build_workbench:build"
+h1-workbench = "h1_2_wbc.apps.workbench:cli"
+h1-build-scene = "h1_2_wbc.envs.build_workbench:build"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/h1_2_scene"]
-
-[tool.hatch.build.targets.wheel.force-include]
-"assets" = "h1_2_scene/assets"
+packages = ["src/h1_2_wbc"]
 
 [tool.hatch.build.targets.sdist]
 include = [
-    "/src", "/assets", "/experiments", "/tools", "/docs",
+    "/src", "/experiments", "/scripts", "/docs",
     "/README.md", "/pyproject.toml", "/uv.lock", "/.python-version",
-    "/hand_grasp_editor.py", "/grasp_experiment.py", "/switch_experiment.py",
-    "/mujoco_switch.py", "/build_wall_switch_scene.py", "/verify_wall_switch.py",
-    "/requirements.txt", "/requirements-switch.txt",
 ]
 
 [tool.ruff]

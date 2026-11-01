@@ -14,11 +14,11 @@ import mujoco
 import numpy as np
 from scipy.spatial.transform import Rotation
 
-from h1_2_scene.apps.display import camera_overlay, configure_overview
-from h1_2_scene.paths import PROJECT_DIR as ROOT
-from h1_2_scene.runtime.workbench import Workbench
-from h1_2_scene.tasks.wall_switch import SwitchTask
-from h1_2_scene.tasks.workbench_grasp import GraspTask
+from h1_2_wbc.apps.display import camera_overlay, configure_overview
+from h1_2_wbc.paths import PROJECT_DIR as ROOT
+from h1_2_wbc.runtime.workbench import Workbench
+from h1_2_wbc.tasks.wall_switch import SwitchTask
+from h1_2_wbc.tasks.workbench_grasp import GraspTask
 
 
 def capture(w, stem, detail=False):

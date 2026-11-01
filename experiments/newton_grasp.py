@@ -5,14 +5,14 @@ from __future__ import annotations
 import newton.examples
 import numpy as np
 
-from h1_2_scene.controllers.ftp_constants import LEFT_ARM_JOINTS, RIGHT_ARM_JOINTS
-from h1_2_scene.controllers.ik import MuJoCoRightArmIK
-from h1_2_scene.controllers.newton_arm import NewtonArmController
-from h1_2_scene.envs.newton_grasp import H12_MJCF_PATH, GraspSceneConfig, H12GraspEnv
-from h1_2_scene.paths import DEFAULT_GRASP_POSE
-from h1_2_scene.poses import load_grasp_pose
-from h1_2_scene.runtime.newton_view import NewtonSceneView
-from h1_2_scene.tasks.newton_grasp import GraspPhase, NewtonGraspTask
+from h1_2_wbc.controllers.ftp_constants import LEFT_ARM_JOINTS, RIGHT_ARM_JOINTS
+from h1_2_wbc.controllers.ik import MuJoCoRightArmIK
+from h1_2_wbc.controllers.newton_arm import NewtonArmController
+from h1_2_wbc.envs.newton_grasp import H12_MJCF_PATH, GraspSceneConfig, H12GraspEnv
+from h1_2_wbc.paths import DEFAULT_GRASP_POSE
+from h1_2_wbc.poses import load_grasp_pose
+from h1_2_wbc.runtime.newton_view import NewtonSceneView
+from h1_2_wbc.tasks.newton_grasp import GraspPhase, NewtonGraspTask
 
 
 class GraspExperiment:
