@@ -25,7 +25,7 @@ import numpy as np
 
 from h1_2_wbc.paths import ASSET_DIR, PROJECT_DIR
 
-DEFAULT_XML = ASSET_DIR / "h1_2_ftp" / "hand_debug_scene.xml"
+DEFAULT_XML = ASSET_DIR / "hand_grasp" / "right_debug_scene.xml"
 
 
 def euler_xyz_to_quaternion(roll: float, pitch: float, yaw: float) -> np.ndarray:
@@ -117,10 +117,17 @@ class TunerState:
         self.hand_target_mocap = int(model.body_mocapid[target_body]) if target_body >= 0 else -1
         self.initial_qpos = self.data.qpos.copy()
         self.target_qpos = self.data.qpos.copy()
+        self.mimics = [
+            (int(model.eq_obj1id[e]), int(model.eq_obj2id[e]), model.eq_data[e, :5].copy())
+            for e in range(model.neq)
+            if model.eq_type[e] == mujoco.mjtEq.mjEQ_JOINT
+        ]
+        followers = {slave for slave, _, _ in self.mimics}
         self.scalar_joint_ids = [
             joint_id
             for joint_id in range(model.njnt)
             if int(model.jnt_type[joint_id]) in (int(mujoco.mjtJoint.mjJNT_HINGE), int(mujoco.mjtJoint.mjJNT_SLIDE))
+            and joint_id not in followers
         ]
         self.lock = threading.RLock()
         self.running = False
@@ -134,6 +141,9 @@ class TunerState:
     def update_target(self, qpos: np.ndarray, *, object_changed: bool = False) -> None:
         with self.lock:
             self.target_qpos[:] = qpos
+            for slave, master, coefficients in self.mimics:
+                value = self.target_qpos[self.model.jnt_qposadr[master]]
+                self.target_qpos[self.model.jnt_qposadr[slave]] = sum(c * value**k for k, c in enumerate(coefficients))
             self.target_revision += 1
             if object_changed:
                 self.object_revision += 1
@@ -422,7 +432,7 @@ def run_viewer(state: TunerState) -> None:
     controlled_dofs = []
     for actuator_id in range(model.nu):
         name = mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_ACTUATOR, actuator_id) or ""
-        if not name.startswith("right_"):
+        if not name.startswith(("left_", "right_")):
             continue
         joint_id = int(model.actuator_trnid[actuator_id, 0])
         controlled_actuators.append(actuator_id)
@@ -474,7 +484,11 @@ def run_viewer(state: TunerState) -> None:
                     if physics_step % control_decimation == 0:
                         error = target[controlled_qpos] - data.qpos[controlled_qpos]
                         velocity = data.qvel[controlled_dofs]
-                        data.ctrl[controlled_actuators] = np.clip(45.0 * error - 3.0 * velocity, -18.0, 18.0)
+                        data.ctrl[controlled_actuators] = np.clip(
+                            45.0 * error - 3.0 * velocity,
+                            model.actuator_ctrlrange[controlled_actuators, 0],
+                            model.actuator_ctrlrange[controlled_actuators, 1],
+                        )
                     mujoco.mj_step(model, data)
                     physics_step += 1
                 applied_revision = revision

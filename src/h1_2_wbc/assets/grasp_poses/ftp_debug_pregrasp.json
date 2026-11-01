@@ -1,15 +1,15 @@
 {
   "name": "tuned_pregrasp_2026_10_30",
-  "xml": "src/h1_2_wbc/assets/h1_2_ftp/hand_debug_scene.xml",
+  "xml": "src/h1_2_wbc/assets/hand_grasp/right_debug_scene.xml",
   "freejoints": {
     "hand_freejoint": [
-      0.195,
-      0.132,
-      0.844,
-      -0.25887209,
-      0.24781612,
-      -0.64558305,
-      0.67438486
+      0.16415948974043448,
+      0.10423107970481016,
+      0.8440000004954991,
+      0.2734459421751597,
+      -0.3016296486962012,
+      -0.6395463627730282,
+      0.6520945665748797
     ],
     "block_freejoint": [
       0.08,
@@ -37,18 +37,40 @@
   },
   "relative_to_object": {
     "hand_base": {
-      "position": [0.115, 0.132, 0.059],
-      "quaternion_wxyz": [-0.25887209, 0.24781612, -0.64558305, 0.67438486]
+      "position": [
+        0.115,
+        0.132,
+        0.059
+      ],
+      "quaternion_wxyz": [
+        -0.25887209,
+        0.24781612,
+        -0.64558305,
+        0.67438486
+      ]
     },
     "palm_force_sensor": {
-      "position": [-0.00411561, 0.02353112, 0.04673176],
-      "quaternion_wxyz": [0.00886974, 0.91332815, -0.40663985, 0.01992628]
+      "position": [
+        -0.00411561,
+        0.02353112,
+        0.04673176
+      ],
+      "quaternion_wxyz": [
+        0.00886974,
+        0.91332815,
+        -0.40663985,
+        0.01992628
+      ]
     }
   },
   "retargeting": {
     "full_robot_exact_6d_reachable": true,
-    "recommended_block_xy_m": [0.118, -0.279],
+    "recommended_block_xy_m": [
+      0.118,
+      -0.279
+    ],
     "recommended_block_yaw_deg": 142.2,
     "note": "The exact demonstrated 6D palm pose is reachable at the recommended table placement and is stored in grasp_poses/right_ftp_table_grasp.json."
-  }
+  },
+  "hand_freejoint_frame": "right_base_link"
 }

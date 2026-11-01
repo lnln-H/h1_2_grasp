@@ -1,18 +1,28 @@
 """Assemble the downloaded repository's complete H1-2 into the vision workbench.
 
 Keep the repository's link transforms, inertias, meshes and hand transmissions.
-Only fix the pelvis, add task sensors/environment, and replace position drives
-with torque motors for the workbench's low stiffness PD controller.
+Keep the floating pelvis and official motors; add task sensors/environment and
+configure a joint PD controller for manipulation debugging.
 """
 
 import copy
+import hashlib
 import json
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
 import mujoco
 
+from h1_2_wbc.models import ROBOT_DIR, load_robot, robot_fingerprint, robot_xml_path
 from h1_2_wbc.paths import ASSET_DIR, WORKBENCH_DIR
+
+
+def scene_fingerprint():
+    digest = hashlib.sha256(robot_fingerprint().encode())
+    digest.update(Path(__file__).read_bytes())
+    for name in ("wall_switch_environment.xml", "wall_switch_defaults.json"):
+        digest.update((ASSET_DIR / "workbench" / name).read_bytes())
+    return digest.hexdigest()
 
 
 def build(output_dir=None):
@@ -21,10 +31,8 @@ def build(output_dir=None):
     baseline = ASSET_DIR / "workbench/wall_switch_environment.xml"
     config_baseline = ASSET_DIR / "workbench/wall_switch_defaults.json"
     original = ET.parse(baseline).getroot()
-    model = mujoco.MjModel.from_xml_path(str(ASSET_DIR / "h1_2/h1_2.xml"))
-    flat = out / ".switch_robot_flat.xml"
-    mujoco.mj_saveLastXML(str(flat), model)
-    root = ET.parse(flat).getroot()
+    model = load_robot()
+    root = ET.parse(robot_xml_path()).getroot()
     # MuJoCo attach serialization emits duplicate anonymous defaults; the
     # parent already contains the identical shared defaults.
     defaults = root.find("default")
@@ -33,6 +41,9 @@ def build(output_dir=None):
             defaults.remove(child)
     root.set("model", "TJ-ROLI H1-2 | wrist vision wall switch")
     root.find("compiler").set("meshdir", str(ASSET_DIR / "h1_2/meshes"))
+    # Robot links retain explicit official inertias; environment blocks without
+    # an inertial element derive theirs from the template's geom mass.
+    root.find("compiler").set("inertiafromgeom", "auto")
     opt = root.find("option")
     opt.attrib.update(timestep=".002", integrator="implicitfast", cone="elliptic", iterations="80")
     for tag in ("visual", "statistic"):
@@ -41,24 +52,18 @@ def build(output_dir=None):
             root.remove(old)
         root.append(copy.deepcopy(original.find(tag)))
     world = root.find("worldbody")
-    pelvis = world.find("body[@name='pelvis']")
-    pelvis.remove(pelvis.find("joint"))
     for body in world.iter("body"):
         body.set("gravcomp", "1")
-    for joint in world.iter("joint"):
-        hand_joint = joint.get("name", "").startswith(("L_", "R_"))
-        joint.set("armature", ".0002" if hand_joint else ".02")
-        joint.set("damping", ".015" if hand_joint else ".5")
     for geom in world.iter("geom"):
         # Resolve inherited visual/collision flags through the compiled model.
         # Flat XML retains explicit classes, so inspect class plus local flags.
-        visual = geom.get("class") in ("h1_visual", "inspire_visual") or geom.get("contype") == "0"
+        visual = geom.get("class") in ("robot_visual",) or geom.get("contype") == "0"
         geom.set("contype", "0" if visual else "1")
         geom.set("conaffinity", "0" if visual else "2")
         if not visual:
             geom.attrib.update(friction="1 .008 .0002", condim="4", solref=".012 1")
     # Reuse task camera and tool sites, leaving repository hand geometry intact.
-    for bn in ("R_hand_base_link", "R_index_intermediate"):
+    for bn in ("right_base_link", "right_index_2", "right_palm_force_sensor"):
         dst = world.find(f".//body[@name='{bn}']")
         src = original.find(f"worldbody/.//body[@name='{bn}']")
         for element in src:
@@ -79,18 +84,23 @@ def build(output_dir=None):
     root.remove(old_act)
     act = ET.SubElement(root, "actuator")
     config = json.loads(config_baseline.read_text())
+    origin = json.loads((ROBOT_DIR / "source.json").read_text())
     config.update(
-        robot_source="TJ-ROLI/newton_h1_2_scene",
-        source_commit="deeb7a226ffb6a122b4d6ba69a59f958d7f7708f",
+        robot_source=origin["repository"],
+        source_commit=origin["commit"],
+        hand_model="Inspire FTP Hand",
         asset_root=str(ASSET_DIR),
+        robot_fingerprint=robot_fingerprint(),
+        scene_fingerprint=scene_fingerprint(),
+        base_fixed=False,
         actuators=[],
     )
     for name in names:
         j = model.joint(name).id
-        hand = name.startswith(("L_", "R_"))
-        limit = min(0.45 if hand else 45.0, float(max(abs(model.jnt_actfrcrange[j])) or 45.0))
+        hand = any(digit in name for digit in ("thumb_", "index_", "middle_", "ring_", "little_"))
+        limit = float(max(abs(model.jnt_actfrcrange[j])))
         if hand:
-            kp, kd = 1.4, 0.045
+            kp, kd = 10.0, 0.05
         elif "wrist" in name:
             kp, kd = 14.0, 1.0
         elif "shoulder" in name or "elbow" in name:
@@ -103,9 +113,11 @@ def build(output_dir=None):
         config["actuators"].append(dict(joint=name, kp=kp, kd=kd, limit=limit))
     ET.indent(root)
     ET.ElementTree(root).write(out / "scene.xml", encoding="utf-8", xml_declaration=True)
-    (out / "robot_config.json").write_text(json.dumps(config, indent=2))
     m = mujoco.MjModel.from_xml_path(str(out / "scene.xml"))
-    print(f"Repository model: {m.nu} motors, {m.neq} transmissions, fixed pelvis")
+    (out / "robot_config.json").write_text(json.dumps(config, indent=2))
+    print(
+        f"Repository model: {m.nu} motors, {m.neq} transmissions, floating pelvis, gravity compensation for manipulation debugging"
+    )
 
 
 if __name__ == "__main__":

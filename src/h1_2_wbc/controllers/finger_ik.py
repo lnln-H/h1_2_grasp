@@ -27,8 +27,8 @@ class FingerIK:
             mujoco.mj_jac(self.env.model, self.env.data, jac, None, point, body_id)
             j = jac @ self.env.coupling[:, chain]
             delta = j.T @ np.linalg.solve(j @ j.T + 0.00003 * np.eye(3), error)
-            self.env.data.ctrl[chain] = np.clip(
-                self.env.data.ctrl[chain] + np.clip(delta, -0.12, 0.12),
+            self.env.targets[chain] = np.clip(
+                self.env.targets[chain] + np.clip(delta, -0.12, 0.12),
                 self.env.limits[chain, 0],
                 self.env.limits[chain, 1],
             )

@@ -13,7 +13,7 @@ import numpy as np
 
 from h1_2_wbc.paths import ASSET_DIR, DEFAULT_GRASP_POSE
 
-DEFAULT_XML = ASSET_DIR / "h1_2_ftp" / "hand_debug_scene.xml"
+DEFAULT_XML = ASSET_DIR / "hand_grasp" / "right_debug_scene.xml"
 DEFAULT_POSE = DEFAULT_GRASP_POSE
 
 PHYSICS_HZ = 500
@@ -23,7 +23,7 @@ FINGER_KP = 45.0
 # 50 Hz 下速度反馈保持一整个 20 ms 控制周期；过大的离散阻尼会造成
 # 力矩正负翻转并丢失接触。1 N·m·s/rad 已通过悬停验证。
 FINGER_KD = 1.0
-FINGER_MAX_TORQUE = 18.0
+FINGER_MAX_TORQUE = 10.0
 
 
 def smoothstep(value: float) -> float:

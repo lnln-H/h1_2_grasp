@@ -28,11 +28,17 @@ class WorkbenchController:
                 if n.startswith("right_") and ("shoulder" in n or "elbow" in n or "wrist" in n)
             ]
         )
-        self.hand = np.array([i for i, n in enumerate(self.names) if n.startswith("R_")])
+        self.hand = np.array(
+            [
+                i
+                for i, n in enumerate(self.names)
+                if n.startswith("right_") and any(d in n for d in ("thumb_", "index_", "middle_", "ring_", "little_"))
+            ]
+        )
         self.target = np.zeros(len(self.names))
         self.command = self.target.copy()
         self.site = self.model.site("grasp_site").id
-        self.hand_body = self.model.body("R_hand_base_link").id
+        self.hand_body = self.model.body("right_base_link").id
         self.reset()
 
     def reset(self):
@@ -46,8 +52,7 @@ class WorkbenchController:
             ("left_shoulder_roll_joint", 0.2),
             ("left_elbow_joint", 0.0),
         ]:
-            resolved = name if name in self.names else name.replace("_elbow_joint", "_elbow_pitch_joint")
-            self.target[self.names.index(resolved)] = value
+            self.target[self.names.index(name)] = value
         self.set_hand(0)
         self.target = self.solve_ik(
             np.array(self.config["wall_observe_tip"]), rotation=WALL_ROTATION, site_name="index_tip"
@@ -96,26 +101,22 @@ class WorkbenchController:
         self.target = self.solve_ik(np.asarray(position), rotation=rotation, site_name=site_name)
 
     def set_hand(self, closure, pointing=False):
-        self.kp[self.hand] = 1.4
-        self.kd[self.hand] = 0.045
+        self.kp[self.hand] = 10.0
+        self.kd[self.hand] = 0.05
         for i in self.hand:
             name = self.names[i]
-            if "thumb_proximal_yaw" in name:
-                self.target[i] = 1.2
-            elif "thumb_proximal_pitch" in name:
-                self.target[i] = 0.10 * closure
+            if "thumb_1_joint" in name:
+                self.target[i] = 0.253 + (0.8382 - 0.253) * closure
+            elif "thumb_2_joint" in name:
+                self.target[i] = 0.2052 * closure
             elif "index" in name and pointing:
                 self.target[i] = 0
             else:
-                self.target[i] = 1.20 * closure
+                self.target[i] = 1.0354 * closure
 
     def set_grasp_hand(self, closure):
         """H1-2 pinch profile calibrated for the small box; arm gains unchanged."""
         self.set_hand(closure)
-        self.kp[self.hand], self.kd[self.hand] = 2.5, 0.07
-        for i in self.hand:
-            name = self.names[i]
-            self.target[i] = 1.299 if "yaw" in name else 0.08 * closure if "thumb" in name else 1.0 * closure
 
     def compute_torques(self):
         dt = self.model.opt.timestep

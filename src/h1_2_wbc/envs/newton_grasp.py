@@ -13,13 +13,11 @@ import numpy as np
 import warp as wp
 from newton import JointTargetMode
 
-from h1_2_wbc.paths import ASSET_DIR
+from h1_2_wbc.models import robot_xml_path
+from h1_2_wbc.paths import OUTPUT_DIR
 
-# 抓取场景统一使用 H1_2 FTP 白色灵巧手版本。
-H12_MJCF_PATH = ASSET_DIR / "h1_2_ftp" / "h1_2_robot.xml"
-# Newton 1.8 的 XML 导入器尚不展开 MuJoCo ``attach``。动力学侧因此读取
-# 同一模型的扁平兼容文件；MuJoCo IK 和 Viewer 使用上面的模块化源文件。
-H12_NEWTON_MJCF_PATH = ASSET_DIR / "h1_2_ftp" / "scene_h1_2_with_FTP_hand.xml"
+H12_MJCF_PATH = OUTPUT_DIR / "models/h1_2.xml"
+H12_NEWTON_MJCF_PATH = H12_MJCF_PATH
 
 
 @dataclass(frozen=True)
@@ -71,6 +69,7 @@ class H12GraspEnv:
     ) -> None:
         if sim_substeps < 1:
             raise ValueError("sim_substeps 必须至少为 1")
+        robot_xml_path()
         if not H12_NEWTON_MJCF_PATH.is_file():
             raise FileNotFoundError(f"找不到 H1_2 Newton 兼容 MJCF：{H12_NEWTON_MJCF_PATH}")
 
@@ -105,11 +104,11 @@ class H12GraspEnv:
             "mujoco:geom_solimp": (0.95, 0.99, 0.001, 0.5, 2.0),
         }
 
-        # 当前先固定机器人基座，只研究手臂控制；以后接入站立控制器后可改 floating=True。
+        # Preserve the official free base. No hidden fixed-base conversion.
         builder.add_mjcf(
             str(H12_NEWTON_MJCF_PATH),
             xform=_pose(*self.config.robot_position),
-            floating=False,
+            floating=True,
             override_root_xform=True,
             enable_self_collisions=False,
             collapse_fixed_joints=True,
@@ -118,39 +117,50 @@ class H12GraspEnv:
 
         # 右臂由外部控制器输出力矩；其他关节保持默认姿态。
         controlled = set(controlled_joint_names)
-        for dof, label in enumerate(builder.joint_label):
-            joint_name = label.split("/")[-1]
-            if joint_name in controlled:
-                builder.joint_target_ke[dof] = 0.0
-                builder.joint_target_kd[dof] = 0.0
-                builder.joint_target_mode[dof] = int(JointTargetMode.EFFORT)
-            else:
-                is_finger = joint_name.startswith(("L_", "R_", "left_", "right_")) and any(
-                    finger in joint_name for finger in ("thumb_", "index_", "middle_", "ring_", "little_")
-                )
-                right_active_fingers = {
-                    "right_thumb_1_joint",
-                    "right_thumb_2_joint",
-                    "right_index_1_joint",
-                    "right_middle_1_joint",
-                    "right_ring_1_joint",
-                    "right_little_1_joint",
-                }
-                is_right_passive_finger = (
-                    joint_name.startswith("right_") and is_finger and joint_name not in right_active_fingers
-                )
-                # 手指需要有足够的跟踪力矩才能真正闭合并保持接触；
-                # 右手从动指节只由 MJCF 联动约束带动，避免和位置目标互相对抗。
-                if joint_name in right_active_fingers:
-                    builder.joint_target_ke[dof] = 200.0
-                    builder.joint_target_kd[dof] = 5.0
-                elif is_right_passive_finger:
+        for joint_index, label in enumerate(builder.joint_label):
+            start = builder.joint_qd_start[joint_index]
+            width = sum(builder.joint_dof_dim[joint_index])
+            for dof in range(start, start + width):
+                if width != 1:
+                    # A free base has six unactuated DoFs, not one position motor.
                     builder.joint_target_ke[dof] = 0.0
                     builder.joint_target_kd[dof] = 0.0
+                    builder.joint_target_mode[dof] = int(JointTargetMode.EFFORT)
+                    continue
+                joint_name = label.split("/")[-1]
+                if joint_name in controlled:
+                    builder.joint_target_ke[dof] = 0.0
+                    builder.joint_target_kd[dof] = 0.0
+                    builder.joint_target_mode[dof] = int(JointTargetMode.EFFORT)
                 else:
-                    builder.joint_target_ke[dof] = 25.0 if is_finger else 60.0
-                    builder.joint_target_kd[dof] = 2.5 if is_finger else 5.0
-                builder.joint_target_mode[dof] = int(JointTargetMode.POSITION)
+                    is_finger = joint_name.startswith(("left_", "right_")) and any(
+                        finger in joint_name for finger in ("thumb_", "index_", "middle_", "ring_", "little_")
+                    )
+                    right_active_fingers = {
+                        "right_thumb_1_joint",
+                        "right_thumb_2_joint",
+                        "right_index_1_joint",
+                        "right_middle_1_joint",
+                        "right_ring_1_joint",
+                        "right_little_1_joint",
+                    }
+                    is_passive_finger = (
+                        is_finger and joint_name.replace("left_", "right_", 1) not in right_active_fingers
+                    )
+                    # 手指需要有足够的跟踪力矩才能真正闭合并保持接触；
+                    # 从动指节只由 MJCF 联动约束带动，避免和位置目标互相对抗。
+                    if joint_name in right_active_fingers:
+                        builder.joint_target_ke[dof] = 200.0
+                        builder.joint_target_kd[dof] = 5.0
+                    elif is_passive_finger:
+                        builder.joint_target_ke[dof] = 0.0
+                        builder.joint_target_kd[dof] = 0.0
+                    else:
+                        builder.joint_target_ke[dof] = 25.0 if is_finger else 60.0
+                        builder.joint_target_kd[dof] = 2.5 if is_finger else 5.0
+                    builder.joint_target_mode[dof] = int(
+                        JointTargetMode.EFFORT if is_passive_finger else JointTargetMode.POSITION
+                    )
 
         table_shape_start = len(builder.shape_label)
         self._add_table(builder)

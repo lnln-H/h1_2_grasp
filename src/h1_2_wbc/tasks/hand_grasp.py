@@ -15,7 +15,7 @@ class HandGraspTask:
     REQUIRED_HOLD = 0.5
 
     def __init__(self, environment):
-        """Close from measured angles with XML PD servos, then lift and hold."""
+        """Close from measured angles with torque PD, then lift and hold."""
         self.env = environment
         if self.env.simulating:
             raise ValueError("Pause physics before starting another grasp test")
@@ -29,13 +29,13 @@ class HandGraspTask:
         current = self.env.data.qpos[self.env.qadr].copy()
         self._grasp_target = np.clip(current + self.CLOSE_DELTA, self.env.limits[:, 0], self.env.limits[:, 1])
         self._grasp_target[self.env.thumb_yaw] = current[self.env.thumb_yaw]
-        self.env.data.ctrl[:] = self._grasp_target
+        self.env.targets[:] = self._grasp_target
         self.env.grasp_phase = "closing"
         self.env.grasp_result = None
 
     def drive(self):
         elapsed = float(self.env.data.time) - self._grasp_start_time
-        self.env.data.ctrl[:] = self._grasp_target
+        self.env.targets[:] = self._grasp_target
         self.env.quaternion[:] = self._grasp_start_quat
         self.env.position[:] = self._grasp_start_pos
         if elapsed < self.CLOSE_TIME:

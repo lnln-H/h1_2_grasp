@@ -76,7 +76,11 @@ class NewtonGraspTask:
             # Newton 的 fixed-joint 合并会省略 palm_force_sensor 和 right_base_link，
             # 因此回退到 wrist_yaw_link，并使用 MuJoCo 中测得的掌心相对偏移。
             self.ee_body = self.env.find_body("right_wrist_yaw_link")
-            self.tcp_offset = wp.vec3(0.1611, 0.0123, 0.0004)
+            wrist = self.ik.model.body("right_wrist_yaw_link").id
+            palm = self.ik.model.body("right_palm_force_sensor").id
+            rotation = self.ik.data.xmat[wrist].reshape(3, 3)
+            offset = rotation.T @ (self.ik.data.xpos[palm] - self.ik.data.xpos[wrist])
+            self.tcp_offset = wp.vec3(*offset.astype(np.float32))
         self.perception = perception if perception is not None else GroundTruthObjectPose()
 
         # 与环境中的物块中心高度保持一致：底面正好落在桌面上。
@@ -137,10 +141,8 @@ class NewtonGraspTask:
         self.finger_effort_indices = self._find_finger_effort_indices()
         self.open_fingers = self._finger_targets(closed=False)
         self.closed_fingers = self._finger_targets(closed=True)
-        # 保存姿态是几何接触位，不应把它当作持续夹持力本身。拇指侧只有
-        # 两个主动关节、对侧有四个，因此分别增加 0.06/0.03 rad 预紧；
-        # 配合 Kp=200，两侧主动关节总预紧均约 24 N·m，避免不平衡夹持
-        # 把物块横向推出。单关节仍远低于 50 N·m 上限。
+        # Small angular preload adds grip after geometric contact. Actual motor
+        # torque is still bounded by the official 10 N m limit on every joint.
         self.grip_preload_by_index = {
             index: (0.06 if "thumb" in name else 0.03) for name, index in self.finger_q_indices.items()
         }

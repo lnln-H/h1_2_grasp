@@ -6,7 +6,10 @@ from pathlib import Path
 import mujoco
 import numpy as np
 
+from h1_2_wbc.models import robot_fingerprint
 from h1_2_wbc.paths import ASSET_DIR, WORKBENCH_DIR
+
+from .build_workbench import build, scene_fingerprint
 
 
 class WorkbenchEnvironment:
@@ -14,9 +17,12 @@ class WorkbenchEnvironment:
         scene_dir = Path(scene_dir) if scene_dir is not None else WORKBENCH_DIR
         config_path = scene_dir / "robot_config.json"
         config = json.loads(config_path.read_text()) if config_path.exists() else {}
-        if not (scene_dir / "scene.xml").exists() or config.get("asset_root") != str(ASSET_DIR):
-            from .build_workbench import build
-
+        if (
+            not (scene_dir / "scene.xml").exists()
+            or config.get("asset_root") != str(ASSET_DIR)
+            or config.get("robot_fingerprint") != robot_fingerprint()
+            or config.get("scene_fingerprint") != scene_fingerprint()
+        ):
             build(scene_dir)
         self.model = mujoco.MjModel.from_xml_path(str(scene_dir / "scene.xml"))
         self.data = mujoco.MjData(self.model)
@@ -68,7 +74,9 @@ class WorkbenchEnvironment:
                 continue
             other = c.geom2 if c.geom1 == self.object_geom else c.geom1
             body_name = self.model.body(self.model.geom_bodyid[other]).name
-            if body_name.startswith("R_"):
+            if body_name.startswith("right_") and any(
+                d in body_name for d in ("base_link", "palm", "thumb", "index", "middle", "ring", "little")
+            ):
                 force = np.zeros(6)
                 mujoco.mj_contactForce(self.model, self.data, i, force)
                 contacts.append((body_name, float(force[0])))

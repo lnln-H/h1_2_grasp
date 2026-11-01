@@ -20,6 +20,7 @@ vision = ["scipy>=1.15,<2", "opencv-python>=4.10,<6"]
 [project.scripts]
 h1-workbench = "h1_2_wbc.apps.workbench:cli"
 h1-build-scene = "h1_2_wbc.envs.build_workbench:build"
+h1-build-model = "h1_2_wbc.models:main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/h1_2_wbc"]

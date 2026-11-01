@@ -1,21 +1,22 @@
-# H1_2 asset provenance
+# H1-2 + Inspire FTP Hand provenance
 
-- Local models: `h1_2/` (Inspire) and `h1_2_ftp/` (FTP), inside the `h1_2_wbc` package.
-- Upstream: https://github.com/unitreerobotics/unitree_rl_gym
-- Upstream path: `resources/robots/h1_2`
-- Commit: `276801e46c5d433564f24658bac64f254b7d2d4b`
-- Retrieved: 2026-10-23
+- Official repository: https://github.com/unitreerobotics/unitree_ros
+- File: `robots/h1_2_description/h1_2_with_FTP_hand.urdf`
+- Pinned commit: `c0b722ba32084e2d75305014fdcc33b1d907ec4a` (`add h1_2_with_FTP_hand`).
+- Local original: `h1_2/h1_2_with_FTP_hand.urdf`, unchanged bytes.
+- All 88 mesh blobs match this official revision; hashes are in `h1_2/source.json`.
+- Hand designation: Inspire FTP Hand.
 
-The upstream repository did not expose a license file in the checked-out tree at retrieval time. Before redistribution or commercial use, verify the current upstream terms and Unitree's applicable model-asset terms.
+The official FTP URDF already specifies a 23.789 kg torso and a 3.02266 kg base
+link for each hand. These official values are retained. Total mass is 79.5406 kg.
 
+`h1_2_wbc.envs.build_robot` preserves all 92 link frames, masses, COMs and inertia
+tensors, 51 revolute joints, position/effort limits, axes and 12 mimic relations.
+URDF velocity limits are retained as joint user metadata. The pelvis is floating.
+Only torso collision is simplified to a box; its inertia remains unchanged.
 
-## Local model changes (2026-10-30)
-
-The meshes retain the upstream geometry. The complete `h1_2.xml` now attaches
-`split/left_hand.xml` and `split/right_hand.xml`, also used by the grasp editor.
-These palm-rooted submodels provide six active joints, six URDF-derived mimic
-constraints, collision settings, and position servos per hand. Wrist and palm
-inertias are separated. Thumb pitch limits in the complete and split URDFs are
-aligned with follower limits (0 to 0.5 radians). `scene.xml` now displays the
-complete robot instead of the historical 12-DOF model. Historical reduced
-variants and meshes not referenced by retained XML/URDF files have been removed.
+Simulator damping/armature/frictionloss are explicit shared classes, avoiding
+attachment-dependent inheritance. Motor effort limits exactly match the URDF,
+including 10 N m per active hand joint. Old ordinary-Inspire and separately
+edited FTP variants are removed. Assembly exports are writable caches, not a
+second authoritative robot asset.

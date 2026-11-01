@@ -9,3 +9,8 @@ GRASP_ROTATION = (
 )
 TOP_ROTATION = np.array([[0.0, -1.0, 0.0], [0.0, 0.0, -1.0], [1.0, 0.0, 0.0]])
 WALL_ROTATION = TOP_ROTATION.copy()
+
+# Official Inspire FTP palm frame: fingers extend along local +Z.
+TOOL_TO_HAND_ROTATION = np.array([[0.0, -1.0, 0.0], [0.0, 0.0, -1.0], [1.0, 0.0, 0.0]])
+GRASP_ROTATION = GRASP_ROTATION @ TOOL_TO_HAND_ROTATION
+WALL_ROTATION = WALL_ROTATION @ TOOL_TO_HAND_ROTATION

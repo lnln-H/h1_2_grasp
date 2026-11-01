@@ -11,10 +11,9 @@ import numpy as np
 
 from h1_2_wbc.controllers.ftp_constants import POSITION_IK_SEEDS, RIGHT_ARM_JOINTS
 from h1_2_wbc.controllers.ik import MuJoCoRightArmIK
-from h1_2_wbc.paths import ASSET_DIR, DEFAULT_GRASP_POSE
+from h1_2_wbc.models import load_table_scene, robot_xml_path
+from h1_2_wbc.paths import DEFAULT_GRASP_POSE
 from h1_2_wbc.poses import load_grasp_pose, quaternion_multiply, yaw_quaternion, yaw_rotation
-
-H12_MJCF_PATH = ASSET_DIR / "h1_2_ftp/h1_2_robot.xml"
 
 
 def main() -> None:
@@ -28,7 +27,7 @@ def main() -> None:
     block_yaw = saved.recommended_block_yaw_rad
     object_quaternion = yaw_quaternion(block_yaw)
 
-    ik = MuJoCoRightArmIK(H12_MJCF_PATH, robot_position)
+    ik = MuJoCoRightArmIK(robot_xml_path(), robot_position)
     object_rotation = yaw_rotation(block_yaw)
     target = block_position + object_rotation @ saved.wrist_position_in_object
     target_quaternion = quaternion_multiply(object_quaternion, saved.wrist_quaternion_in_object)
@@ -44,8 +43,10 @@ def main() -> None:
     if not candidates:
         raise RuntimeError("当前抓取姿态无可用 IK 解")
     result = min(candidates, key=lambda item: item.error_m)
-    model = mujoco.MjModel.from_xml_path(str(ASSET_DIR / "h1_2_ftp/scene.xml"))
+    model = load_table_scene()
     data = mujoco.MjData(model)
+    root = model.jnt_qposadr[model.joint("floating_base_joint").id]
+    data.qpos[root : root + 3] = robot_position
     block_geom = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_GEOM, "table_block_collision")
     # 与 grasp_experiment.py 的 75 x 160 x 70 mm 动态物块完全一致；
     # 这里若仍使用旧的 60 mm Y 尺寸，会让姿态预览产生误判。

@@ -1,5 +1,5 @@
 <?xml version='1.0' encoding='utf-8'?>
-<mujoco model="Full H1-2 + Inspire | Wrist vision manipulation">
+<mujoco model="Full H1-2 + Inspire FTP | Wrist vision manipulation">
   <compiler angle="radian" meshdir="assets/h1_2/meshes" />
   <asset>
     <texture name="ground_tex" type="2d" builtin="checker" rgb1=".16 .19 .23" rgb2=".22 .26 .30" width="512" height="512" />
@@ -41,13 +41,15 @@
       <geom name="switch_led" type="sphere" pos="0 .039 .008" size=".003" rgba=".1 .9 .4 1" contype="0" conaffinity="0" />
     </body>
     <body name="pelvis">
-      <body name="R_hand_base_link">
-        <body name="R_index_intermediate">
-          <site name="index_tip" pos="0 .026 0" size=".004" group="4" />
+      <body name="right_base_link">
+        <camera name="wrist_camera" pos="0.12000000000000002 0.06500000000000002 0.02249999999999997" quat="0.11707284962127537 0.6973477954948695 0.6872345302549479 0.16645930561329805" fovy="70" />
+        <body name="right_index_2">
+          <site name="index_tip" pos="-.00862 .062 -.0061" size=".004" group="4" />
         </body>
-        <site name="grasp_site" pos="-.07414 -.13659 -.0366" size=".004" rgba="0 1 .6 .7" group="4" />
+        <body name="right_palm_force_sensor">
+          <site name="grasp_site" pos="0 0 0" size=".004" rgba="0 1 .6 .7" group="4" />
+        </body>
         <site name="hand_frame" pos="0 0 0" size=".006" group="4" />
-        <camera name="wrist_camera" pos="-0.065 -0.01 0.12" quat="-0.0297498606159722 -0.019636595376050472 0.5505250852576218 0.8340572404921953" fovy="70" />
       </body>
     </body>
   </worldbody>

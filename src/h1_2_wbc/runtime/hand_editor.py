@@ -1,6 +1,7 @@
 """Coordinate hand editing, finger IK, and a grasp task."""
 
 from h1_2_wbc.controllers.finger_ik import FingerIK
+from h1_2_wbc.controllers.hand_pd import HandPD
 from h1_2_wbc.envs.hand import HandEnvironment
 from h1_2_wbc.tasks.hand_grasp import HandGraspTask
 
@@ -9,6 +10,7 @@ class GraspEditor(HandEnvironment):
     def __init__(self, side="right"):
         super().__init__(side)
         self.finger_ik = FingerIK(self)
+        self.pd = HandPD(self.model)
 
     def reset(self):
         self.task = None
@@ -34,7 +36,7 @@ class GraspEditor(HandEnvironment):
                 testing = self.grasp_phase in ("closing", "lifting", "holding")
                 if testing:
                     self.task.drive()
-                self.step_physics()
+                self.step_physics(self.pd.compute(self.data, self.targets))
                 if testing:
                     self.refresh()
                     self.task.check()

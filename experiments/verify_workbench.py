@@ -158,15 +158,15 @@ def run(switch_only=False):
             "torso_link",
             "left_ankle_roll_link",
             "right_ankle_roll_link",
-            "L_hand_base_link",
-            "R_hand_base_link",
+            "left_base_link",
+            "right_base_link",
         ]:
             assert w.model.body(name).id > 0
         free = np.flatnonzero(w.model.jnt_type == mujoco.mjtJoint.mjJNT_FREE)
-        assert len(free) == 1 and w.model.joint(int(free[0])).name == "object_free"
+        assert {w.model.joint(int(j)).name for j in free} == {"floating_base_joint", "object_free"}
         assert w.model.nu == 39 and w.model.neq == 12
         assert not np.any(w.model.eq_type == mujoco.mjtEq.mjEQ_WELD)
-        results = dict(robot_model="H1-2", full_robot=True, fixed_base=True, active_channels=39, mimic_constraints=12)
+        results = dict(robot_model="H1-2", full_robot=True, fixed_base=False, active_channels=39, mimic_constraints=12)
         results["wall_switch"] = verify_switches(w)
         if not switch_only:
             results["grasp"] = verify_grasp(w)

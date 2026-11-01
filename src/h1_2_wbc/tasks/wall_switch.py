@@ -2,7 +2,7 @@
 
 import numpy as np
 
-from h1_2_wbc.controllers.workbench_constants import WALL_ROTATION
+from h1_2_wbc.controllers.workbench_constants import TOOL_TO_HAND_ROTATION, WALL_ROTATION
 
 
 class SwitchTask:
@@ -55,7 +55,7 @@ class SwitchTask:
         # standard switch type; no world fixture coordinates enter this path.
         self.position = center + up * (0.023 if self.on else -0.023) + n * 0.016
         self.normal = n.copy()
-        self.rotation = np.column_stack([up, n, np.cross(up, n)])
+        self.rotation = np.column_stack([up, n, np.cross(up, n)]) @ TOOL_TO_HAND_ROTATION
         return True
 
     def move_offset(self, offset):
@@ -69,7 +69,7 @@ class SwitchTask:
             if rocker in (c.geom1, c.geom2):
                 other = c.geom2 if c.geom1 == rocker else c.geom1
                 name = self.w.model.body(self.w.model.geom_bodyid[other]).name
-                if name.startswith("R_"):
+                if name.startswith("right_"):
                     self.had_contact = True
                     if "index" in name:
                         self.index_contact = True

@@ -115,9 +115,12 @@ class Window:
                 buttons.append((label, (x + column * 178, 70 + row * 35, 168, 28), row * 2 + column))
         sliders = []
         rpy = np.degrees(quat_rpy(self.editor.quaternion))
-        values = [*self.editor.position, *rpy, *np.degrees(self.editor.data.ctrl)]
+        values = [*self.editor.position, *rpy, *np.degrees(self.editor.targets)]
         names = ["Hand X (m)", "Hand Y (m)", "Hand Z (m)", "Roll (deg)", "Pitch (deg)", "Yaw (deg)"]
-        names += [n[2:].replace("_joint", "").replace("_", " ") for n in self.editor.joint_names]
+        names += [
+            n.removeprefix(self.editor.side + "_").replace("_joint", "").replace("_", " ")
+            for n in self.editor.joint_names
+        ]
         limits = [(-0.4, 0.4), (-0.4, 0.4), (0.02, 0.5), (-180, 180), (-89.9, 89.9), (-180, 180)]
         limits += list(np.degrees(self.editor.limits))
         available = h - 300
@@ -182,7 +185,7 @@ class Window:
             else:
                 if self.editor.simulating:
                     raise ValueError("Pause before adjusting the fingers")
-                self.editor.data.ctrl[:] = (
+                self.editor.targets[:] = (
                     np.clip(0, self.editor.limits[:, 0], self.editor.limits[:, 1])
                     if index == 4
                     else self.editor.limits[:, 1]
@@ -430,7 +433,7 @@ class Window:
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--hand", choices=("left", "right"), default="right")
-    parser.add_argument("--pose", type=Path, help="JSON save/load path (default: grasp_poses/<hand>.json)")
+    parser.add_argument("--pose", type=Path, help="JSON save/load path (default: grasp_poses/ftp_<hand>.json)")
     parser.add_argument("--load", type=Path, help="Load a saved pose at startup")
     parser.add_argument("--headless", action="store_true", help="Validate model/physics without a window")
     parser.add_argument("--grasp-test", action="store_true", help="Start the PD close/lift test at startup")
@@ -439,7 +442,7 @@ def main():
     if args.frames is not None and args.frames < 1:
         parser.error("--frames must be positive")
     editor = GraspEditor(args.hand)
-    pose = args.pose or args.load or ROOT / f"grasp_poses/{args.hand}.json"
+    pose = args.pose or args.load or ROOT / f"grasp_poses/ftp_{args.hand}.json"
     if args.load or pose.is_file():
         editor.load(args.load or pose)
     if args.grasp_test:

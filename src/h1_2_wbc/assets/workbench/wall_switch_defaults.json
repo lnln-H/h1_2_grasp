@@ -1,6 +1,6 @@
 {
   "robot_source": "unitreerobotics/unitree_ros",
-  "base_fixed": true,
+  "base_fixed": false,
   "robot_model": "H1-2",
   "self_collision": false,
   "table_height": 0.95,

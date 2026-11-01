@@ -1,103 +1,101 @@
 # h1_2_wbc
 
-H1-2 操作仿真 Python 包：MuJoCo 手部调姿、腕部视觉开关任务，以及 Newton FTP 抓取。
-当前整机任务固定骨盆，不包含站立或全身平衡控制器。
+机器人统一为 **Unitree H1-2 + Inspire FTP Hand**，以官方
+[h1_2_with_FTP_hand.urdf](https://github.com/unitreerobotics/unitree_ros/blob/c0b722ba32084e2d75305014fdcc33b1d907ec4a/robots/h1_2_description/h1_2_with_FTP_hand.urdf)
+为参数基准，保留浮动基座。
 
 ## 安装
 
 ```bash
 uv sync --python 3.12
-uv sync --extra newton --extra vision  # 需要全部实验时
+uv sync --extra newton --extra vision
 ```
 
-默认依赖为 MuJoCo、NumPy 和 GLFW。Newton 实验使用 `--extra newton`；
-完整机器人视觉任务使用 `--extra vision`。`uv.lock` 锁定版本。
-导入 `h1_2_wbc` 不会打开窗口或初始化 Newton。
+默认依赖为 MuJoCo、NumPy、GLFW；Newton 实验用 `--extra newton`，视觉应用用
+`--extra vision`。导入顶层包不打开窗口或初始化 Newton。
 
-## 目录
+## 唯一机器人及模型装配
+
+`src/h1_2_wbc/assets/h1_2/` 包含：
 
 ```text
-src/h1_2_wbc/       # 可安装、可复用的 Python 包
-  assets/          # 机器人、网格、场景模板、默认抓姿
-  envs/            # 模型、物理、接触与相机采集
-  controllers/     # IK、PD/阻抗、重力补偿和手指控制
-  perception/      # 腕部 RGB-D 和仿真真值接口
-  tasks/           # 抓取、抬升与开关状态机
-  runtime/         # 组合环境、控制器和感知
-  apps/            # 完整机器人交互界面
-scripts/           # 抓取姿态调试工具
-experiments/       # 实验组装和验收，不进入 wheel
-docs/              # 操作说明与逐文件架构说明
+h1_2_with_FTP_hand.urdf  # 官方原文件
+body.xml                # 无手身体、27 个关节、浮动基座和腕部安装 frame
+left_hand.xml           # 官方 left_* 名称的独立左手
+right_hand.xml          # 官方 right_* 名称的独立右手
+defaults.xml            # 显式命名的共享动力学和接触参数
+meshes/                 # 88 个官方网格
+source.json             # 官方提交、URDF/网格校验值及本地选项
+scene.xml               # 桌面环境模板，不是另一套机器人
 ```
 
-[每个 Python 文件的作用和调用关系](docs/architecture.md)。
-资产始终从 `h1_2_wbc.paths.ASSET_DIR` 加载，不依赖启动目录。
-个人抓姿位于 `grasp_poses/`，日志和生成场景位于 `outputs/`，均不提交。
-设置 `H1_2_WBC_WORKSPACE=/path/to/run` 可改变这些输出的根目录。
+```python
+from h1_2_wbc.models import load_robot, robot_xml_path, load_table_scene
+model = load_robot()        # MjSpec 装配身体和双手
+path = robot_xml_path()     # 同模型的文件导出，供 Newton/viewer 使用
+scene = load_table_scene()  # 同模型加桌面环境
+```
+
+完整模型有 **51 个物理关节 + 浮动基座、39 个主动通道、12 条 mimic 等式**。
+官方总质量为 79.5406 kg、躯干为 23.789 kg。躯干碰撞简化为盒体，惯性参数不变。
+手部主动电机限幅为官方的 **±10 N·m**。URDF 速度限值保存在 `joint.user[0]`，
+MuJoCo 不将该元数据自动作为硬速度约束。
+
+```bash
+uv run h1-build-model
+uv run mjpython -m mujoco.viewer --mjcf outputs/models/h1_2.xml
+uv run python -m experiments.verify_model
+```
+
+Linux/Windows 用 `python` 替换 `mjpython`。装配导出位于 `outputs/models/`，
+不在 assets 维护另一份整机。来源和转换见 [模型说明](src/h1_2_wbc/assets/h1_2/README.md)。
 
 ## 抓姿调试
 
-Inspire 手的 GLFW 编辑器，暂停时支持手掌拖动、手指 IK 和关节滑块：
+左右手共用上述手部文件：
 
 ```bash
 uv run python scripts/hand_grasp_editor.py
 uv run python scripts/hand_grasp_editor.py --hand left
-uv run python scripts/hand_grasp_editor.py --headless --grasp-test \
-  --load grasp_poses/right.json --pose /tmp/right-replay.json
-```
-
-空格启动 PD 合拢、抬升和保持；再次暂停恢复准备好的位姿。物理 500 Hz、界面 50 Hz。
-完整说明见 [手部调姿文档](docs/hand_grasp.md)。
-
-FTP 手的独立调试工具：
-
-```bash
+uv run python scripts/hand_grasp_editor.py --headless --grasp-test --pose /tmp/ftp-right.json
 uv run python scripts/mujoco_mocap_grasp.py --headless
 uv run mjpython scripts/mujoco_grasp_pose_viewer.py
 uv run python scripts/mujoco_pose_tuner.py
 ```
 
-分别用于动态抓取验证、整机示教抓姿预览和 Tk 滑块调姿。Tk 工具需要 Python 的
-Tk 支持；Linux/Windows 查看器用 `python` 替换 `mjpython`。
+依次提供 GLFW 拖拽调姿、独立动态手验证、整机抓姿预览和 Tk 滑块调姿。
+Tk 工具需要 Python 的 Tk 支持。六个主动关节可编辑，从动关节按 mimic 更新。
+物理 500 Hz、GLFW 界面 50 Hz；角度目标由 PD 转成遵守官方限幅的电机力矩。
 
-## 完整机器人视觉任务
+GLFW 编辑器默认保存 `grasp_poses/ftp_right.json` / `ftp_left.json`。
+新姿态使用带模型标记的 v3 格式；旧普通 Inspire 的 `R_/L_` 姿态不能直接加载，
+个人旧文件不会被覆盖。暂停恢复、物块尺寸和格式说明见 [调姿文档](docs/hand_grasp.md)。
 
-```bash
-uv run --extra vision h1-workbench --headless --task switch-on --snapshot
-uv run --extra vision h1-workbench --headless --task switch-off
-uv run --extra vision python -m experiments.verify_workbench --switch-only
-```
-
-交互运行：Linux/Windows 使用 `uv run --extra vision h1-workbench`；macOS 使用：
+## 完整机器人应用与实验
 
 ```bash
+uv run --extra vision h1-workbench --headless --seconds 1 --no-camera-window
 uv run --extra vision mjpython -m h1_2_wbc.apps.workbench
+uv run --extra newton python -m experiments.newton_grasp --viewer null --device cpu --num-frames 2
 ```
 
-按键：B 开、N 关、G 抓取、O/C 张手/闭手、R 重置、空格暂停。
-场景首次自动生成；资产路径变化会自动重建。修改模型或模板内容后，用
-`uv run h1-build-scene` 手动重建。视觉是针对合成开关外观和已知尺寸的基线。
+模型、工作台和 Newton 环境均保留自由基座，不再删除 freejoint。
+工作台保留逐刚体重力补偿用于操作调试，基座能受接触反作用而运动；Newton 使用正常
+重力。当前没有站立/平衡控制器，之前固定基座的抓取/开关成功结论不能直接沿用。
 
-## Newton 抓取实验
+工作台按键：B 开、N 关、G 抓取、O/C 张手/闭手、R 重置、空格暂停。
+`h1-build-scene` 生成工作台场景；模型或装配代码变化后缓存自动失效。
+`experiments/verify_workbench.py` 保留交互验收入口，尚未用于证明浮动基座任务成功率。
 
-```bash
-uv run --extra newton python -m experiments.newton_grasp
-uv run --extra newton python -m experiments.newton_grasp \
-  --viewer null --device cpu --num-frames 1000
-```
+## 结构与构建
 
-使用 FTP 模型和包内默认抓姿，执行预抓取、接近、闭合、抬升和保持。
-控制周期 50 Hz，默认物理 500 Hz。`--grasp-pose` 可指定自己的 FTP 抓姿文件，
-`--randomize-block` 启用物块位置扰动。物体位姿当前来自仿真真值。
-
-独立手抓取回放已验证；完整 Newton 抓取成功率未重新评估。Inspire 完整机器人
-抓取的已有持物失败仍保留，没有修改成功判据；开关验收可单独运行。
-
-## 构建
+`src/h1_2_wbc/` 是包；`scripts/` 是调姿工具；`experiments/` 是外部实验及验收。
+[逐文件说明](docs/architecture.md)。个人抓姿在 `grasp_poses/`，模型/场景/日志缓存
+在 `outputs/`，可通过 `H1_2_WBC_WORKSPACE` 指定输出根目录。
 
 ```bash
 uv build
 ```
 
-wheel 含 `h1_2_wbc` 代码及包内资产。源码发行包含 `scripts/` 和 `experiments/`；
-它们不安装为包模块。模型来源见 [资产说明](src/h1_2_wbc/assets/ASSET_SOURCE.md)。
+wheel 包含代码、官方 URDF、分体 MJCF 和网格，不写安装目录；源码发行还包含工具和
+实验。详见 [资产来源](src/h1_2_wbc/assets/ASSET_SOURCE.md)。

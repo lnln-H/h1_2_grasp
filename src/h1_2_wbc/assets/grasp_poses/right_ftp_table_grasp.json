@@ -1,18 +1,40 @@
 {
   "name": "right_ftp_table_grasp_v1",
-  "model": "src/h1_2_wbc/assets/h1_2_ftp/h1_2_robot.xml",
+  "model": "h1_2_wbc.models.load_robot",
   "object": {
     "shape": "box",
-    "size_m": [0.075, 0.16, 0.07]
+    "size_m": [
+      0.075,
+      0.16,
+      0.07
+    ]
   },
   "wrist_body": "right_palm_force_sensor",
   "wrist_in_object": {
-    "position_m": [-0.00411561, 0.02353112, 0.04673176],
-    "quaternion_wxyz": [0.00886974, 0.91332815, -0.40663985, 0.01992628]
+    "position_m": [
+      -0.00411561,
+      0.02353112,
+      0.04673176
+    ],
+    "quaternion_wxyz": [
+      0.00886974,
+      0.91332815,
+      -0.40663985,
+      0.01992628
+    ]
   },
   "hand_base_in_object": {
-    "position_m": [0.115, 0.132, 0.059],
-    "quaternion_wxyz": [-0.25887209, 0.24781612, -0.64558305, 0.67438486]
+    "position_m": [
+      0.08415948974043447,
+      0.10423107970481016,
+      0.0590000004954991
+    ],
+    "quaternion_wxyz": [
+      0.2734459421751597,
+      -0.3016296486962012,
+      -0.6395463627730282,
+      0.6520945665748797
+    ]
   },
   "finger_targets": {
     "open": {
@@ -21,52 +43,27 @@
     "closed": {
       "right_thumb_1_joint": 0.8382,
       "right_thumb_2_joint": 0.2052,
-      "right_thumb_3_joint": 0.175,
-      "right_thumb_4_joint": 1.099,
+      "right_thumb_3_joint": 0.16465248,
+      "right_thumb_4_joint": 0.156205807776,
       "right_index_1_joint": 1.0354,
-      "right_index_2_joint": 1.099,
+      "right_index_2_joint": 1.1226842200000002,
       "right_middle_1_joint": 1.0354,
-      "right_middle_2_joint": 1.099,
+      "right_middle_2_joint": 1.1226842200000002,
       "right_ring_1_joint": 1.0354,
-      "right_ring_2_joint": 1.099,
+      "right_ring_2_joint": 1.1226842200000002,
       "right_little_1_joint": 1.0354,
-      "right_little_2_joint": 1.099
+      "right_little_2_joint": 1.1226842200000002
     }
   },
   "table_task": {
-    "block_xy_m": [0.118, -0.279],
+    "block_xy_m": [
+      0.118,
+      -0.279
+    ],
     "block_yaw_deg": 142.2,
     "pregrasp_clearance_m": 0.05,
     "lift_height_m": 0.1,
     "hold_duration_s": 1.5
   },
-  "validation": {
-    "exact_relative_orientation_used": true,
-    "pregrasp_ik_position_error_mm": 1.36,
-    "grasp_ik_position_error_mm": 1.19,
-    "lift_ik_position_error_mm": 1.10,
-    "maximum_orientation_error_deg": 0.17,
-    "mocap_dynamic_grasp": {
-      "physics_hz": 1000,
-      "control_hz": 200,
-      "weld_time_constant_s": 0.006,
-      "commanded_lift_m": 0.1,
-      "final_lift_m": 0.0856100476,
-      "maximum_lift_m": 0.0906484705,
-      "contacts_before_lift": 45,
-      "contacts_after_hold": 41,
-      "success": true
-    },
-    "full_robot_table_grasp": {
-      "physics_hz": 1000,
-      "control_hz": 200,
-      "commanded_wrist_lift_m": 0.1,
-      "lift_at_hold_start_m": 0.033,
-      "lift_after_hold_m": 0.0233,
-      "required_lift_m": 0.02,
-      "hold_duration_s": 1.5,
-      "object_mass_kg": 0.15,
-      "success": true
-    }
-  }
+  "hand_model": "Inspire FTP Hand (official Unitree URDF)"
 }

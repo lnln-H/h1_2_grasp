@@ -8,6 +8,7 @@ from pathlib import Path
 import mujoco
 import numpy as np
 
+from h1_2_wbc.models import MODEL_ID
 from h1_2_wbc.paths import ASSET_DIR
 from h1_2_wbc.transforms import quat_matrix
 
@@ -15,11 +16,13 @@ from h1_2_wbc.transforms import quat_matrix
 class HandEnvironment:
     def __init__(self, side="right"):
         self.side = side
-        self.prefix = "R" if side == "right" else "L"
+        if side not in ("left", "right"):
+            raise ValueError("Hand side must be left or right")
+        self.prefix = side
         scene_path = ASSET_DIR / f"hand_grasp/{side}_scene.xml"
         self.model = mujoco.MjModel.from_xml_path(str(scene_path))
         self.data = mujoco.MjData(self.model)
-        self.hand_id = self.model.body(f"{self.prefix}_hand_base_link").id
+        self.hand_id = self.model.body(f"{self.prefix}_base_link").id
         self.mocap_id = int(self.model.body_mocapid[self.model.body("hand_target").id])
         self.base_adr = int(self.model.jnt_qposadr[self.model.joint("hand_root_free").id])
         self.block_id = self.model.body("block").id
@@ -28,12 +31,13 @@ class HandEnvironment:
         self.qadr = self.model.jnt_qposadr[self.joint_ids]
         self.limits = self.model.jnt_range[self.joint_ids].copy()
         self.joint_names = [self.model.joint(int(j)).name for j in self.joint_ids]
-        self.thumb_yaw = self.joint_names.index(f"{self.prefix}_thumb_proximal_yaw_joint")
+        self.thumb_yaw = self.joint_names.index(f"{self.prefix}_thumb_1_joint")
         self.all_joint_ids = np.array(
             [j for j in range(self.model.njnt) if self.model.joint(j).name.startswith(self.prefix + "_")]
         )
         self.all_qadr = self.model.jnt_qposadr[self.all_joint_ids]
         self.all_joint_names = [self.model.joint(int(j)).name for j in self.all_joint_ids]
+        self.targets = np.zeros(self.model.nu)
         # dq_full = coupling @ dq_active. Include follower contributions in IK.
         self.coupling = np.zeros((self.model.nv, self.model.nu))
         self.coupling[self.model.jnt_dofadr[self.joint_ids], np.arange(self.model.nu)] = 1
@@ -61,7 +65,8 @@ class HandEnvironment:
         self.grasp_result = None
         self._step_remainder = 0.0
         mujoco.mj_resetData(self.model, self.data)
-        self.data.ctrl[:] = np.clip(0, self.limits[:, 0], self.limits[:, 1])
+        self.data.ctrl[:] = 0
+        self.targets[:] = np.clip(0, self.limits[:, 0], self.limits[:, 1])
         self.refresh()
         self.prepared_pose = self.pose()
 
@@ -69,7 +74,7 @@ class HandEnvironment:
         if not self.simulating:
             self.data.qpos[self.base_adr : self.base_adr + 3] = self.position
             self.data.qpos[self.base_adr + 3 : self.base_adr + 7] = self.quaternion
-            self.data.qpos[self.qadr] = self.data.ctrl
+            self.data.qpos[self.qadr] = self.targets
             for slave, master, ratio, offset in self.mimics:
                 self.data.qpos[self.model.jnt_qposadr[slave]] = (
                     offset + ratio * self.data.qpos[self.model.jnt_qposadr[master]]
@@ -80,11 +85,12 @@ class HandEnvironment:
     def set_joint(self, index, angle):
         if self.simulating:
             raise ValueError("Pause physics before editing the hand")
-        self.data.ctrl[index] = np.clip(angle, *self.limits[index])
+        self.targets[index] = np.clip(angle, *self.limits[index])
         self.refresh()
 
-    def step_physics(self):
-        """Advance one physics step using the current XML actuator targets."""
+    def step_physics(self, torques):
+        """Advance one physics step with force-limited motor commands."""
+        self.data.ctrl[:] = torques
         mujoco.mj_step(self.model, self.data)
 
     def set_simulating(self, enabled):
@@ -132,11 +138,12 @@ class HandEnvironment:
         relative_quat = np.empty(4)
         mujoco.mju_mulQuat(relative_quat, inverse, hand_quat)
         return {
-            "version": 2,
+            "version": 3,
+            "model": MODEL_ID,
             "side": self.side,
             "units": "m,rad",
             "quaternion_order": "wxyz",
-            "hand_frame": f"{self.prefix}_hand_base_link",
+            "hand_frame": f"{self.prefix}_base_link",
             "hand_world": {"position": hand_pos.tolist(), "quaternion": hand_quat.tolist()},
             "hand_in_block": {
                 "position": (quat_matrix(block_quat).T @ (hand_pos - block_pos)).tolist(),
@@ -146,7 +153,7 @@ class HandEnvironment:
             "block_size_m": [0.1, 0.05, 0.05],
             "joints": dict(zip(self.joint_names, self.data.qpos[self.qadr].tolist())),
             "all_joints": dict(zip(self.all_joint_names, self.data.qpos[self.all_qadr].tolist())),
-            "joint_targets": dict(zip(self.joint_names, self.data.ctrl.tolist())),
+            "joint_targets": dict(zip(self.joint_names, self.targets.tolist())),
             "contacts": self.contacts(),
             "grasp_test": self.grasp_result,
         }
@@ -162,11 +169,13 @@ class HandEnvironment:
         self._restore_pose(json.loads(Path(path).read_text()))
 
     def _restore_pose(self, pose):
-        if pose.get("version") not in (1, 2) or pose.get("side") != self.side:
-            raise ValueError("Pose version or hand side does not match this scene")
+        if pose.get("version") != 3 or pose.get("model") != MODEL_ID or pose.get("side") != self.side:
+            raise ValueError(
+                "This pose belongs to a different hand model. Use an official Inspire FTP pose; old R_/L_ poses cannot be reused directly."
+            )
         if pose.get("quaternion_order") != "wxyz" or pose.get("units") != "m,rad":
             raise ValueError("Expected meters, radians, and wxyz quaternions")
-        expected_names = self.all_joint_names if pose["version"] == 1 else self.joint_names
+        expected_names = self.joint_names
         if set(pose["joints"]) != set(expected_names):
             raise ValueError(f"Pose must contain {len(expected_names)} joint angles for version {pose['version']}")
 
@@ -188,6 +197,6 @@ class HandEnvironment:
         self.position[:] = hand_pos
         self.quaternion[:] = hand_quat
         self.data.qpos[self.block_adr : self.block_adr + 7] = np.r_[block_pos, block_quat]
-        self.data.ctrl[:] = np.clip(joints, self.limits[:, 0], self.limits[:, 1])
+        self.targets[:] = np.clip(joints, self.limits[:, 0], self.limits[:, 1])
         self.refresh()
         self.prepared_pose = self.pose()
