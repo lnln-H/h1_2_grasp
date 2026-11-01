@@ -25,8 +25,8 @@ Hydra。场景生成器只装配 XML、挂载相机和应用配置，不在 Pyth
 默认物理 500 Hz、控制 50 Hz、界面 50 Hz，相机采样上限 20 Hz。每次 PD 输出保持
 10 个物理步。修改频率时，物理频率必须是控制频率的整数倍。
 
-`simulation.robot.floating_base=true` 为默认值。设为 `false` 时，在生成场景中移除
-骨盆 freejoint，不修改官方源模型，也不影响物块的自由关节。
+`simulation.robot.floating_base=false` 为默认值，在生成场景中移除骨盆 freejoint；
+设为 `true` 可启用浮动基座。不修改官方源模型，也不影响物块的自由关节。
 `simulation.gravity=[0.0,0.0,-9.81]` 同时应用于 grasp、switch 和独立手编辑器；
 所有刚体的重力补偿关闭。基座开关用于整机环境，独立手工具仍通过 mocap/weld
 控制腕部轨迹，并在重力下模拟手指和物块。当前没有站立平衡控制器。
@@ -35,7 +35,7 @@ Hydra。场景生成器只装配 XML、挂载相机和应用配置，不在 Pyth
 uv run --extra newton --extra vision h1-workbench task=grasp run.headless=true run.seconds=1
 uv run --extra newton --extra vision h1-workbench task=switch task.desired_on=false run.headless=true
 uv run h1-build-scene task=switch
-uv run h1-workbench task=grasp simulation.robot.floating_base=false
+uv run h1-workbench task=grasp simulation.robot.floating_base=true
 uv run h1-workbench task=switch --cfg job --resolve
 uv run h1-workbench task=grasp run.camera_window=true run.show_contacts=true
 uv run python scripts/hand_grasp_editor.py hand=left show_contacts=true

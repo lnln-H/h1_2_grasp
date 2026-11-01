@@ -81,13 +81,13 @@ src/h1_2_wbc/assets/
 `solref=[0.004,1]`、`solimp=[0.95,0.99,0.001,0.5,2]`、`impratio=10`。
 环境加载时检查 Newton 后端的实际值，避免导入后退回默认参数。
 
-默认 `simulation.robot.floating_base=true`，保留六自由度基座；设为 `false` 时，
-仅在生成的任务场景中移除骨盆 freejoint，将基座固定在初始位姿，官方源模型保持不变。
+默认 `simulation.robot.floating_base=false`，在生成的任务场景中固定骨盆；
+设为 `true` 可启用六自由度浮动基座，官方源模型保持不变。
 所有环境使用 `simulation.gravity=[0,0,-9.81]`，所有刚体重力补偿为零。
 当前没有站立/平衡控制器，浮动机器人不会被人为悬住。
 
 ```bash
-uv run h1-workbench task=grasp simulation.robot.floating_base=false
+uv run h1-workbench task=grasp simulation.robot.floating_base=true
 ```
 
 单独使用机器人模型：

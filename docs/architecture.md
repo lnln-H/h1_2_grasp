@@ -117,7 +117,7 @@ wheel 包含代码、资产与相同的 Hydra 配置；源码发行还包含脚�
 
 ## 控制范围与验证边界
 
-默认 `simulation.robot.floating_base=true`，可设为 `false` 固定骨盆。
+默认 `simulation.robot.floating_base=false`，可设为 `true` 启用浮动骨盆。
 所有环境开启重力 `[0,0,-9.81]`，所有刚体 `gravcomp=0`。当前没有站立/全身平衡控制器。
 
 历史重力补偿模式下开关 ON 通过真实食指接触与视觉复核；该结果不代表当前正常重力模式。

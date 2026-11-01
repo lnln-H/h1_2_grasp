@@ -30,5 +30,5 @@ robot:
   body_xml: h1_2/body.xml
   left_hand_xml: h1_2/left_hand.xml
   right_hand_xml: h1_2/right_hand.xml
-  floating_base: true
+  floating_base: false
   self_collision: false
