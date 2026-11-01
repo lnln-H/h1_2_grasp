@@ -36,6 +36,7 @@ def build_scene(config, output_dir):
     root.find("compiler").set("inertiafromgeom", "auto")
     root.find("option").attrib.update(
         timestep=str(dt),
+        gravity=" ".join(map(str, sim.gravity)),
         integrator=sim.integrator,
         cone=sim.cone,
         impratio=str(sim.impratio),
@@ -43,13 +44,15 @@ def build_scene(config, output_dir):
     )
     world = root.find("worldbody")
     pelvis = world.find("body[@name='pelvis']")
+    if not isinstance(robot.floating_base, bool):
+        raise ValueError("simulation.robot.floating_base must be a boolean")
+    if not robot.floating_base:
+        pelvis.remove(pelvis.find("freejoint[@name='floating_base_joint']"))
     pelvis.set("pos", " ".join(map(str, config.scene.robot_position)))
     pelvis.set("quat", " ".join(map(str, config.scene.robot_quaternion)))
     for geom in world.iter("geom"):
         if geom.get("class") == "robot_collision":
             geom.set("conaffinity", "3" if robot.self_collision else "2")
-    for body in world.iter("body"):
-        body.set("gravcomp", str(robot.gravity_compensation))
     sensors = ET.parse(asset_path(config.scene.sensors_xml)).getroot()
     for src in sensors.iter("body"):
         dst = world.find(f".//body[@name='{src.get('name')}']")
@@ -66,6 +69,9 @@ def build_scene(config, output_dir):
             root.append(copy.deepcopy(section))
         else:
             target.extend(copy.deepcopy(list(section)))
+    # Gravity acts on every dynamic body, including the robot.
+    for body in world.iter("body"):
+        body.set("gravcomp", "0")
     # Apply exactly the editor's contact profile to all colliders, including the
     # robot's named defaults. Keep masks and visual-only geoms from their XML.
     for geom in root.iter("geom"):
@@ -103,7 +109,7 @@ def build_scene(config, output_dir):
     )
     metadata = dict(
         robot_model="H1-2 + Inspire FTP Hand",
-        base_fixed=False,
+        base_fixed=not robot.floating_base,
         actuators=actuators,
         table_height=table_height,
         wall_observe_tip=list(config.task.observe),

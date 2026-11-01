@@ -8,7 +8,7 @@
 | --- | --- |
 | `config.yaml` | 整机公共入口、组合默认组、运行时长/界面/输出 |
 | `switch.yaml` | 选择 switch 的实验入口 |
-| `simulation/mujoco.yaml` | Newton 原生 MuJoCo CPU 后端、物理/控制/渲染频率、碰撞参数、机器人 XML 路径和重力补偿 |
+| `simulation/mujoco.yaml` | Newton 原生 MuJoCo CPU 后端、物理/控制/渲染频率、碰撞参数、机器人 XML 路径、浮动基座和重力 |
 | `controller/pd.yaml` | PD、关节限速、初始左臂姿态、手型、IK 和末端朝向 |
 | `task/grasp.yaml` | 观察、接近、闭指、试抬、抬升、保持及成功判据 |
 | `task/switch.yaml` | ON/OFF 目标、双稳态机构、按压路径、阶段时长和视觉确认 |
@@ -25,13 +25,17 @@ Hydra。场景生成器只装配 XML、挂载相机和应用配置，不在 Pyth
 默认物理 500 Hz、控制 50 Hz、界面 50 Hz，相机采样上限 20 Hz。每次 PD 输出保持
 10 个物理步。修改频率时，物理频率必须是控制频率的整数倍。
 
-`simulation.robot.gravity_compensation=1.0` 是操作调试辅助；浮动基座仍然有六个自由度，
-没有焊接或基座电机。设为 `0.0` 开启正常重力；当前没有站立平衡控制器。
+`simulation.robot.floating_base=true` 为默认值。设为 `false` 时，在生成场景中移除
+骨盆 freejoint，不修改官方源模型，也不影响物块的自由关节。
+`simulation.gravity=[0.0,0.0,-9.81]` 同时应用于 grasp、switch 和独立手编辑器；
+所有刚体的重力补偿关闭。基座开关用于整机环境，独立手工具仍通过 mocap/weld
+控制腕部轨迹，并在重力下模拟手指和物块。当前没有站立平衡控制器。
 
 ```bash
 uv run --extra newton --extra vision h1-workbench task=grasp run.headless=true run.seconds=1
 uv run --extra newton --extra vision h1-workbench task=switch task.desired_on=false run.headless=true
 uv run h1-build-scene task=switch
+uv run h1-workbench task=grasp simulation.robot.floating_base=false
 uv run h1-workbench task=switch --cfg job --resolve
 uv run python scripts/hand_grasp_editor.py hand=left
 ```

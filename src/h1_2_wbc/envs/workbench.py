@@ -124,6 +124,15 @@ class WorkbenchEnvironment:
         """Fail on import drift of the editor contact profile and robot dynamics."""
         backend = self.solver.mj_model
         contact = self.settings.simulation.contact
+        if not np.allclose(backend.opt.gravity, self.settings.simulation.gravity):
+            raise ValueError("Newton import changed gravity")
+        if np.any(backend.body_gravcomp != 0):
+            raise ValueError("Gravity compensation must be disabled for all bodies")
+        if backend.opt.disableflags & int(mujoco.mjtDisableBit.mjDSBL_GRAVITY):
+            raise ValueError("Gravity must be enabled")
+        root_free = any(backend.joint(j).name.endswith("_floating_base_joint") for j in range(backend.njnt))
+        if root_free != self.settings.simulation.robot.floating_base:
+            raise ValueError("Newton import changed the robot base type")
         colliders = np.flatnonzero((backend.geom_contype | backend.geom_conaffinity) != 0)
         for attr, expected in [
             ("geom_friction", contact.friction),

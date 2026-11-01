@@ -20,10 +20,13 @@ def main(config):
         assert source.neq == backend.neq == 12
         assert not np.any(source.eq_type == mujoco.mjtEq.mjEQ_WELD)
         free = {source.joint(i).name for i in range(source.njnt) if source.jnt_type[i] == mujoco.mjtJoint.mjJNT_FREE}
-        assert "floating_base_joint" in free
-        assert free == (
-            {"floating_base_joint", "object_free"} if config.task.name == "grasp" else {"floating_base_joint"}
-        )
+        expected_free = {"object_free"} if config.task.name == "grasp" else set()
+        if config.simulation.robot.floating_base:
+            expected_free.add("floating_base_joint")
+        assert free == expected_free
+        np.testing.assert_allclose(source.opt.gravity, config.simulation.gravity)
+        np.testing.assert_allclose(backend.opt.gravity, config.simulation.gravity)
+        assert not np.any(source.body_gravcomp) and not np.any(backend.body_gravcomp)
         for backend_id, source_id in w.env._body_to_source.items():
             if source.body(source_id).name not in ("world", "table", "wall", "switch_panel"):
                 assert abs(source.body_mass[source_id] - backend.body_mass[backend_id]) < config.verify.mass_tolerance
@@ -74,7 +77,8 @@ def main(config):
                     physics_hz=config.simulation.physics_hz,
                     control_hz=config.simulation.control_hz,
                     native_contacts=contact_count,
-                    floating_base=True,
+                    floating_base=config.simulation.robot.floating_base,
+                    gravity=list(config.simulation.gravity),
                     reset=True,
                 ),
                 indent=2,

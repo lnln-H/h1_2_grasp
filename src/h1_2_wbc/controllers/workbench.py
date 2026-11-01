@@ -139,6 +139,6 @@ class WorkbenchController:
         speeds[self.hand] = self.settings.hand.speed
         delta = np.clip(self.target - self.command, -speeds * dt, speeds * dt)
         self.command += delta
-        # gravcomp=1 is enabled for every robot body; do not add gravity twice.
+        # Pure joint PD under gravity; no gravity-cancelling feedforward.
         tau = self.kp * (self.command - self.data.qpos[self.qadr]) - self.kd * self.data.qvel[self.vadr]
         return np.clip(tau, -self.limits, self.limits)

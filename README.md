@@ -67,8 +67,14 @@ src/h1_2_wbc/assets/
 `solref=[0.004,1]`、`solimp=[0.95,0.99,0.001,0.5,2]`、`impratio=10`。
 环境加载时检查 Newton 后端的实际值，避免导入后退回默认参数。
 
-默认 `simulation.robot.gravity_compensation=1.0` 是操作调试辅助，浮动基座仍能移动，
-没有固定约束或基座电机。设为 `0.0` 使用正常重力；当前没有站立/平衡控制器。
+默认 `simulation.robot.floating_base=true`，保留六自由度基座；设为 `false` 时，
+仅在生成的任务场景中移除骨盆 freejoint，将基座固定在初始位姿，官方源模型保持不变。
+所有环境使用 `simulation.gravity=[0,0,-9.81]`，所有刚体重力补偿为零。
+当前没有站立/平衡控制器，浮动机器人不会被人为悬住。
+
+```bash
+uv run h1-workbench task=grasp simulation.robot.floating_base=false
+```
 
 单独使用机器人模型：
 
@@ -96,7 +102,8 @@ uv run python scripts/hand_grasp_editor.py headless=true grasp_test=true pose=/t
 ## 当前验证结果
 
 新后端的时序、XML 参数导入、浮动基座、mimic、物块桌面支撑和重置验收通过。
-开关 ON 在 16.58 秒完成，具有真实食指接触和 RGB-D 状态确认。
+此前启用重力补偿时，开关 ON 在 16.58 秒完成，具有真实食指接触和 RGB-D 状态确认。
+当前已关闭补偿，这一任务结果不能作为正常重力下的成功结论。
 开关 OFF 在对准后丢失腕部视觉目标，尚未通过。
 默认整机抓取在闭指后未形成对向接触而失败，当前不能宣称稳定持物；环境重构没有
 通过修改物块状态或放宽判据使其成功。抓姿仍需针对新默认小物块调整。

@@ -16,6 +16,8 @@ class GraspEditor(HandEnvironment):
         _, self.control_dt, _ = timing(self.settings)
         super().__init__(side)
         simulation = self.settings.simulation
+        self.model.opt.gravity[:] = simulation.gravity
+        self.model.body_gravcomp[:] = 0
         self.model.opt.timestep = 1 / simulation.physics_hz
         self.model.opt.impratio = simulation.impratio
         self.model.opt.iterations = simulation.iterations

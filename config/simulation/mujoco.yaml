@@ -1,3 +1,4 @@
+gravity: [0.0, 0.0, -9.81]
 physics_hz: 500
 control_hz: 50
 render_hz: 50
@@ -24,6 +25,5 @@ robot:
   body_xml: h1_2/body.xml
   left_hand_xml: h1_2/left_hand.xml
   right_hand_xml: h1_2/right_hand.xml
+  floating_base: true
   self_collision: false
-  # Manipulation debug aid, not a standing controller or a fixed base.
-  gravity_compensation: 1.0
