@@ -17,7 +17,7 @@ from newton import JointTargetMode
 
 
 PROJECT_DIR = Path(__file__).resolve().parent
-# 默认切换到官方 H1_2 FTP 灵巧手版本；旧模型仍保留在 assets/h1_2/ 中。
+# 抓取场景统一使用 H1_2 FTP 白色灵巧手版本。
 H12_MJCF_PATH = PROJECT_DIR / "assets" / "h1_2_ftp" / "h1_2_robot.xml"
 # Newton 1.8 的 XML 导入器尚不展开 MuJoCo ``attach``。动力学侧因此读取
 # 同一模型的扁平兼容文件；MuJoCo IK 和 Viewer 使用上面的模块化源文件。
@@ -70,7 +70,7 @@ class H12GraspEnv:
         *,
         config: GraspSceneConfig | None = None,
         enable_contacts: bool = False,
-        sim_substeps: int = 8,
+        sim_substeps: int = 10,
     ) -> None:
         if sim_substeps < 1:
             raise ValueError("sim_substeps 必须至少为 1")
@@ -80,6 +80,8 @@ class H12GraspEnv:
         self.viewer = viewer
         self.config = config or GraspSceneConfig()
         self.enable_contacts = enable_contacts
+        # 控制按 50 Hz 更新；每个控制周期推进 10 个 2 ms 物理子步，
+        # 因而物理引擎保持 500 Hz。控制目标在周期之间保持不变。
         self.fps = 50
         self.frame_dt = 1.0 / self.fps
         self.sim_substeps = sim_substeps
@@ -91,13 +93,20 @@ class H12GraspEnv:
         # Newton 的 ModelBuilder 默认 rigid_gap=0.1 m，对桌面抓取过大，会
         # 让手指尚未真正碰到物块时就产生接触。毫米级 gap 既保留稳定的
         # 预接触检测，又不会制造肉眼可见的接触间隙。
-        builder.rigid_gap = 0.001
-        builder.default_shape_cfg.gap = 0.001
-        builder.default_shape_cfg.ke = 2.0e3
-        builder.default_shape_cfg.kd = 1.0e2
-        builder.default_shape_cfg.kf = 1.0e3
+        builder.rigid_gap = 0.0005
+        builder.default_shape_cfg.gap = 0.0005
+        builder.default_shape_cfg.ke = 5.0e3
+        builder.default_shape_cfg.kd = 1.5e2
+        builder.default_shape_cfg.kf = 1.5e3
         # 抓取物块和手指使用较高摩擦，避免闭合后物块从指间滑落。
-        builder.default_shape_cfg.mu = 1.2
+        builder.default_shape_cfg.mu = 2.5
+        # SolverMuJoCo 的 RAW 模式直接采用 MuJoCo 的约束参数。三项
+        # solimp 在 MuJoCo 中会补齐默认 midpoint=0.5、power=2。
+        self.contact_custom_attributes = {
+            "mujoco:solref": (0.004, 1.0),
+            "mujoco:solref_mode": 1,
+            "mujoco:geom_solimp": (0.95, 0.99, 0.001, 0.5, 2.0),
+        }
 
         # 当前先固定机器人基座，只研究手臂控制；以后接入站立控制器后可改 floating=True。
         builder.add_mjcf(
@@ -122,17 +131,50 @@ class H12GraspEnv:
                 is_finger = joint_name.startswith(("L_", "R_", "left_", "right_")) and any(
                     finger in joint_name for finger in ("thumb_", "index_", "middle_", "ring_", "little_")
                 )
+                right_active_fingers = {
+                    "right_thumb_1_joint",
+                    "right_thumb_2_joint",
+                    "right_index_1_joint",
+                    "right_middle_1_joint",
+                    "right_ring_1_joint",
+                    "right_little_1_joint",
+                }
+                is_right_passive_finger = (
+                    joint_name.startswith("right_")
+                    and is_finger
+                    and joint_name not in right_active_fingers
+                )
                 # 手指需要有足够的跟踪力矩才能真正闭合并保持接触；
-                # 这个刚度只作用于手指，不会提高手臂的 PD 刚度。
-                builder.joint_target_ke[dof] = 25.0 if is_finger else 60.0
-                builder.joint_target_kd[dof] = 2.5 if is_finger else 5.0
+                # 右手从动指节只由 MJCF 联动约束带动，避免和位置目标互相对抗。
+                if joint_name in right_active_fingers:
+                    builder.joint_target_ke[dof] = 200.0
+                    builder.joint_target_kd[dof] = 5.0
+                elif is_right_passive_finger:
+                    builder.joint_target_ke[dof] = 0.0
+                    builder.joint_target_kd[dof] = 0.0
+                else:
+                    builder.joint_target_ke[dof] = 25.0 if is_finger else 60.0
+                    builder.joint_target_kd[dof] = 2.5 if is_finger else 5.0
                 builder.joint_target_mode[dof] = int(JointTargetMode.POSITION)
 
+        table_shape_start = len(builder.shape_label)
         self._add_table(builder)
+        table_shapes = tuple(range(table_shape_start, len(builder.shape_label)))
         # 开启接触的抓取实验中，物块始终参与重力、桌面支撑、手指碰撞和
         # 摩擦求解。实验逻辑不得直接改写它的位姿；是否能被抬起完全由
         # 真实接触决定。无接触的纯运动学调试仍将其固定，避免自由落体。
         self.block_body = self._add_block(builder, dynamic=enable_contacts)
+        # 与成功的独立手实验一致：手指/掌部只需与任务物块接触，不应被
+        # 桌面边缘或桌面微小穿透卡住。这里只过滤“右手-桌子”；物块仍
+        # 同时与右手和桌面碰撞，手臂其他连杆也仍会与桌面碰撞。
+        right_hand_shapes = tuple(
+            index
+            for index, label in enumerate(builder.shape_label)
+            if "/right_base_link/" in label
+        )
+        for hand_shape in right_hand_shapes:
+            for table_shape in table_shapes:
+                builder.add_shape_collision_filter_pair(hand_shape, table_shape)
         builder.add_ground_plane()
 
         self.model = builder.finalize()
@@ -178,6 +220,7 @@ class H12GraspEnv:
             hz=sz * 0.5,
             color=wp.vec3(0.45, 0.28, 0.13),
             label="table_top",
+            custom_attributes=self.contact_custom_attributes,
         )
 
         leg_half = cfg.table_leg_size * 0.5
@@ -199,6 +242,7 @@ class H12GraspEnv:
                 hz=leg_height * 0.5,
                 color=wp.vec3(0.23, 0.24, 0.27),
                 label=f"table_leg_{index}",
+                custom_attributes=self.contact_custom_attributes,
             )
 
     def _add_block(self, builder: newton.ModelBuilder, *, dynamic: bool) -> int:
@@ -213,7 +257,7 @@ class H12GraspEnv:
         # 当前实验先使用轻质物块，便于验证手指闭合和接触抓取控制。
         body = builder.add_body(
             xform=_pose_with_yaw(x, y, z, cfg.block_yaw),
-            mass=0.15,
+            mass=0.05,
             is_kinematic=not dynamic,
             label="table_block",
         )
@@ -223,6 +267,7 @@ class H12GraspEnv:
             hy=by * 0.5,
             hz=bz * 0.5,
             color=wp.vec3(0.92, 0.25, 0.10),
+            custom_attributes=self.contact_custom_attributes,
             label="table_block_collision",
         )
         return body

@@ -1,5 +1,6 @@
 # H1_2 asset provenance
 
+- Retained local model: `assets/h1_2_ftp/`
 - Upstream: https://github.com/unitreerobotics/unitree_rl_gym
 - Upstream path: `resources/robots/h1_2`
 - Commit: `276801e46c5d433564f24658bac64f254b7d2d4b`

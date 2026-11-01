@@ -3,8 +3,10 @@
   <option timestep="0.002" integrator="implicitfast" />
   <default>
     <joint damping="1" armature="0.1" frictionloss="0.2" />
+    <geom friction="2.5 0.005 0.0001"
+          solref="0.004 1" solimp="0.95 0.99 0.001" />
     <default class="ftp_hand">
-      <joint damping="0.01" armature="0.0001" frictionloss="0" />
+      <joint damping="0.1" armature="0.01" frictionloss="0" />
     </default>
   </default>
   <asset>
@@ -429,12 +431,12 @@
                         </body>
                         <body name="right_thumb_1" pos="-0.0269 0.021010000000000001 0.068900000000000003" quat="1 0 0 0">
                           <inertial pos="-0.00089258681574037901 0.00034490560093709799 0.0015999442166169801" quat="0.98546568657133604 0.0060554018397693688 -0.1150480862368719 -0.12483849787736891" mass="0.0074599999999999996" diaginertia="1.3489052592889708e-07 1.0969125521336155e-07 6.681552447554869e-08" />
-                          <joint name="right_thumb_1_joint" pos="0 0 0" axis="0 0 -1" range="0 1.1641" actuatorfrcrange="-10 10" class="ftp_hand" />
+                          <joint name="right_thumb_1_joint" pos="0 0 0" axis="0 0 -1" range="0 1.1641" actuatorfrcrange="-30 30" class="ftp_hand" />
                           <geom type="mesh" contype="0" conaffinity="0" group="1" density="0" rgba="1 1 1 1" mesh="right_thumb_1" />
                           <geom type="mesh" rgba="1 1 1 1" mesh="right_thumb_1" group="3" />
                           <body name="right_thumb_2" pos="-0.0079252000000000003 0.0090598999999999992 0.0051999999999999998" quat="0.09229342560032669 0.092293764613631243 0.70105898297931768 0.70105640785061318">
                             <inertial pos="0.0138310184561186 0.0119153040965892 -0.0066040787609158002" quat="0.6194274411134213 0.34660721407323347 -0.61692381138307339 0.33996778567484226" mass="0.042639999999999997" diaginertia="1.3518639291320728e-06 1.1189721780378864e-06 9.4677110722364009e-07" />
-                            <joint name="right_thumb_2_joint" pos="0 0 0" axis="0 0 1" range="0 0.5864" actuatorfrcrange="-10 10" class="ftp_hand" />
+                            <joint name="right_thumb_2_joint" pos="0 0 0" axis="0 0 1" range="0 0.5864" actuatorfrcrange="-30 30" class="ftp_hand" />
                             <geom type="mesh" contype="0" conaffinity="0" group="1" density="0" rgba="1 1 1 1" mesh="right_thumb_2" />
                             <geom type="mesh" rgba="1 1 1 1" mesh="right_thumb_2" group="3" />
                             <body name="right_thumb_3" pos="0.031403 0.021069000000000001 0.00095" quat="1 0 0 0">
@@ -473,7 +475,7 @@
                         </body>
                         <body name="right_index_1" pos="-0.038678999999999998 0.00056466999999999997 0.15640000000000001" quat="0.49119748277445291 0.50864840146557955 -0.50865026983891504 -0.49119928704686716">
                           <inertial pos="-0.0021941748296962198 0.012740936656562601 -0.0066494120024650502" quat="0.46826099174180191 0.5300198985758644 -0.46803909248615116 0.5298584326321113" mass="0.028410000000000001" diaginertia="1.1748380391943547e-06 1.1407362338474823e-06 5.4117670178072687e-07" />
-                          <joint name="right_index_1_joint" pos="0 0 0" axis="0 0 1" range="0 1.4381" actuatorfrcrange="-10 10" class="ftp_hand" />
+                          <joint name="right_index_1_joint" pos="0 0 0" axis="0 0 1" range="0 1.4381" actuatorfrcrange="-30 30" class="ftp_hand" />
                           <geom type="mesh" contype="0" conaffinity="0" group="1" density="0" rgba="1 1 1 1" mesh="right_index_1" />
                           <geom type="mesh" rgba="1 1 1 1" mesh="right_index_1" group="3" />
                           <body name="right_index_2" pos="-0.0034259 0.032596 -0.00055000000000000003" quat="1 0 0 0">
@@ -500,7 +502,7 @@
                         </body>
                         <body name="right_middle_1" pos="-0.017100000000000001 0.00056466999999999997 0.157" quat="0.49999816339744829 0.49999999999662686 -0.5000018366025516 -0.49999999999662686">
                           <inertial pos="-0.00219417478814514 0.0127409366268324 -0.0066494120781489799" quat="0.46826100102144214 0.53001990679971855 -0.46803908111729403 0.52985842624732915" mass="0.028410000000000001" diaginertia="1.1748380311640211e-06 1.1407362181835402e-06 5.4117670128253946e-07" />
-                          <joint name="right_middle_1_joint" pos="0 0 0" axis="0 0 1" range="0 1.4381" actuatorfrcrange="-10 10" class="ftp_hand" />
+                          <joint name="right_middle_1_joint" pos="0 0 0" axis="0 0 1" range="0 1.4381" actuatorfrcrange="-30 30" class="ftp_hand" />
                           <geom type="mesh" contype="0" conaffinity="0" group="1" density="0" rgba="1 1 1 1" mesh="right_middle_1" />
                           <geom type="mesh" rgba="1 1 1 1" mesh="right_middle_1" group="3" />
                           <body name="right_middle_2" pos="-0.0034259 0.032596 -0.00055000000000000003" quat="1 0 0 0">
@@ -527,7 +529,7 @@
                         </body>
                         <body name="right_ring_1" pos="0.0045301999999999999 0.00056466999999999997 0.15683" quat="0.51292506516822722 0.48672994660244423 -0.48673173446465162 -0.51292694925065452">
                           <inertial pos="-0.0021941746524698899 0.012740936216086201 -0.0066494113506477999" quat="0.46826110519915187 0.5300200124080604 -0.4680389793025086 0.52985831847588938" mass="0.028410000000000001" diaginertia="1.1748382148691313e-06 1.1407364754418166e-06 5.4117674669769758e-07" />
-                          <joint name="right_ring_1_joint" pos="0 0 0" axis="0 0 1" range="0 1.4381" actuatorfrcrange="-10 10" class="ftp_hand" />
+                          <joint name="right_ring_1_joint" pos="0 0 0" axis="0 0 1" range="0 1.4381" actuatorfrcrange="-30 30" class="ftp_hand" />
                           <geom type="mesh" contype="0" conaffinity="0" group="1" density="0" rgba="1 1 1 1" mesh="right_ring_1" />
                           <geom type="mesh" rgba="1 1 1 1" mesh="right_ring_1" group="3" />
                           <body name="right_ring_2" pos="-0.0034259 0.032596 -0.00055000000000000003" quat="1 0 0 0">
@@ -554,7 +556,7 @@
                         </body>
                         <body name="right_little_1" pos="0.025916000000000002 0.00056466999999999997 0.15365000000000001" quat="0.5254762378507275 0.47315207581885754 -0.4731538138066691 -0.52547816803627101">
                           <inertial pos="-0.0021941842408400901 0.0127409391731467 -0.0066494000992333799" quat="0.46825729818704326 0.53001637658191136 -0.46804293756760379 0.52986182334892096" mass="0.028410000000000001" diaginertia="1.1748380926956598e-06 1.1407359984715893e-06 5.4117588329713712e-07" />
-                          <joint name="right_little_1_joint" pos="0 0 0" axis="0 0 1" range="0 1.4381" actuatorfrcrange="-10 10" class="ftp_hand" />
+                          <joint name="right_little_1_joint" pos="0 0 0" axis="0 0 1" range="0 1.4381" actuatorfrcrange="-30 30" class="ftp_hand" />
                           <geom type="mesh" contype="0" conaffinity="0" group="1" density="0" rgba="1 1 1 1" mesh="right_little_1" />
                           <geom type="mesh" rgba="1 1 1 1" mesh="right_little_1" group="3" />
                           <body name="right_little_2" pos="-0.0034259 0.032596 -0.00055000000000000003" quat="1 0 0 0">
@@ -657,12 +659,12 @@
     <motor name="left_middle_1_joint" joint="left_middle_1_joint" ctrlrange="-10 10" forcerange="-10 10" />
     <motor name="left_ring_1_joint" joint="left_ring_1_joint" ctrlrange="-10 10" forcerange="-10 10" />
     <motor name="left_little_1_joint" joint="left_little_1_joint" ctrlrange="-10 10" forcerange="-10 10" />
-    <motor name="right_thumb_1_joint" joint="right_thumb_1_joint" ctrlrange="-10 10" forcerange="-10 10" />
-    <motor name="right_thumb_2_joint" joint="right_thumb_2_joint" ctrlrange="-10 10" forcerange="-10 10" />
-    <motor name="right_index_1_joint" joint="right_index_1_joint" ctrlrange="-10 10" forcerange="-10 10" />
-    <motor name="right_middle_1_joint" joint="right_middle_1_joint" ctrlrange="-10 10" forcerange="-10 10" />
-    <motor name="right_ring_1_joint" joint="right_ring_1_joint" ctrlrange="-10 10" forcerange="-10 10" />
-    <motor name="right_little_1_joint" joint="right_little_1_joint" ctrlrange="-10 10" forcerange="-10 10" />
+    <motor name="right_thumb_1_joint" joint="right_thumb_1_joint" ctrlrange="-30 30" forcerange="-30 30" />
+    <motor name="right_thumb_2_joint" joint="right_thumb_2_joint" ctrlrange="-30 30" forcerange="-30 30" />
+    <motor name="right_index_1_joint" joint="right_index_1_joint" ctrlrange="-30 30" forcerange="-30 30" />
+    <motor name="right_middle_1_joint" joint="right_middle_1_joint" ctrlrange="-30 30" forcerange="-30 30" />
+    <motor name="right_ring_1_joint" joint="right_ring_1_joint" ctrlrange="-30 30" forcerange="-30 30" />
+    <motor name="right_little_1_joint" joint="right_little_1_joint" ctrlrange="-30 30" forcerange="-30 30" />
   </actuator>
   <sensor>
     <jointpos name="left_hip_yaw_pos" joint="left_hip_yaw_joint" />

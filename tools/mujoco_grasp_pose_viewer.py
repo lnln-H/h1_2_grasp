@@ -15,6 +15,7 @@ import numpy as np
 
 from grasp_env import H12_MJCF_PATH, PROJECT_DIR
 from grasp_experiment import GraspExperiment
+from grasp_pose import quaternion_multiply, yaw_quaternion, yaw_rotation
 from robot_controller import RIGHT_ARM_JOINTS, MuJoCoRightArmIK
 
 
@@ -24,24 +25,23 @@ def main() -> None:
     args = parser.parse_args()
 
     robot_position = (-0.35, 0.0, 1.005)
-    block_position = np.array((0.10233912, -0.12273689, 0.955), dtype=np.float64)
-    block_yaw = np.deg2rad(8.4)
-    object_quaternion = np.array((np.cos(block_yaw / 2.0), 0.0, 0.0, np.sin(block_yaw / 2.0)))
+    saved = GraspExperiment.SAVED_GRASP
+    block_position = np.array((*saved.recommended_block_xy, 0.955), dtype=np.float64)
+    block_yaw = saved.recommended_block_yaw_rad
+    object_quaternion = yaw_quaternion(block_yaw)
 
     ik = MuJoCoRightArmIK(H12_MJCF_PATH, robot_position)
-    object_rotation = np.array(
-        (
-            (np.cos(block_yaw), -np.sin(block_yaw), 0.0),
-            (np.sin(block_yaw), np.cos(block_yaw), 0.0),
-            (0.0, 0.0, 1.0),
-        )
+    object_rotation = yaw_rotation(block_yaw)
+    target = block_position + object_rotation @ saved.wrist_position_in_object
+    target_quaternion = quaternion_multiply(
+        object_quaternion, saved.wrist_quaternion_in_object
     )
-    target = block_position + object_rotation @ GraspExperiment.TUNED_PALM_POSITION_IN_OBJECT
     candidates = []
     for values in GraspExperiment.POSITION_IK_SEEDS:
         result = ik.solve(
             target,
             seed=dict(zip(RIGHT_ARM_JOINTS, values, strict=True)),
+            target_quaternion_wxyz=target_quaternion,
         )
         if result.success:
             candidates.append(result)
@@ -73,8 +73,9 @@ def main() -> None:
     mujoco.mj_forward(model, data)
     print(
         "MuJoCo 示教预抓取预览："
-        f"掌心相对物块={GraspExperiment.TUNED_PALM_POSITION_IN_OBJECT} m，"
-        f"IK 误差={result.error_m * 1000:.2f} mm"
+        f"掌心相对物块={saved.wrist_position_in_object} m，"
+        f"IK 误差={result.error_m * 1000:.2f} mm，"
+        f"方向误差={np.rad2deg(result.orientation_error_rad):.2f}°"
     )
     with mujoco.viewer.launch_passive(model, data) as viewer:
         viewer.sync()

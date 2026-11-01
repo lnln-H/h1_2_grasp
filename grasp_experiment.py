@@ -12,8 +12,9 @@ import warp as wp
 
 import newton.examples
 
-from grasp_env import GraspSceneConfig, H12GraspEnv, H12_MJCF_PATH
+from grasp_env import GraspSceneConfig, H12GraspEnv, H12_MJCF_PATH, PROJECT_DIR
 from grasp_perception import GroundTruthObjectPose
+from grasp_pose import load_grasp_pose, quaternion_multiply, yaw_quaternion, yaw_rotation
 from robot_controller import (
     LEFT_ARM_JOINTS,
     RIGHT_ARM_JOINTS,
@@ -28,20 +29,16 @@ class GraspPhase(Enum):
     APPROACH = auto()
     CLOSE = auto()
     LIFT = auto()
+    HOLD = auto()
     DONE = auto()
 
 
 class GraspExperiment:
     """随机单物块抓取实验。"""
 
-    # 在 hand_debug_scene.xml 调节器中保存的示教结果。正式 IK 的 TCP 是
-    # 掌心力传感器，因此这里记录它相对物块中心的位置，而非手基座位置。
-    TUNED_PALM_POSITION_IN_OBJECT = np.array(
-        (-0.00411561, 0.02353112, 0.04673176), dtype=np.float64
-    )
-    TUNED_PREGRASP_FINGERS = {"right_thumb_1_joint": 0.253}
-    # 示教位置就是预抓取点；到达后再竖直靠近 10 mm 才允许闭指。
-    APPROACH_DISTANCE_M = 0.010
+    # 抓姿是项目数据，不再把相对位置和手型散落硬编码在状态机里。
+    GRASP_POSE_PATH = PROJECT_DIR / "grasp_poses" / "right_ftp_table_grasp.json"
+    SAVED_GRASP = load_grasp_pose(GRASP_POSE_PATH)
 
     # 下面三组确定性初值覆盖当前桌面工作区的主要肘/腕构型，求解后按
     # 关节限位余量选择最稳健的一组。
@@ -51,8 +48,8 @@ class GraspExperiment:
         (-0.3000, -0.4500, 0.6000, -0.0500, -1.0500, 0.3500, 0.0500),
     )
 
-    def _solve_position_target(self, target: np.ndarray):
-        """多初值求解示教位置，并选取远离关节限位的可执行方向。"""
+    def _solve_pose_target(self, target: np.ndarray, quaternion: np.ndarray):
+        """多初值求解完整 6D 示教腕姿，并选取限位余量最大的解。"""
 
         candidates = []
         span = self.ik.upper - self.ik.lower
@@ -61,6 +58,7 @@ class GraspExperiment:
             result = self.ik.solve(
                 target,
                 seed=seed,
+                target_quaternion_wxyz=quaternion,
             )
             if not result.success:
                 continue
@@ -70,23 +68,38 @@ class GraspExperiment:
         if not candidates:
             raise RuntimeError("示教相对预抓取位置的多初值 IK 全部失败")
         margin, selected = max(candidates, key=lambda item: item[0])
-        selected = self.ik.solve(target, seed=selected.joint_positions)
-        quaternion = self.ik.data.xquat[self.ik.body_id].copy()
-        return margin, selected, quaternion
+        selected = self.ik.solve(
+            target,
+            seed=selected.joint_positions,
+            target_quaternion_wxyz=quaternion,
+        )
+        return margin, selected
 
     def __init__(self, viewer, args) -> None:
         self.viewer = viewer
         self.rng = np.random.default_rng(args.seed)
-        # 随机放在桌面的右臂可达区域；示教相对位置会随物块位置和偏航
-        # 一起变换，不再使用旧版的掌心朝下目标生成方式。
-        block_xy = (float(self.rng.uniform(0.075, 0.11)), float(self.rng.uniform(-0.15, -0.105)))
-        block_yaw = float(self.rng.uniform(-args.block_yaw_range_deg, args.block_yaw_range_deg))
-        block_yaw = np.deg2rad(block_yaw)
+        # 默认使用经过完整 6D IK 验证的桌面布置。显式要求随机化时，才在
+        # 它附近加入小扰动；不能回到旧版只保证三维位置可达的区域。
+        nominal_xy = self.SAVED_GRASP.recommended_block_xy
+        nominal_yaw = self.SAVED_GRASP.recommended_block_yaw_rad
+        if args.randomize_block:
+            jitter = args.block_position_jitter_m
+            block_xy = (
+                float(nominal_xy[0] + self.rng.uniform(-jitter, jitter)),
+                float(nominal_xy[1] + self.rng.uniform(-jitter, jitter)),
+            )
+            block_yaw = float(
+                nominal_yaw
+                + np.deg2rad(self.rng.uniform(-args.block_yaw_range_deg, args.block_yaw_range_deg))
+            )
+        else:
+            block_xy = nominal_xy
+            block_yaw = nominal_yaw
         # 抓取实验使用更接近真实小物块的尺寸；旧桌面场景的尺寸不改。
         # 物块尺寸与当前 H1_2 灵巧手的指间距匹配，先验证稳定抓取。
         self.config = GraspSceneConfig(
             block_xy=block_xy,
-            block_size=(0.075, 0.160, 0.070),
+            block_size=tuple(float(value) for value in self.SAVED_GRASP.object_size),
             block_yaw=block_yaw,
         )
         self.env = H12GraspEnv(
@@ -103,8 +116,10 @@ class GraspExperiment:
             self.env.model,
             self.env.control,
             self.env.state_0,
-            kp=50.0,
-            kd=10.0,
+            # 50 Hz 下实测 100/25 阻尼过大且存在明显稳态误差；150/15
+            # 能在不直接改写关节位置的前提下稳定进入 6D 抓取位。
+            kp=150.0,
+            kd=15.0,
             use_inertia_decoupling=False,
         )
         # 左臂不参与本次抓取，但同样持续做位置保持和逆动力学重力补偿。
@@ -131,12 +146,7 @@ class GraspExperiment:
 
         # 与环境中的物块中心高度保持一致：底面正好落在桌面上。
         block_z = self.config.table_top_height + self.config.block_size[2] * 0.5
-        object_quaternion = (
-            float(np.cos(block_yaw * 0.5)),
-            0.0,
-            0.0,
-            float(np.sin(block_yaw * 0.5)),
-        )
+        object_quaternion = yaw_quaternion(block_yaw)
         estimate = self.perception.estimate(
             (block_xy[0], block_xy[1], block_z),
             object_quaternion,
@@ -144,27 +154,31 @@ class GraspExperiment:
         self.object_pose = estimate
         self.object_initial_z = block_z
         p = estimate.position.astype(np.float64)
-        object_yaw = block_yaw
-        object_rotation = np.array(
-            (
-                (np.cos(object_yaw), -np.sin(object_yaw), 0.0),
-                (np.sin(object_yaw), np.cos(object_yaw), 0.0),
-                (0.0, 0.0, 1.0),
-            ),
-            dtype=np.float64,
+        object_rotation = yaw_rotation(block_yaw)
+        self.grasp_quaternion = quaternion_multiply(
+            object_quaternion, self.SAVED_GRASP.wrist_quaternion_in_object
         )
-        # 唯一预抓取目标是调节器保存的相对平移。旧版的人工偏移以及
-        # 拇指/中指双目标点联合 IK 均不再参与正式实验。
-        self.pregrasp = p + object_rotation @ self.TUNED_PALM_POSITION_IN_OBJECT
-        self.pregrasp_approach_distance = self.APPROACH_DISTANCE_M
-        self.grasp = self.pregrasp + np.array((0.0, 0.0, -self.pregrasp_approach_distance))
-        # 动力学实测在持物抬升时约有 30 mm 稳态跟踪差，因此命令 130 mm，
-        # 但仍按物块实际升高至少 80 mm 判断成功。
-        self.requested_lift_height = 0.13
-        self.required_lift_height = 0.08
+        # JSON 中的 wrist_in_object 就是用户确认过的抓取位，不是预抓取位。
+        # 预抓取沿“掌心指向手基座”的方向退出，随后直线接近该完整 6D 腕姿。
+        self.grasp = p + object_rotation @ self.SAVED_GRASP.wrist_position_in_object
+        retreat_in_object = (
+            self.SAVED_GRASP.hand_base_position_in_object
+            - self.SAVED_GRASP.wrist_position_in_object
+        )
+        retreat_in_object /= np.linalg.norm(retreat_in_object)
+        self.pregrasp_approach_distance = self.SAVED_GRASP.pregrasp_clearance_m
+        self.pregrasp = self.grasp + object_rotation @ (
+            retreat_in_object * self.pregrasp_approach_distance
+        )
+        # 按老师给出的动态方案让腕部目标上升 10 cm。完整机器人首个
+        # 验收要求物块至少离桌 2 cm 并持续保持 1.5 秒；独立动态手的
+        # 完整手臂采用保守的 5 cm 带载规划；10 cm 极限验证由
+        # tools/mujoco_mocap_grasp.py 的独立动态手场景保留。
+        self.requested_lift_height = 0.050
+        self.required_lift_height = 0.020
         self.lift = self.grasp + np.array([0.0, 0.0, self.requested_lift_height])
-        pregrasp_joint_margin, ik_pre, self.grasp_quaternion = self._solve_position_target(
-            self.pregrasp
+        pregrasp_joint_margin, ik_pre = self._solve_pose_target(
+            self.pregrasp, self.grasp_quaternion
         )
         if not ik_pre.success:
             raise RuntimeError(
@@ -196,8 +210,22 @@ class GraspExperiment:
         self.lift_q = ik_lift.joint_positions
 
         self.finger_q_indices = self._find_finger_q_indices()
+        self.finger_effort_indices = self._find_finger_effort_indices()
         self.open_fingers = self._finger_targets(closed=False)
         self.closed_fingers = self._finger_targets(closed=True)
+        # 保存姿态是几何接触位，不应把它当作持续夹持力本身。拇指侧只有
+        # 两个主动关节、对侧有四个，因此分别增加 0.06/0.03 rad 预紧；
+        # 配合 Kp=200，两侧主动关节总预紧均约 24 N·m，避免不平衡夹持
+        # 把物块横向推出。单关节仍远低于 50 N·m 上限。
+        self.grip_preload_by_index = {
+            index: (0.06 if "thumb" in name else 0.03)
+            for name, index in self.finger_q_indices.items()
+        }
+        self.grip_preload_duration = 0.3
+        self.grip_fingers = {
+            index: value + self.grip_preload_by_index[index]
+            for index, value in self.closed_fingers.items()
+        }
         self._assign_finger_targets(self.open_fingers)
 
         self.phase = GraspPhase.PREGRASP
@@ -207,14 +235,18 @@ class GraspExperiment:
             GraspPhase.APPROACH: 2.5,
             GraspPhase.CLOSE: 3.0,
             GraspPhase.LIFT: 2.0,
+            GraspPhase.HOLD: 1.5,
         }
+        self.finger_close_duration = 1.5
         # 只有 TCP 真正到达抓取位姿，才允许手指闭合；不再用超时强行闭合。
         self.pregrasp_position_tolerance = 0.025
         self.grasp_position_tolerance = 0.025
         self.grasp_joint_tolerance = np.deg2rad(5.0)
+        self.close_wrist_motion_limit = np.deg2rad(6.0)
         self.grasp_confirmed = False
         self.contact_stable_frames = 0
-        self.required_contact_stable_frames = 10
+        # 两项都按真实时间定义，避免修改控制频率后门控时长改变。
+        self.required_contact_stable_frames = max(1, round(0.2 / self.frame_dt))
         self.thumb_contact_count = 0
         self.finger_contact_count = 0
         self.digit_contacts = {
@@ -227,10 +259,18 @@ class GraspExperiment:
         self.contact_side_separation = 0.0
         self.opposing_contact_face = "none"
         self.opposing_contact_ready = False
+        self.lift_contact_ready = False
         self.lift_contact_loss_frames = 0
-        self.allowed_lift_contact_loss_frames = 8
+        self.allowed_lift_contact_loss_frames = max(1, round(0.2 / self.frame_dt))
         self._reported_contact_wait = False
         self._reported_lift_wait = False
+        self._reported_done_drop = False
+        self._reported_done_stability = False
+        self.done_low_lift_frames = 0
+        # 接触求解会让物块高度在门限附近有毫米级瞬时振荡。只有连续
+        # 0.5 秒低于门限才视为真正滑落，避免用单帧采样推翻保持结果。
+        self.allowed_done_low_lift_frames = max(1, round(0.5 / self.frame_dt))
+        self.done_min_lift = float("inf")
         self.close_wrist_reference = None
         self.wrist_compact_indices = np.array(
             [
@@ -256,11 +296,11 @@ class GraspExperiment:
         print(
             f"示教相对预抓取: 物块偏航={np.rad2deg(block_yaw):+.1f}°，"
             "掌心相对位置="
-            f"{np.array2string(self.TUNED_PALM_POSITION_IN_OBJECT, precision=4)} m"
+            f"{np.array2string(self.SAVED_GRASP.wrist_position_in_object, precision=4)} m"
         )
         print(
             f"预抓取世界坐标={np.array2string(self.pregrasp, precision=4)} m，"
-            f"到位后垂直下降={self.pregrasp_approach_distance * 1000:.1f} mm"
+            f"沿示教接近方向移动={self.pregrasp_approach_distance * 1000:.1f} mm"
         )
         print(f"识别接口: {estimate.object_name}, confidence={estimate.confidence:.2f}")
         print(
@@ -273,41 +313,43 @@ class GraspExperiment:
         )
 
     def _find_finger_q_indices(self) -> dict[str, int]:
+        active_names = {
+            "right_thumb_1_joint",
+            "right_thumb_2_joint",
+            "right_index_1_joint",
+            "right_middle_1_joint",
+            "right_ring_1_joint",
+            "right_little_1_joint",
+        }
         indices = {}
         starts = self.env.model.joint_q_start.numpy()
         for joint_index, label in enumerate(self.env.model.joint_label):
             name = label.split("/")[-1]
-            if name.startswith("right_") and any(
-                finger in name for finger in ("thumb_", "index_", "middle_", "ring_", "little_")
-            ) and name.endswith("_joint"):
+            if name in active_names:
+                indices[name] = int(starts[joint_index])
+        return indices
+
+    def _find_finger_effort_indices(self) -> dict[str, int]:
+        """返回六个主动指关节在 joint_f 中的单自由度索引。"""
+
+        active_names = set(self.finger_q_indices)
+        indices = {}
+        starts = self.env.model.joint_qd_start.numpy()
+        for joint_index, label in enumerate(self.env.model.joint_label):
+            name = label.split("/")[-1]
+            if name in active_names:
                 indices[name] = int(starts[joint_index])
         return indices
 
     def _finger_targets(self, *, closed: bool) -> dict[int, float]:
         """生成示教预张手型或稳定闭合手型。"""
 
-        closed_values = {
-            # 与独立调节器“闭合手”按钮使用相同的关节限位比例：第一
-            # 屈曲关节 72%，其余关节 35%。
-            "right_thumb_1_joint": 0.8382,
-            "right_thumb_2_joint": 0.2052,
-            "right_thumb_3_joint": 0.1750,
-            "right_thumb_4_joint": 1.0990,
-            "right_index_1_joint": 1.0354,
-            "right_index_2_joint": 1.0990,
-            "right_middle_1_joint": 1.0354,
-            "right_middle_2_joint": 1.0990,
-            "right_ring_1_joint": 1.0354,
-            "right_ring_2_joint": 1.0990,
-            "right_little_1_joint": 1.0354,
-            "right_little_2_joint": 1.0990,
-        }
         targets = {}
         for name, index in self.finger_q_indices.items():
             if closed:
-                targets[index] = closed_values.get(name, 0.0)
+                targets[index] = self.SAVED_GRASP.closed_fingers.get(name, 0.0)
             else:
-                targets[index] = self.TUNED_PREGRASP_FINGERS.get(name, 0.0)
+                targets[index] = self.SAVED_GRASP.open_fingers.get(name, 0.0)
         return targets
 
     def _assign_finger_targets(self, targets: dict[int, float]) -> None:
@@ -316,6 +358,15 @@ class GraspExperiment:
             if 0 <= index < len(q_target):
                 q_target[index] = value
         self.env.control.joint_target_q.assign(q_target)
+
+    def _assign_finger_grip_effort(self, scale: float) -> None:
+        """施加平衡的小屈曲力矩，接触变化后仍维持法向夹持力。"""
+
+        scale = float(np.clip(scale, 0.0, 1.0))
+        joint_f = self.env.control.joint_f.numpy()
+        for name, index in self.finger_effort_indices.items():
+            joint_f[index] = scale * (2.0 if "thumb" in name else 1.0)
+        self.env.control.joint_f.assign(joint_f)
 
     def _assign_finger_closure(self, phase: float) -> None:
         """使用 smoothstep 在 CLOSE 阶段缓慢、连续地合拢手指。"""
@@ -356,31 +407,52 @@ class GraspExperiment:
             int(self.digit_contacts[digit]) for digit in ("index", "middle", "ring", "little")
         )
 
-        # 本任务固定要求拇指在物块局部 -X 面、四根长指在严格正对的 +X
-        # 面。不要接受反过来的 +X/-X 组合，更不能用相邻的 ±Y 面代替。
+        # 示教抓姿可能绕物块 Z 轴旋转，因此夹持轴不能写死为 X。自动在
+        # 物块局部 X/Y 两个轴上寻找“拇指一侧、四根长指严格相反一侧”。
+        # 顶底面、同侧面和相邻面仍然不能通过门控。
         self.contact_side_separation = 0.0
         self.opposing_contact_face = "none"
-        thumb_face = (0, -1)
-        finger_face = (0, 1)
-        opposite_sides = thumb_face in face_samples["thumb"] and all(
-            finger_face in face_samples[digit] for digit in digits[1:]
-        )
-        if opposite_sides:
-            thumb_points = face_samples["thumb"][thumb_face]
-            finger_points = [
-                contact
-                for digit in digits[1:]
-                for contact in face_samples[digit][finger_face]
-            ]
-            thumb_side = float(np.mean([c.block_local_point[0] for c in thumb_points]))
-            finger_side = float(np.mean([c.block_local_point[0] for c in finger_points]))
-            self.contact_side_separation = abs(thumb_side - finger_side)
-            self.opposing_contact_face = "X:-1/+1"
-            opposite_sides = self.contact_side_separation >= 0.025
+        opposite_sides = False
+        load_bearing_sides = False
+        for axis, axis_name in ((0, "X"), (1, "Y")):
+            for thumb_sign in (-1, 1):
+                thumb_face = (axis, thumb_sign)
+                finger_face = (axis, -thumb_sign)
+                if thumb_face not in face_samples["thumb"]:
+                    continue
+                contacting_fingers = [
+                    digit for digit in digits[1:] if finger_face in face_samples[digit]
+                ]
+                if len(contacting_fingers) < 3:
+                    continue
+                thumb_points = face_samples["thumb"][thumb_face]
+                finger_points = [
+                    contact
+                    for digit in contacting_fingers
+                    for contact in face_samples[digit][finger_face]
+                ]
+                thumb_side = float(
+                    np.mean([c.block_local_point[axis] for c in thumb_points])
+                )
+                finger_side = float(
+                    np.mean([c.block_local_point[axis] for c in finger_points])
+                )
+                separation = abs(thumb_side - finger_side)
+                if separation > self.contact_side_separation:
+                    self.contact_side_separation = separation
+                    self.opposing_contact_face = (
+                        f"{axis_name}:{thumb_sign:+d}/{-thumb_sign:+d}"
+                    )
+                separated = separation >= 0.025
+                load_bearing_sides = load_bearing_sides or separated
+                opposite_sides = opposite_sides or (
+                    separated and len(contacting_fingers) == 4
+                )
 
         self.opposing_contact_ready = (
             all(self.digit_contacts.values()) and opposite_sides
         )
+        self.lift_contact_ready = self.digit_contacts["thumb"] and load_bearing_sides
         if self.opposing_contact_ready:
             self.contact_stable_frames += 1
         else:
@@ -428,7 +500,7 @@ class GraspExperiment:
             if (
                 self.grasp_confirmed
                 and contact_ready
-                and wrist_motion <= np.deg2rad(5.0)
+                and wrist_motion <= self.close_wrist_motion_limit
             ):
                 self.phase = GraspPhase.LIFT
                 self.phase_goal = self.lift_q
@@ -457,7 +529,10 @@ class GraspExperiment:
                     self._reported_contact_wait = True
                 return
         elif self.phase is GraspPhase.LIFT:
-            if not self.opposing_contact_ready:
+            if not self.lift_contact_ready:
+                lift_tcp_error = self._tcp_target_error(self.lift)
+                lift_joint_error = self._arm_joint_error()
+                max_achieved_lift = self.max_lift_z - self.object_initial_z
                 # 抬升途中失去夹持时，回到原抓取高度重新稳定闭合；绝不让
                 # 手臂继续空抬，也绝不把物块绑定到手上。
                 self.phase = GraspPhase.CLOSE
@@ -467,7 +542,13 @@ class GraspExperiment:
                 self.contact_stable_frames = 0
                 self.lift_contact_loss_frames = 0
                 self._reported_contact_wait = False
-                print("抬升中对向接触丢失：停止抬升，回到抓取位重新稳定夹持")
+                print(
+                    "抬升中对向接触丢失：停止抬升，回到抓取位重新稳定夹持；"
+                    f"物块当前抬升={(self.current_object_z - self.object_initial_z) * 1000:.1f} mm，"
+                    f"历史最大抬升={max_achieved_lift * 1000:.1f} mm，"
+                    f"TCP抬升目标误差={lift_tcp_error * 1000:.1f} mm，"
+                    f"最大关节误差={np.rad2deg(lift_joint_error):.1f}°"
+                )
                 return
             # 成功判定使用“当前”高度而不是历史最大值，避免把碰撞中短暂
             # 弹起又落回桌面的物块误判为已经抓稳。
@@ -480,10 +561,38 @@ class GraspExperiment:
                     )
                     self._reported_lift_wait = True
                 return
+            self.phase = GraspPhase.HOLD
+            self.phase_goal = self.lift_q
+            self.controller.set_goal(self.phase_goal, self.env.state_0.joint_q.numpy())
+            print(
+                f"物块已离桌 {achieved_lift * 1000:.1f} mm，开始保持 1.5 秒"
+            )
+        elif self.phase is GraspPhase.HOLD:
+            achieved_lift = self.current_object_z - self.object_initial_z
+            # 抬升 IK 是规划目标，带载后实际关节会存在小的稳态偏差。
+            # 若 DONE 继续追赶理论 IK，残余误差会持续激励手臂摆动。切换
+            # 瞬间把当前动态姿态锁为悬停目标，随后 PD 的速度项负责制动，
+            # 重力补偿继续承载；这里仅更新控制目标，不改写任何 qpos。
+            current_joint_q = self.env.state_0.joint_q.numpy()
+            current_arm_q = current_joint_q[self.controller.q_indices].copy()
+            lift_tracking_error = float(
+                np.max(np.abs(current_arm_q - self.controller.goal_q))
+            )
+            hold_joint_positions = {
+                name: float(current_arm_q[index])
+                for name, index in self.controller.compact_index_by_name.items()
+            }
+            self.controller.set_goal(hold_joint_positions, current_joint_q)
             self.phase = GraspPhase.DONE
             self.finished = True
-            self.success = True
-            print(f"抓取结果: {'成功' if self.success else '未成功'}，物块最大高度={self.max_lift_z:.3f} m")
+            self.success = achieved_lift >= self.required_lift_height
+            print(
+                f"抓取结果: {'成功' if self.success else '未成功'}，"
+                f"保持后抬升={achieved_lift * 1000:.1f} mm，"
+                f"物块最大高度={self.max_lift_z:.3f} m；"
+                f"锁定当前关节姿态（切换前最大跟踪误差="
+                f"{np.rad2deg(lift_tracking_error):.1f}°）"
+            )
         self.phase_time = 0.0
 
     def _tcp_grasp_error(self) -> float:
@@ -511,9 +620,9 @@ class GraspExperiment:
             # 在每一帧重新绑定当前状态，否则第一帧之后 PD 读到的是旧状态，
             # 表现为手指还能开合、手臂却不再向目标移动。
             self.controller.sync_state(self.env.state_0)
-            self.controller.update(phase, self.env.sim_dt)
+            self.controller.update(phase, self.frame_dt)
             self.left_controller.sync_state(self.env.state_0)
-            self.left_controller.update(0.0, self.env.sim_dt)
+            self.left_controller.update(0.0, self.frame_dt)
             if not self._reported_gravity_compensation:
                 right_gravity_torque = self.controller.gravity_compensation_torque()
                 left_gravity_torque = self.left_controller.gravity_compensation_torque()
@@ -524,15 +633,37 @@ class GraspExperiment:
                 )
                 self._reported_gravity_compensation = True
             if self.phase is GraspPhase.CLOSE:
-                self._assign_finger_closure(phase)
+                self._assign_finger_grip_effort(0.0)
+                close_phase = min(
+                    self.phase_time / max(self.finger_close_duration, 1.0e-6), 1.0
+                )
+                self._assign_finger_closure(close_phase)
             elif self.phase is GraspPhase.LIFT:
+                effort_phase = min(self.phase_time / 0.5, 1.0)
+                effort_blend = effort_phase * effort_phase * (3.0 - 2.0 * effort_phase)
+                self._assign_finger_grip_effort(effort_blend)
                 # 抬升时持续维持闭合目标，依靠关节力和摩擦承载物块。
-                self._assign_finger_targets(self.closed_fingers)
+                preload_phase = min(
+                    self.phase_time / max(self.grip_preload_duration, 1.0e-6), 1.0
+                )
+                preload_blend = preload_phase * preload_phase * (3.0 - 2.0 * preload_phase)
+                self._assign_finger_targets(
+                    {
+                        index: self.closed_fingers[index]
+                        + preload_blend * self.grip_preload_by_index[index]
+                        for index in self.closed_fingers
+                    }
+                )
+            elif self.phase is GraspPhase.HOLD:
+                self._assign_finger_grip_effort(1.0)
+                self._assign_finger_targets(self.grip_fingers)
+            else:
+                self._assign_finger_grip_effort(0.0)
             self.env.step_physics()
-            if self.phase in (GraspPhase.CLOSE, GraspPhase.LIFT):
+            if self.phase in (GraspPhase.CLOSE, GraspPhase.LIFT, GraspPhase.HOLD):
                 self._update_grasp_contacts()
             if self.phase is GraspPhase.LIFT:
-                if self.opposing_contact_ready:
+                if self.lift_contact_ready:
                     self.lift_contact_loss_frames = 0
                 else:
                     self.lift_contact_loss_frames += 1
@@ -555,7 +686,7 @@ class GraspExperiment:
                     ):
                         print(
                             f"预抓取已到位，TCP误差={tcp_error * 1000:.1f} mm，"
-                            f"最大关节误差={np.rad2deg(joint_error):.1f}°，开始垂直下降"
+                            f"最大关节误差={np.rad2deg(joint_error):.1f}°，开始沿示教方向接近"
                         )
                         self._next_phase()
                     else:
@@ -585,7 +716,52 @@ class GraspExperiment:
                 else:
                     self._next_phase()
         else:
+            # DONE 不是“停止控制”：持续计算抬升位姿的阻抗力矩、双臂
+            # 重力补偿并维持闭指。否则上一帧的固定力矩会随姿态变化而
+            # 失配，表现为手臂在空中摆动甚至把物块甩落。
+            self.controller.sync_state(self.env.state_0)
+            self.controller.update(1.0, self.frame_dt)
+            self.left_controller.sync_state(self.env.state_0)
+            self.left_controller.update(0.0, self.frame_dt)
+            self._assign_finger_grip_effort(1.0)
+            self._assign_finger_targets(self.grip_fingers)
             self.env.step_physics()
+            self._update_grasp_contacts()
+            block_pose = self.env.state_0.body_q.numpy()[self.env.block_body]
+            self.current_object_z = float(block_pose[2])
+            self.max_lift_z = max(self.max_lift_z, self.current_object_z)
+            done_lift = self.current_object_z - self.object_initial_z
+            self.done_min_lift = min(self.done_min_lift, done_lift)
+            if done_lift < self.required_lift_height:
+                self.done_low_lift_frames += 1
+            else:
+                self.done_low_lift_frames = 0
+            if (
+                self.success
+                and self.done_low_lift_frames >= self.allowed_done_low_lift_frames
+            ):
+                self.success = False
+                if not self._reported_done_drop:
+                    print(
+                        "DONE 持续悬停失败："
+                        f"物块连续 {self.done_low_lift_frames * self.frame_dt:.2f} 秒"
+                        f"低于 {self.required_lift_height * 1000:.1f} mm，"
+                        f"当前高度={done_lift * 1000:.1f} mm"
+                    )
+                    self._reported_done_drop = True
+            self.block_point.assign(
+                [wp.vec3(float(block_pose[0]), float(block_pose[1]), float(block_pose[2]))]
+            )
+            self.phase_time += self.frame_dt
+            if self.phase_time >= 2.0 and not self._reported_done_stability:
+                print(
+                    "DONE 悬停 2.0 秒："
+                    f"当前抬升={done_lift * 1000:.1f} mm，"
+                    f"最低抬升={self.done_min_lift * 1000:.1f} mm，"
+                    f"对向承载接触={'有' if self.lift_contact_ready else '无'}，"
+                    f"结果={'成功' if self.success else '失败'}"
+                )
+                self._reported_done_stability = True
         self.sim_time = self.env.sim_time
 
     def render(self) -> None:
@@ -594,7 +770,7 @@ class GraspExperiment:
         self.viewer.log_scalar("grasp/object_height_m", self.current_object_z)
         if self.phase is GraspPhase.PREGRASP:
             target = self.pregrasp
-        elif self.phase in (GraspPhase.LIFT, GraspPhase.DONE):
+        elif self.phase in (GraspPhase.LIFT, GraspPhase.HOLD, GraspPhase.DONE):
             target = self.lift
         else:
             target = self.grasp
@@ -606,12 +782,13 @@ class GraspExperiment:
             self.viewer.log_scalar(f"grasp/contact_{digit}", float(detected))
         self.viewer.log_scalar("grasp/contact_stable_frames", self.contact_stable_frames)
         self.viewer.log_scalar("grasp/opposing_contact", float(self.opposing_contact_ready))
+        self.viewer.log_scalar("grasp/lift_contact", float(self.lift_contact_ready))
         self.viewer.log_scalar("grasp/contact_side_separation_m", self.contact_side_separation)
         self.viewer.log_scalar("grasp/lift_height_m", self.current_object_z - self.object_initial_z)
         self.env.end_render()
 
     def test_final(self) -> None:
-        assert self.finished
+        assert self.finished and self.success
 
     @staticmethod
     def create_parser():
@@ -620,11 +797,28 @@ class GraspExperiment:
         parser.add_argument(
             "--block-yaw-range-deg",
             type=float,
-            default=20.0,
-            help="物块绕桌面法向的随机偏航范围（±角度）。",
+            default=5.0,
+            help="启用随机化后，物块相对已验证偏航的扰动范围（±角度）。",
         )
-        parser.add_argument("--sim-substeps", type=int, default=8, help="每显示帧的物理子步数。")
-        parser.set_defaults(num_frames=650, enable_contacts=True)
+        parser.add_argument(
+            "--randomize-block",
+            action="store_true",
+            help="在已验证的 6D 可达布置附近随机化物块。",
+        )
+        parser.add_argument(
+            "--block-position-jitter-m",
+            type=float,
+            default=0.01,
+            help="启用随机化后，物块 XY 位置的最大扰动。",
+        )
+        parser.add_argument(
+            "--sim-substeps",
+            type=int,
+            default=10,
+            help="每个 50 Hz 控制周期的物理子步数；默认 10，即 500 Hz 物理。",
+        )
+        # 预留足够帧数给到位门控；CPU 上只是运行更慢，不改变仿真时间尺度。
+        parser.set_defaults(num_frames=1000, enable_contacts=True)
         return parser
 
 

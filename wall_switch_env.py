@@ -18,9 +18,7 @@ from newton import JointTargetMode
 
 
 PROJECT_DIR = Path(__file__).resolve().parent
-# 开关场景必须和抓取场景使用同一套 FTP 灵巧手 MJCF；旧的
-# assets/h1_2/h1_2.xml 不包含 FTP 手的掌心刚体和手指关节，
-# 会导致 IK/控制器查找刚体失败或场景加载成旧手模型。
+# 开关场景和抓取场景统一使用同一套 FTP 白色灵巧手 MJCF。
 H12_MJCF_PATH = PROJECT_DIR / "assets" / "h1_2_ftp" / "h1_2_robot.xml"
 H12_NEWTON_MJCF_PATH = PROJECT_DIR / "assets" / "h1_2_ftp" / "scene_h1_2_with_FTP_hand.xml"
 SWITCH_ASSET_PATH = PROJECT_DIR / "assets" / "switch" / "wall_switch.xml"

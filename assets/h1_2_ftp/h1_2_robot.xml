@@ -3,6 +3,8 @@
   <option timestep="0.002" integrator="implicitfast" />
   <default>
     <joint damping="1" armature="0.1" frictionloss="0.2" />
+    <geom friction="2.5 0.005 0.0001"
+          solref="0.004 1" solimp="0.95 0.99 0.001" />
   </default>
   <asset>
     <model name="ftp_hands" file="ftp_hands.xml" />

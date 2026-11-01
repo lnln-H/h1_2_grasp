@@ -114,6 +114,10 @@ class TunerState:
         self.object_qpos = int(model.jnt_qposadr[object_joint])
         self.hand_dof = int(model.jnt_dofadr[hand_joint])
         self.object_dof = int(model.jnt_dofadr[object_joint])
+        target_body = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, "hand_target")
+        self.hand_target_mocap = (
+            int(model.body_mocapid[target_body]) if target_body >= 0 else -1
+        )
         self.initial_qpos = self.data.qpos.copy()
         self.target_qpos = self.data.qpos.copy()
         self.scalar_joint_ids = [
@@ -421,12 +425,36 @@ def run_viewer(state: TunerState) -> None:
     model, data = state.model, state.data
     applied_revision = -1
     applied_object_revision = -1
-    finger_dofs = np.array(
-        [model.jnt_dofadr[joint_id] for joint_id in state.scalar_joint_ids], dtype=np.int32
-    )
-    finger_qpos = np.array(
-        [model.jnt_qposadr[joint_id] for joint_id in state.scalar_joint_ids], dtype=np.int32
-    )
+    controlled_actuators = []
+    controlled_qpos = []
+    controlled_dofs = []
+    for actuator_id in range(model.nu):
+        name = mujoco.mj_id2name(
+            model, mujoco.mjtObj.mjOBJ_ACTUATOR, actuator_id
+        ) or ""
+        if not name.startswith("right_"):
+            continue
+        joint_id = int(model.actuator_trnid[actuator_id, 0])
+        controlled_actuators.append(actuator_id)
+        controlled_qpos.append(int(model.jnt_qposadr[joint_id]))
+        controlled_dofs.append(int(model.jnt_dofadr[joint_id]))
+    controlled_actuators = np.asarray(controlled_actuators, dtype=np.int32)
+    controlled_qpos = np.asarray(controlled_qpos, dtype=np.int32)
+    controlled_dofs = np.asarray(controlled_dofs, dtype=np.int32)
+    control_decimation = max(1, round((1.0 / 200.0) / float(model.opt.timestep)))
+    physics_steps_per_render = max(1, round((1.0 / 60.0) / float(model.opt.timestep)))
+    physics_step = 0
+
+    def set_mocap_target(target_qpos: np.ndarray) -> None:
+        if state.hand_target_mocap < 0:
+            raise RuntimeError("场景缺少 hand_target mocap body")
+        data.mocap_pos[state.hand_target_mocap] = target_qpos[
+            state.hand_qpos : state.hand_qpos + 3
+        ]
+        data.mocap_quat[state.hand_target_mocap] = target_qpos[
+            state.hand_qpos + 3 : state.hand_qpos + 7
+        ]
+
     with mujoco.viewer.launch_passive(model, data) as viewer:
         while viewer.is_running():
             with state.lock:
@@ -441,15 +469,14 @@ def run_viewer(state: TunerState) -> None:
                 if revision != applied_revision:
                     data.qpos[:] = target
                     data.qvel[:] = 0.0
+                    set_mocap_target(target)
                     mujoco.mj_forward(model, data)
                     applied_revision = revision
                     applied_object_revision = object_revision
             else:
-                # 手基座作为可调的运动学末端固定；物块保持真实自由动力学。
-                data.qpos[state.hand_qpos : state.hand_qpos + 7] = target[
-                    state.hand_qpos : state.hand_qpos + 7
-                ]
-                data.qvel[state.hand_dof : state.hand_dof + 6] = 0.0
+                # 只移动 mocap 目标。hand_mount 的 freejoint 由 weld、惯性和
+                # 接触共同决定，绝不在物理运行时直接写 qpos/qvel。
+                set_mocap_target(target)
                 if object_revision != applied_object_revision:
                     data.qpos[state.object_qpos : state.object_qpos + 7] = target[
                         state.object_qpos : state.object_qpos + 7
@@ -457,17 +484,15 @@ def run_viewer(state: TunerState) -> None:
                     data.qvel[state.object_dof : state.object_dof + 6] = 0.0
                     applied_object_revision = object_revision
 
-                data.qfrc_applied[:] = 0.0
-                error = target[finger_qpos] - data.qpos[finger_qpos]
-                velocity = data.qvel[finger_dofs]
-                data.qfrc_applied[finger_dofs] = np.clip(18.0 * error - 1.2 * velocity, -10.0, 10.0)
-                mujoco.mj_step(model, data)
-                # mj_step 后再次锁住手基座，避免一次积分造成可见漂移。
-                data.qpos[state.hand_qpos : state.hand_qpos + 7] = target[
-                    state.hand_qpos : state.hand_qpos + 7
-                ]
-                data.qvel[state.hand_dof : state.hand_dof + 6] = 0.0
-                mujoco.mj_forward(model, data)
+                for _ in range(physics_steps_per_render):
+                    if physics_step % control_decimation == 0:
+                        error = target[controlled_qpos] - data.qpos[controlled_qpos]
+                        velocity = data.qvel[controlled_dofs]
+                        data.ctrl[controlled_actuators] = np.clip(
+                            45.0 * error - 3.0 * velocity, -18.0, 18.0
+                        )
+                    mujoco.mj_step(model, data)
+                    physics_step += 1
                 applied_revision = revision
 
             with state.lock:
@@ -475,7 +500,7 @@ def run_viewer(state: TunerState) -> None:
                 state.object_height = float(data.qpos[state.object_qpos + 2])
                 state.sim_time = float(data.time)
             viewer.sync()
-            time.sleep(max(float(model.opt.timestep) * 0.5, 0.001))
+            time.sleep(1.0 / 60.0)
 
     with state.lock:
         state.stop_requested = True
@@ -500,6 +525,17 @@ def main() -> None:
     if not xml_path.is_file():
         raise FileNotFoundError(xml_path)
     model = mujoco.MjModel.from_xml_path(str(xml_path))
+    # 手只与物块碰撞；物块仍与桌面碰撞。
+    for geom_id in range(model.ngeom):
+        body_id = int(model.geom_bodyid[geom_id])
+        body_name = mujoco.mj_id2name(
+            model, mujoco.mjtObj.mjOBJ_BODY, body_id
+        ) or ""
+        if body_name.startswith("right_") and model.geom_contype[geom_id]:
+            model.geom_contype[geom_id] = 2
+            model.geom_conaffinity[geom_id] = 0
+        elif body_name == "debug_block":
+            model.geom_conaffinity[geom_id] = 2
     hand_joint = find_joint(model, args.hand_freejoint, "hand")
     object_joint = find_joint(model, args.object_freejoint, "block")
     state = TunerState(model, hand_joint, object_joint)
