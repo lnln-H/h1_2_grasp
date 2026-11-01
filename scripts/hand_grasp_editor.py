@@ -2,15 +2,16 @@
 
 from __future__ import annotations
 
-import argparse
 import json
 import time
 from pathlib import Path
 
 import glfw
+import hydra
 import mujoco
 import numpy as np
 
+from h1_2_wbc.configuration import CONFIG_DIR
 from h1_2_wbc.paths import PROJECT_DIR as ROOT
 from h1_2_wbc.runtime.hand_editor import GraspEditor
 from h1_2_wbc.transforms import quat_rpy, rpy_quat
@@ -29,7 +30,7 @@ class Window:
         self.selected = "none"
         if not glfw.init():
             raise RuntimeError(
-                "GLFW cannot initialize. A graphical desktop is required; use --headless for validation."
+                "GLFW cannot initialize. A graphical desktop is required; use headless=true for validation."
             )
         monitor = glfw.get_primary_monitor()
         area = glfw.get_monitor_workarea(monitor) if monitor else (0, 0, 1440, 1080)
@@ -381,7 +382,7 @@ class Window:
             self.PANEL - 20,
             60,
             f"H1_2 / {self.editor.side.upper()} HAND\nBlock: 100 x 50 x 50 mm / 100 g\n"
-            f"Render: 50 Hz / Physics: {1 / self.editor.model.opt.timestep:.0f} Hz",
+            f"Render: {1 / self.FRAME_DT:.0f} Hz / Physics: {1 / self.editor.model.opt.timestep:.0f} Hz",
         )
         buttons, sliders = self.controls()
         for label, (rx, ry, rw, rh), _ in buttons:
@@ -430,19 +431,15 @@ class Window:
             glfw.terminate()
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--hand", choices=("left", "right"), default="right")
-    parser.add_argument("--pose", type=Path, help="JSON save/load path (default: grasp_poses/ftp_<hand>.json)")
-    parser.add_argument("--load", type=Path, help="Load a saved pose at startup")
-    parser.add_argument("--headless", action="store_true", help="Validate model/physics without a window")
-    parser.add_argument("--grasp-test", action="store_true", help="Start the PD close/lift test at startup")
-    parser.add_argument("--frames", type=int, help="Exit after N frames at 50 Hz (10 physics steps per frame)")
-    args = parser.parse_args()
+@hydra.main(version_base="1.3", config_path=str(CONFIG_DIR), config_name="editor")
+def main(args):
     if args.frames is not None and args.frames < 1:
-        parser.error("--frames must be positive")
-    editor = GraspEditor(args.hand)
-    pose = args.pose or args.load or ROOT / f"grasp_poses/ftp_{args.hand}.json"
+        raise ValueError("frames must be positive")
+    if args.hand not in ("left", "right"):
+        raise ValueError("hand must be left or right")
+    editor = GraspEditor(args.hand, config=args)
+    Window.FRAME_DT = 1 / args.simulation.render_hz
+    pose = Path(args.pose or args.load or ROOT / f"grasp_poses/ftp_{args.hand}.json")
     if args.load or pose.is_file():
         editor.load(args.load or pose)
     if args.grasp_test:
@@ -451,7 +448,7 @@ def main():
     if args.headless:
         if not editor.simulating:
             editor.set_simulating(True)
-        for _ in range(args.frames or (250 if args.grasp_test else 100)):
+        for _ in range(args.frames or (args.grasp_frames if args.grasp_test else args.headless_frames)):
             editor.tick(Window.FRAME_DT)
         if not np.all(np.isfinite(editor.data.qpos)) or any(w.number for w in editor.data.warning):
             raise RuntimeError("Physics validation failed: non-finite state or MuJoCo warning")

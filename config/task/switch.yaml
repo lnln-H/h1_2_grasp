@@ -1,0 +1,27 @@
+name: switch
+desired_on: true
+observe: [0.38, -0.18, 1.27]
+pointing_closure: 0.85
+# null starts in the opposite detent to desired_on.
+initial_angle: null
+detent_angle: 0.28
+detent_stiffness: 1.2
+state_threshold: 0.16
+press_area_offset: 0.023
+face_offset: 0.016
+observe_delay: 3.0
+observe_timeout: 7.0
+observation_interval: 0.15
+align_seconds: 4.0
+approach_seconds: 2.0
+approach_distance: 0.10
+press_seconds: 3.5
+press_timeout: 5.0
+press_travel: 0.135
+waypoint_interval: 0.10
+retract_start: -0.025
+retract_distance: 0.14
+retract_seconds: 2.5
+retract_timeout: 4.0
+verify_delay: 0.3
+verify_timeout: 2.0

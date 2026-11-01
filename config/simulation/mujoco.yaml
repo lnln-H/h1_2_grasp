@@ -1,0 +1,29 @@
+physics_hz: 500
+control_hz: 50
+render_hz: 50
+camera_hz: 20
+# Native MuJoCo CPU backend inside Newton's SolverMuJoCo.
+device: cpu
+use_mujoco_cpu: true
+integrator: implicitfast
+cone: elliptic
+impratio: 10
+iterations: 100
+ls_iterations: 50
+nconmax: 2048
+njmax: 4096
+contact_force_threshold: 0.01
+contact:
+  condim: 4
+  friction: [2.5, 0.01, 0.001]
+  solref: [0.004, 1.0]
+  solimp: [0.95, 0.99, 0.001, 0.5, 2.0]
+  margin: 0.0
+  gap: 0.0
+robot:
+  body_xml: h1_2/body.xml
+  left_hand_xml: h1_2/left_hand.xml
+  right_hand_xml: h1_2/right_hand.xml
+  self_collision: false
+  # Manipulation debug aid, not a standing controller or a fixed base.
+  gravity_compensation: 1.0

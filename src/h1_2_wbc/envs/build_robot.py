@@ -1,11 +1,12 @@
 """Convert the pinned official Inspire FTP URDF into separate MJCF submodels."""
 
-import argparse
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
+import hydra
 import numpy as np
 
+from h1_2_wbc.configuration import CONFIG_DIR
 from h1_2_wbc.paths import ASSET_DIR, OUTPUT_DIR
 from h1_2_wbc.transforms import quat_matrix, rpy_quat
 
@@ -227,9 +228,10 @@ def build(output_dir=None, urdf_path=None):
     return out
 
 
+@hydra.main(version_base="1.3", config_path=str(CONFIG_DIR), config_name="model")
+def main(config):
+    print(build(Path(config.output_dir) if config.output_dir else None, Path(config.urdf) if config.urdf else None))
+
+
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--output-dir", type=Path)
-    parser.add_argument("--urdf", type=Path)
-    args = parser.parse_args()
-    print(build(args.output_dir, args.urdf))
+    main()

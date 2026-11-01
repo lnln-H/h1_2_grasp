@@ -1,0 +1,42 @@
+# 运行配置
+
+所有入口使用 Hydra；不再使用 argparse 的 `--task`、`--headless` 等选项。
+用 `key=value` 覆盖 YAML，用 `--cfg job --resolve` 查看最终配置，用 `--multirun` 批量运行。
+不认识的字段会报错；不必用 `+` 绕过检查。
+
+| 文件/目录 | 内容 |
+| --- | --- |
+| `config.yaml` | 整机公共入口、组合默认组、运行时长/界面/输出 |
+| `switch.yaml` | 选择 switch 的实验入口 |
+| `simulation/mujoco.yaml` | Newton 原生 MuJoCo CPU 后端、物理/控制/渲染频率、碰撞参数、机器人 XML 路径和重力补偿 |
+| `controller/pd.yaml` | PD、关节限速、初始左臂姿态、手型、IK 和末端朝向 |
+| `task/grasp.yaml` | 观察、接近、闭指、试抬、抬升、保持及成功判据 |
+| `task/switch.yaml` | ON/OFF 目标、双稳态机构、按压路径、阶段时长和视觉确认 |
+| `scene/grasp.yaml`、`scene/switch.yaml` | 场景 XML、传感器附件 XML、机器人初始位姿、相机分辨率 |
+| `perception/rgbd.yaml` | 颜色、深度、平面拟合和开关状态识别参数 |
+| `editor.yaml`、`task/hand.yaml` | 独立手编辑器启动选项及闭指/抬升测试 |
+| `model.yaml`、`export.yaml` | 官方 URDF 转换和整机 XML 导出的输入输出路径 |
+| `verify.yaml` | 环境导入、接触、时序和重置的验收参数 |
+
+几何、质量、惯量、关节、mimic 和碰撞掩码来自资产 XML；运行策略和可调参数来自
+Hydra。场景生成器只装配 XML、挂载相机和应用配置，不在 Python 中创建桌子、物块
+或开关。相对资产路径相对于包内 assets；输出路径相对于工作目录，绝对路径也可用。
+
+默认物理 500 Hz、控制 50 Hz、界面 50 Hz，相机采样上限 20 Hz。每次 PD 输出保持
+10 个物理步。修改频率时，物理频率必须是控制频率的整数倍。
+
+`simulation.robot.gravity_compensation=1.0` 是操作调试辅助；浮动基座仍然有六个自由度，
+没有焊接或基座电机。设为 `0.0` 开启正常重力；当前没有站立平衡控制器。
+
+```bash
+uv run --extra newton --extra vision h1-workbench task=grasp run.headless=true run.seconds=1
+uv run --extra newton --extra vision h1-workbench task=switch task.desired_on=false run.headless=true
+uv run h1-build-scene task=switch
+uv run h1-workbench task=switch --cfg job --resolve
+uv run python scripts/hand_grasp_editor.py hand=left
+```
+
+`task=switch` 自动选择 `scene/switch.yaml`；开关初始状态默认与目标相反。
+显式设置 `task.initial_angle` 可覆盖该规则。`run.require_success=true` 会在任务未完成
+或失败时返回非零退出状态。每次运行保存完整解析配置、生成场景、结果和遥测；
+Hydra 另存命令行覆盖记录。wheel 内含相同配置，安装后也可以覆盖。

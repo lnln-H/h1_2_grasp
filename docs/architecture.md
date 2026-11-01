@@ -1,115 +1,108 @@
-# h1_2_wbc：结构与逐文件说明
+# 结构与代码职责
 
-包分为物理环境、控制器、感知、任务、组合层和交互应用。
-根目录只保留包配置、锁文件和文档，不再保留旧入口转发或重复依赖清单。
-`scripts/` 放调姿工具，`experiments/` 放实验组装与验收。
+```text
+config/                     Hydra 运行配置与分组
+src/h1_2_wbc/
+  assets/h1_2/              唯一官方机器人，身体/双手分体 XML
+  assets/scenes/            独立的 grasp/switch 场景 XML、公共环境、手部传感器
+  assets/hand_grasp/        独立手调姿场景
+  configuration.py         配置组合、路径解析和时序校验
+  models.py                机器人装配、精确 XML 导出与资源指纹
+  envs/                    XML 场景装配、Newton 物理环境、独立手环境
+  controllers/             整机关节 PD/IK、手部 PD、耦合手指 IK
+  perception/              腕部 RGB-D 物块/开关定位
+  tasks/                   抓取、按开关、独立手闭指抬升的状态机
+  runtime/                 连接环境、控制器、感知和任务
+  apps/                    Hydra 应用入口和显示
+scripts/                    独立手交互工具
+experiments/                grasp/switch 入口及验收
+```
 
 ## 每个代码文件
 
-以下路径均相对于 `src/h1_2_wbc/`。
+包内路径相对于 `src/h1_2_wbc/`。
 
-| 文件 | 作用 |
+| 文件 | 职责 |
 | --- | --- |
-| `__init__.py` | 定义包版本；不导入可选后端，不创建窗口。 |
-| `models.py` | 装配官方身体和左右手；加载浮动整机/桌面场景并生成同模型文件导出。 |
-| `paths.py` | 统一包内资产、默认 FTP 抓姿、工作目录、输出目录和场景缓存路径。 |
-| `poses.py` | 定义 `SavedGraspPose`，读取 FTP 相对物块抓姿、张手/闭手目标及推荐物块位置；提供偏航和四元数组合。 |
-| `transforms.py` | MuJoCo wxyz 四元数、旋转矩阵与 XYZ 欧拉角转换，供手部调姿使用。 |
-| `envs/build_robot.py` | 官方 URDF 到分体 MJCF 的可复现转换，保留 link 惯性、关节命名、限位和 mimic。 |
-| `envs/hand.py` | `HandEnvironment`：加载左右 Inspire FTP 手场景；管理关节、mimic、接触、单步物理、静态调姿和 JSON 位姿保存/恢复。 |
-| `envs/workbench.py` | `WorkbenchEnvironment`：加载完整机器人工作台；推进物理、模拟双稳态开关、采集 RGB-D 和查询手部接触；检测失效的场景资产路径并重建。 |
-| `envs/build_workbench.py` | 读取包内机器人和工作台模板；保留浮动骨盆，配置任务相机/工具点及力矩控制，生成场景 XML 和控制配置。 |
-| `envs/newton_grasp.py` | 定义 `GraspSceneConfig`、`BlockHandContact` 和 `H12GraspEnv`；创建 Newton FTP 机器人、桌面和动态物块，管理接触、状态缓冲和物理子步。 |
-| `controllers/hand_pd.py` | 将独立角度目标转为受官方电机限幅的 PD 力矩。 |
-| `controllers/finger_ik.py` | `FingerIK`：暂停时以阻尼最小二乘法拖动所选手指；雅可比包含从动关节耦合，限制调整到该手指链。 |
-| `controllers/ik.py` | `MuJoCoRightArmIK` 和 `IKResult`：在独立 MuJoCo 状态中求 FTP 右臂 6D IK，返回关节目标，不改写实时仿真状态。 |
-| `controllers/newton_arm.py` | `NewtonArmController`：关节目标插值、阻抗控制、重力补偿、当前状态绑定和力矩限幅；可分别控制双臂。 |
-| `controllers/ftp_constants.py` | FTP 双臂关节名、TCP 坐标和确定性 IK 初值；统一整机实验的命名。 |
-| `controllers/workbench.py` | `WorkbenchController`：完整 Inspire FTP 机器人的 IK、目标限速、手型设置及关节 PD；`compute_torques()` 返回力矩，由环境执行。 |
-| `controllers/workbench_constants.py` | 完整机器人抓取与按压开关所用的目标手掌朝向。 |
-| `perception/object_pose.py` | `ObjectPoseEstimate` 与 `GroundTruthObjectPose`：Newton 实验的可替换物体位姿接口；当前显式使用仿真真值。 |
-| `perception/wrist.py` | `WristVision`：基于颜色、深度及相机标定定位物块/开关，拟合开关平面并判断视觉 ON/OFF；不读取目标物体真实位姿。 |
-| `tasks/hand_grasp.py` | `HandGraspTask`：独立 Inspire FTP 手的闭合、10 cm 抬升及保持；判断物块抬升、跟随误差、承载接触和地面支撑。 |
-| `tasks/newton_grasp.py` | `GraspPhase` 与 `NewtonGraspTask`：注入环境、IK、双臂控制器和示教抓姿；规划接近/抬升，控制闭指并通过对向接触门控持物。无 CLI 或显示代码。 |
-| `tasks/workbench_grasp.py` | `GraspTask`：完整 Inspire FTP 机器人观察、接近、闭手、测试抬升、保持和放回状态机。此任务的已有持续持物失败尚未修复。 |
-| `tasks/wall_switch.py` | `SwitchTask`：视觉定位、对准、接近、按压、撤手和视觉确认；无目标时禁止按压。 |
-| `runtime/hand_editor.py` | `GraspEditor`：组合手部环境、手指 IK 和抓取任务；按给定时长步进，提供暂停恢复与调姿会话接口，不创建窗口。 |
-| `runtime/workbench.py` | `Workbench`：组合环境、控制器和视觉；连接力矩计算与物理推进，为任务提供移动、手型、相机和接触接口。 |
-| `runtime/newton_view.py` | `NewtonSceneView`：绑定 Newton 查看器、相机、外力回调、状态和接触显示，避免物理环境依赖 UI。 |
-| `apps/workbench.py` | 完整机器人应用入口：命令行、交互主循环、任务选择、暂停/重置、日志和截图；对应 `h1-workbench`。 |
-| `apps/display.py` | 完整机器人总览相机、RGB-D 识别框、任务状态和开关状态叠加。 |
+| `__init__.py` | 包版本；不启动窗口或导入可选后端。 |
+| `configuration.py` | 从源码 `config/` 或 wheel 内相同配置组合 Hydra；解析资产路径，校验物理/控制频率整除关系。 |
+| `models.py` | 装配身体和双手；精确保留源 XML 数字，生成整机缓存；提供模型加载与指纹。 |
+| `paths.py` | 只读资产、源码目录和可写工作目录/输出目录。 |
+| `poses.py` | 保留历史相对物体示教 JSON 的读取与四元数工具；新场景不默认加载历史示教。 |
+| `transforms.py` | MuJoCo wxyz 四元数、旋转矩阵和欧拉角转换。 |
+| `envs/build_robot.py` | 官方 URDF 到身体/左右手 MJCF 的可复现转换；Hydra `model.yaml` 指定输入输出。 |
+| `envs/build_scene.py` | 读取机器人和独立场景 XML，挂载传感器，应用运行参数，生成并校验场景；不创建程序化几何。对应 `h1-build-scene`。 |
+| `envs/workbench.py` | grasp/switch 共用的 Newton `SolverMuJoCo` 环境；原生 CPU MuJoCo 接触、十个物理子步、实际接触力、相机、重置及后端参数校验。 |
+| `envs/hand.py` | 独立左右手模型、mimic、静态调姿、接触及 v3 JSON 保存/加载。 |
+| `controllers/workbench.py` | 整机七自由度右臂 IK、六主动手指目标、关节限速和受官方电机上限约束的 PD；每控制周期更新一次。 |
+| `controllers/hand_pd.py` | 独立手角度目标到限幅 PD 力矩。 |
+| `controllers/finger_ik.py` | 暂停时用耦合雅可比拖拽指节，计入从动关节传动关系。 |
+| `perception/wrist.py` | 从 RGB-D 颜色和深度定位物块、拟合开关平面、识别摇臂状态；不使用目标真实位姿定位。 |
+| `tasks/workbench_grasp.py` | 观察、预抓取、接近、当前屈曲角加 0.1 rad、试抬、抬升、保持与放回；检查物块跟随和对向接触。 |
+| `tasks/wall_switch.py` | 观察、视觉定位、对准、接近、按压、撤回和视觉复核；读取实际后端食指接触。 |
+| `tasks/hand_grasp.py` | 独立手闭指/抬升/保持；检查抬升、相对跟随、承载力及地面支撑。 |
+| `runtime/workbench.py` | 组合整机环境、PD/IK 和视觉；一次 `step()` 完成一个控制周期。 |
+| `runtime/hand_editor.py` | 组合独立手环境、手指 IK、50 Hz PD 和抓取状态机。 |
+| `apps/workbench.py` | Hydra 配置、任务构造、交互/无界面循环、结果和遥测；对应 `h1-workbench`。 |
+| `apps/display.py` | 总览相机和 RGB-D 识别结果叠加。 |
 
-`apps/`、`controllers/`、`envs/`、`perception/`、`runtime/`、`tasks/` 中的
-`__init__.py` 只声明 Python 子包，没有隐藏初始化或重复导出逻辑。
+各子包的 `__init__.py` 仅声明 Python 包，无隐藏初始化。
 
-## scripts：抓姿调试工具
-
-| 文件 | 作用 |
+| 包外代码 | 职责 |
 | --- | --- |
-| `scripts/hand_grasp_editor.py` | Inspire 左右手 GLFW 调姿界面：相机、拾取拖动、滑块、DPI 字体、保存加载及无界面回放；底层调用包内 `GraspEditor`。 |
+| `scripts/hand_grasp_editor.py` | GLFW 拖拽和滑块、DPI 字体、按键、保存加载；由 Hydra `editor.yaml` 启动。 |
+| `experiments/newton_grasp.py` | 使用默认 grasp 配置启动同一个应用。 |
+| `experiments/newton_switch.py` | 使用 switch 配置启动同一个应用。 |
+| `experiments/verify_model.py` | 官方 URDF、网格、惯性、关节、mimic、浮动基座和 FK/导出一致性校验。 |
+| `experiments/verify_workbench.py` | Newton 实际参数、官方电机/mimic、自由基座、物块支撑、控制/物理步数、有限状态和重置校验；支持 `task=grasp/switch`。 |
+| `experiments/__init__.py` | 允许以 `python -m experiments...` 启动，不打入 wheel。 |
 
-独立手编辑器使用带模型标记的 v3 `hand_world/block_world/joints` 格式；
-Newton 默认示教文件使用相对物体的 `wrist_in_object/finger_targets`。
-两种格式不能直接互换。
+## 物理、控制与观测
 
-## experiments：实验与验收
+`Hydra → build_scene(XML) → Newton ModelBuilder.add_mjcf → SolverMuJoCo`。
+机器人/场景几何只来自 XML；ModelBuilder 不手动创建物体。
 
-| 文件 | 作用 |
-| --- | --- |
-| `experiments/__init__.py` | 让仓库内实验支持 `python -m experiments...`；不打入 wheel。 |
-| `experiments/newton_grasp.py` | 解析参数、采样物块布局、构造环境和控制器并注入任务；显示阶段与误差指标，调用 Newton 主循环。 |
-| `experiments/verify_model.py` | 校验官方 URDF/网格、惯性、关节、mimic、浮动基座、独立 FK 和导出一致性。 |
-| `experiments/verify_workbench.py` | 完整机器人验收：开关位置/朝向扰动、真实食指接触、视觉复核、丢失目标保护；也包含现有整机抓取验收和证据截图。 |
+每 20 ms：任务更新目标 → 控制器计算一次 PD → 力矩保持 → Newton 推进
+10 个 2 ms 子步。开关的双稳态被动力矩每物理步更新。手指从动关节通过 equality
+传动，没有独立电机；六自由度基座没有电机或固定约束。
 
-包内没有实验入口、验收断言或测试套件。Newton 实验的 `test_final()` 是外部实验
-适配 Newton 运行器的结果检查，不是包模块的运行依赖。
+Newton 导入后可能改变名称和内部顺序。环境按源关节名建立映射，保留一份源
+`MjModel/MjData` 用于 IK、FK 和相机。该镜像只做 `mj_forward`，从不 `mj_step`。
+真正动力学只由 Newton 的 `SolverMuJoCo.step` 推进，控制通过
+`control.mujoco.ctrl` 按 XML 电机顺序传入。碰撞和接触力取自实际求解器，
+再映射回官方身体名称。CPU 后端保留自身双精度状态和 warm start，避免每子步
+重新导入 Newton 单精度 FK。重置时才将准备好的状态发布给后端。
 
-## assets：唯一官方机器人
+XML 保留碰撞掩码：默认机器人内部不碰撞，任务物体仍能与手、桌面、地面或开关
+接触。不能对整个导入场景关闭 self collisions，否则物块与桌面也可能被过滤。
 
-`assets/h1_2/` 包含官方 FTP URDF、88 个网格、`body.xml`、`left_hand.xml`、
-`right_hand.xml`、`defaults.xml` 和来源校验记录。身体提供腕部安装 frame，
-`models.robot_spec()` 装配双手，独立工具直接加载相同手文件。`scene.xml` 是环境模板。
+物理参数/控制器/任务/感知/界面均从 [Hydra 配置](../config/README.md) 读取。
+环境检查实际后端 friction、condim、solref、solimp、margin、gap、impratio 和 mimic
+数量，避免导入参数漂移。验收还比较质量、惯量和关节 damping/armature/frictionloss。
+Newton 会将极小但有效的传感器框架惯量加上约 1e-6；由于源 XML 已由 MuJoCo 校验，
+环境在创建求解器前恢复原始张量，保持官方参数。默认 500 Hz 物理、50 Hz 控制/显示。
 
-`assets/hand_grasp/` 保存左右手小物块场景；`assets/workbench/`
-保存墙面开关和传感器模板；`assets/grasp_poses/` 保存整机任务使用的相对物体抓姿。
-旧普通 Inspire 和单独编辑的 FTP 整机已移除。Newton/原生查看器使用
-`outputs/models/h1_2.xml` 装配缓存，不维护第二套机器人参数。
+## 资产、输出和安装
 
-## 调用关系
+身体和双手来自同一官方模型；`assets/scenes/grasp.xml` 与 `switch.xml` 分别定义
+环境，`common.xml` 定义公共地面/灯光，`hand_sensors.xml` 定义附件位置。
+抓取物块为 10×5×5 cm、0.1 kg。历史示教 JSON 数据保留在 `assets/grasp_poses/`，
+尺寸与新默认物块不同，不自动作为新任务输入；个人抓姿保留在根目录 `grasp_poses/`。
 
-完整机器人：`apps.workbench → runtime.Workbench → controller.compute_torques → env.step_physics`。
-任务通过 Workbench 下发目标；RGB-D 由环境采集，视觉模块负责识别。
+生成场景位于 `outputs/<task>/scene/scene.xml`，每次从 XML 和配置重新生成。
+同目录上级保存 `config.yaml`、`last_run.json`、`telemetry.csv` 和 Hydra 覆盖记录。
+每个并行实验应覆盖 `run.output_dir`，避免写入同一输出目录。
 
-独立调姿：`scripts/hand_grasp_editor → runtime.GraspEditor → HandEnvironment + FingerIK + HandGraspTask`。
+wheel 包含代码、资产与相同的 Hydra 配置；源码发行还包含脚本、实验和文档。
+输出写入工作目录，可用 `H1_2_WBC_WORKSPACE` 覆盖；不会写入安装目录。
 
-Newton：`experiments.newton_grasp → 构造环境/IK/控制器 → NewtonGraspTask.step → env.step_physics`；
-`NewtonSceneView` 单独负责显示。环境不反向导入控制器、任务或 UI。
+## 控制范围与验证边界
 
-## 路径、安装和输出
+保留浮动骨盆。默认逐刚体重力补偿为 1，仅辅助操作调试；设为 0 恢复正常重力。
+当前没有站立/全身平衡控制器。
 
-`uv sync` 在源码目录安装 editable 包；`uv build` 生成含资产的 wheel 和源码发行包。
-两种安装方式都从 `h1_2_wbc/assets/` 读取模型，不再回退查找根目录 `assets/`。
-`scripts/`、`experiments/` 随源码发行，不安装进 wheel。
-
-editable 模式默认输出到仓库；wheel 默认输出到调用者工作目录。
-可设置 `H1_2_WBC_WORKSPACE` 指定输出根目录。
-`outputs/scenes/workbench/` 是生成场景，`outputs/` 存日志和截图，`grasp_poses/`
-存用户抓姿。场景记录资产绝对路径，包迁移后自动重建；修改模型内容后手动运行
-`h1-build-scene` 重建。程序不写包的安装目录。
-
-## 已清理的旧内容
-
-- 根目录的旧脚本转发和重复 requirements 文件；统一使用 `pyproject.toml` 与 `uv.lock`。
-- 只跟踪随机空间位置的旧 Newton 开关演示、对应环境与到达任务；保留真实开关操作。
-- 历史 CSV 结果和重复实验转发入口。
-- 未接入的 FoundationPose/DexGraspNet 第三方源码及抛出 NotImplementedError 的占位适配器。
-- 已完成使命的一次性模型拆分脚本，以及历史简化模型和未引用网格。
-
-这些清理没有改变当前抓取的增益、碰撞参数或成功判据。
-
-## 浮动基座与控制范围
-
-原模型、文件导出、桌面场景、工作台及 Newton 环境均保留 `floating_base_joint`。
-Newton 为它保留六个未驱动 DoF，PD 用真实 DoF 偏移映射，而非按 joint 序号索引。
-手部从动关节不添加独立位置驱动。工作台逐刚体重力补偿仅用于操作调试，骨盆未
-固定到世界；当前没有站立/全身平衡策略，之前固定基座的任务结果不能直接沿用。
+新后端的开关 ON 已通过真实食指接触与视觉复核；OFF 在对准后丢失视觉目标，尚未通过。
+默认整机抓取未形成对向接触，
+如实报告失败；基础环境验收通过不代表抓取任务成功。
+旧程序化 Newton 环境、重复右臂控制器、旧直接 MuJoCo 工作台构建器及其 JSON
+参数已删除，两项任务共享同一物理入口和 Hydra 配置。

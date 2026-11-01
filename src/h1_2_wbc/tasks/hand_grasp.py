@@ -5,18 +5,10 @@ import numpy as np
 
 
 class HandGraspTask:
-    CLOSE_DELTA = 0.1  # radians, positive flexion for both mirrored hands
-    CLOSE_TIME = 1.5
-    LIFT_TIME = 2.0
-    HOLD_TIME = 1.0
-    LIFT_HEIGHT = 0.10
-    MIN_BLOCK_LIFT = 0.05
-    MAX_FOLLOW_ERROR = 0.03
-    REQUIRED_HOLD = 0.5
-
     def __init__(self, environment):
         """Close from measured angles with torque PD, then lift and hold."""
         self.env = environment
+        self.cfg = environment.settings.task
         if self.env.simulating:
             raise ValueError("Pause physics before starting another grasp test")
         self.env.set_simulating(True)
@@ -27,7 +19,7 @@ class HandGraspTask:
         self._lift_block_offset = None
         self._stable_hold = 0.0
         current = self.env.data.qpos[self.env.qadr].copy()
-        self._grasp_target = np.clip(current + self.CLOSE_DELTA, self.env.limits[:, 0], self.env.limits[:, 1])
+        self._grasp_target = np.clip(current + self.cfg.close_delta, self.env.limits[:, 0], self.env.limits[:, 1])
         self._grasp_target[self.env.thumb_yaw] = current[self.env.thumb_yaw]
         self.env.targets[:] = self._grasp_target
         self.env.grasp_phase = "closing"
@@ -38,14 +30,14 @@ class HandGraspTask:
         self.env.targets[:] = self._grasp_target
         self.env.quaternion[:] = self._grasp_start_quat
         self.env.position[:] = self._grasp_start_pos
-        if elapsed < self.CLOSE_TIME:
+        if elapsed < self.cfg.close_seconds:
             self.env.grasp_phase = "closing"
             return
         if self._lift_block_offset is None:
             self._lift_block_offset = self.env.data.xpos[self.env.block_id] - self.env.data.xpos[self.env.hand_id]
-        fraction = np.clip((elapsed - self.CLOSE_TIME) / self.LIFT_TIME, 0, 1)
-        self.env.position[2] += self.LIFT_HEIGHT * fraction * fraction * (3 - 2 * fraction)
-        self.env.grasp_phase = "lifting" if elapsed < self.CLOSE_TIME + self.LIFT_TIME else "holding"
+        fraction = np.clip((elapsed - self.cfg.close_seconds) / self.cfg.lift_seconds, 0, 1)
+        self.env.position[2] += self.cfg.lift_height * fraction * fraction * (3 - 2 * fraction)
+        self.env.grasp_phase = "lifting" if elapsed < self.cfg.close_seconds + self.cfg.lift_seconds else "holding"
 
     def grasp_measurements(self):
         """Check actual lift and load-bearing contacts, excluding floor support."""
@@ -55,7 +47,7 @@ class HandGraspTask:
         for i, contact, other in self.env._block_contacts():
             mujoco.mj_contactForce(self.env.model, self.env.data, i, force)
             normal_force = max(0.0, float(force[0]))
-            if other == 0 and normal_force > 0.05:
+            if other == 0 and normal_force > self.cfg.min_normal_force:
                 floor_support = True
             elif other == self.env.hand_id or self.env.finger_chain(other):
                 hand_force += normal_force
@@ -75,20 +67,20 @@ class HandGraspTask:
             return
         metrics = self.grasp_measurements()
         supported = (
-            metrics["block_lift_m"] >= self.MIN_BLOCK_LIFT
-            and metrics["follow_error_m"] <= self.MAX_FOLLOW_ERROR
-            and metrics["hand_normal_force_n"] > 0.05
+            metrics["block_lift_m"] >= self.cfg.min_lift
+            and metrics["follow_error_m"] <= self.cfg.max_follow_error
+            and metrics["hand_normal_force_n"] > self.cfg.min_normal_force
             and not metrics["floor_support"]
         )
         self._stable_hold = self._stable_hold + self.env.model.opt.timestep if supported else 0.0
         elapsed = float(self.env.data.time) - self._grasp_start_time
-        if elapsed + 1e-9 < self.CLOSE_TIME + self.LIFT_TIME + self.HOLD_TIME:
+        if elapsed + 1e-9 < self.cfg.close_seconds + self.cfg.lift_seconds + self.cfg.hold_seconds:
             return
         self.env.grasp_result = {
-            "success": self._stable_hold + 1e-9 >= self.REQUIRED_HOLD,
+            "success": self._stable_hold + 1e-9 >= self.cfg.required_hold,
             "stable_hold_s": self._stable_hold,
             "elapsed_s": elapsed,
-            "close_delta_rad": self.CLOSE_DELTA,
+            "close_delta_rad": self.cfg.close_delta,
             "joint_targets": dict(zip(self.env.joint_names, self._grasp_target.tolist())),
             **metrics,
         }

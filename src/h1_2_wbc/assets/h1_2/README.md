@@ -33,7 +33,7 @@ The torso collision box has half-size `[0.12, 0.16, 0.28]` m and center
 `[0, 0, 0.25]` m. Mass, COM and inertia are unaffected by collision simplification.
 
 ```bash
-uv run python -m h1_2_wbc.envs.build_robot --output-dir /tmp/h1-sources
+uv run python -m h1_2_wbc.envs.build_robot output_dir=/tmp/h1-sources
 uv run python -m experiments.verify_model
 uv run h1-build-model
 uv run mjpython -m mujoco.viewer --mjcf outputs/models/h1_2.xml
@@ -41,4 +41,4 @@ uv run mjpython -m mujoco.viewer --mjcf outputs/models/h1_2.xml
 
 The generator writes XML only; provide `meshes/` in an alternative output folder
 if compiling that copy. To regenerate package sources, explicitly use
-`--output-dir src/h1_2_wbc/assets/h1_2`.
+`output_dir=src/h1_2_wbc/assets/h1_2`.

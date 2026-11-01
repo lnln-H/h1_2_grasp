@@ -1,0 +1,18 @@
+<?xml version='1.0' encoding='utf-8'?>
+<mujoco model="h1_2_grasp">
+  <include file="common.xml" />
+  <worldbody>
+    <body name="table" pos=".38 -.25 .925">
+      <geom name="tabletop" type="box" size=".23 .28 .025" rgba=".55 .41 .29 1" contype="2" conaffinity="3" />
+      <geom type="box" pos="-0.18 -0.23 -.475" size=".025 .025 .45" rgba=".25 .28 .32 1" contype="2" conaffinity="3" />
+      <geom type="box" pos="-0.18 0.23 -.475" size=".025 .025 .45" rgba=".25 .28 .32 1" contype="2" conaffinity="3" />
+      <geom type="box" pos="0.18 -0.23 -.475" size=".025 .025 .45" rgba=".25 .28 .32 1" contype="2" conaffinity="3" />
+      <geom type="box" pos="0.18 0.23 -.475" size=".025 .025 .45" rgba=".25 .28 .32 1" contype="2" conaffinity="3" />
+    </body>
+    <body name="object" pos=".35 -.25 .975">
+      <freejoint name="object_free" />
+      <geom name="object_geom" type="box" size=".05 .025 .025" mass=".1" rgba=".92 .12 .06 1" contype="2" conaffinity="3" />
+    </body>
+    <site name="place_target" pos=".44 -.17 .951" type="cylinder" size=".045 .0006" rgba=".1 .8 .6 .6" group="4" />
+  </worldbody>
+</mujoco>

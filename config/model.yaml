@@ -1,0 +1,8 @@
+# Official URDF -> separate body and hand XML. Null selects canonical package paths.
+output_dir: null
+urdf: null
+hydra:
+  job:
+    chdir: false
+  run:
+    dir: outputs/model/hydra/${now:%Y-%m-%d_%H-%M-%S}

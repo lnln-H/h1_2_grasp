@@ -1,0 +1,15 @@
+<?xml version='1.0' encoding='utf-8'?>
+<mujoco>
+  <body name="pelvis">
+    <body name="right_base_link">
+      <camera name="wrist_camera" pos="0.12000000000000002 0.06500000000000002 0.02249999999999997" quat="0.11707284962127537 0.6973477954948695 0.6872345302549479 0.16645930561329805" fovy="70" />
+      <body name="right_index_2">
+        <site name="index_tip" pos="-.00862 .062 -.0061" size=".004" group="4" />
+      </body>
+      <body name="right_palm_force_sensor">
+        <site name="grasp_site" pos="0 0 0" size=".004" rgba="0 1 .6 .7" group="4" />
+      </body>
+      <site name="hand_frame" pos="0 0 0" size=".006" group="4" />
+    </body>
+  </body>
+</mujoco>

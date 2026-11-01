@@ -15,5 +15,3 @@ _editable = PACKAGE_DIR.parent.name == "src" and (SOURCE_ROOT / "pyproject.toml"
 _default_workspace = SOURCE_ROOT if _editable else Path.cwd()
 PROJECT_DIR = Path(os.environ.get("H1_2_WBC_WORKSPACE", _default_workspace)).expanduser().resolve()
 OUTPUT_DIR = PROJECT_DIR / "outputs"
-WORKBENCH_DIR = OUTPUT_DIR / "scenes" / "workbench"
-DEFAULT_GRASP_POSE = ASSET_DIR / "grasp_poses" / "right_ftp_table_grasp.json"

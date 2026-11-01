@@ -1,34 +1,29 @@
-"""Full H1-2 wrist vision workbench application."""
+"""Hydra entry point for XML grasp/switch scenes using Newton SolverMuJoCo."""
 
-import argparse
 import csv
 import json
 import os
 import sys
 import time
-from pathlib import Path
 
-from h1_2_wbc.paths import PROJECT_DIR as ROOT
+import hydra
+import numpy as np
+from omegaconf import OmegaConf
 
-
-def parse_args(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--task", choices=["manual", "grasp", "switch-on", "switch-off"], default="manual")
-    parser.add_argument("--headless", action="store_true")
-    parser.add_argument("--seconds", type=float, default=35)
-    parser.add_argument("--snapshot", action="store_true")
-    parser.add_argument("--no-camera-window", action="store_true")
-    return parser.parse_args(argv)
+from h1_2_wbc.configuration import CONFIG_DIR, timing
+from h1_2_wbc.paths import PROJECT_DIR
 
 
-def main(args=None):
-    args = args if args is not None else parse_args()
-    if args.headless and sys.platform.startswith("linux"):
+def run_experiment(config):
+    timing(config)
+    run, task_cfg = config.run, config.task
+    if run.seconds <= 0 or run.log_hz <= 0:
+        raise ValueError("run.seconds and run.log_hz must be positive")
+    if run.headless and sys.platform.startswith("linux"):
         os.environ.setdefault("MUJOCO_GL", "egl")
     import cv2
     import mujoco
     import mujoco.viewer
-    import numpy as np
 
     from h1_2_wbc.runtime.workbench import Workbench
     from h1_2_wbc.tasks.wall_switch import SwitchTask
@@ -36,53 +31,34 @@ def main(args=None):
 
     from .display import camera_overlay, configure_overview
 
-    if Path("/usr/share/fonts/truetype/dejavu").exists():
-        os.environ["QT_QPA_FONTDIR"] = "/usr/share/fonts/truetype/dejavu"
-    w = Workbench()
-    output = ROOT / "outputs"
-    output.mkdir(exist_ok=True)
-    task = None
-    paused = False
-    keys = []
+    output = PROJECT_DIR / run.output_dir
+    output.mkdir(parents=True, exist_ok=True)
+    OmegaConf.save(config, output / "config.yaml", resolve=True)
+    w = Workbench(config=config)
     viewer = None
-    start_wall = time.monotonic()
-    last_ui = -1.0
-    last_log = -1.0
-    rows = []
+    paused = False
+    keys, rows = [], []
+    start_wall, last_log, last_ui = time.monotonic(), -1.0, -1.0
 
-    def start_task(name):
-        if name == "grasp":
-            return GraspTask(w)
-        if name.startswith("switch"):
-            return SwitchTask(w, on=name == "switch-on")
-        return None
+    def make_task():
+        return SwitchTask(w, on=task_cfg.desired_on) if task_cfg.name == "switch" else GraspTask(w)
 
-    if args.task == "switch-off":
-        # Test fixture starts in the opposite detent. No state writes in task.
-        w.data.qpos[w.switch_q] = 0.28
-        w.switch_state = True
-        mujoco.mj_forward(w.model, w.data)
-    task = start_task(args.task)
     try:
-        if not args.headless:
-            viewer = mujoco.viewer.launch_passive(w.model, w.data, key_callback=lambda key: keys.append(key))
+        task = make_task()
+        if not run.headless:
+            viewer = mujoco.viewer.launch_passive(w.model, w.data, key_callback=keys.append)
             configure_overview(viewer.cam)
-            print("G: grasp | B: switch ON | N: switch OFF | O/C: open/close | R: reset | SPACE: pause", flush=True)
-        while (viewer is None or viewer.is_running()) and (not args.headless or w.data.time < args.seconds):
+            print("SPACE: pause | R: reset scene/task | O/C: open/close | ESC: close viewer", flush=True)
+        while w.data.time + w.env.control_dt * 0.5 < run.seconds:
+            if viewer is not None and not viewer.is_running():
+                break
             tick_wall = time.monotonic()
             while keys:
                 key = keys.pop(0)
-                if key in (ord("G"), ord("B"), ord("N")):
-                    name = {ord("G"): "grasp", ord("B"): "switch-on", ord("N"): "switch-off"}[key]
-                    if task and not task.finished:
-                        print("Task running; R resets the scene before starting another task.")
-                    else:
-                        task = start_task(name)
-                elif key == ord("R"):
+                if key == ord("R"):
                     w.reset()
-                    task = None
-                    last_log = -1.0
-                    paused = False
+                    task = make_task()
+                    paused, last_log = False, -1.0
                 elif key == ord("O"):
                     w.set_hand(0)
                 elif key == ord("C"):
@@ -90,77 +66,72 @@ def main(args=None):
                 elif key == 32:
                     paused = not paused
             if not paused:
-                if task and not task.finished:
+                if not task.finished:
                     task.tick()
                 w.step()
-            if w.data.time - last_log >= 0.05:
-                last_log = w.data.time
-                rows.append(
-                    [
-                        round(w.data.time, 4),
-                        task.stage if task else "MANUAL",
-                        *w.data.xpos[w.object_body].tolist(),
-                        float(w.data.qpos[w.switch_q]),
-                        len(w.hand_contacts()),
-                        float(np.max(np.abs(w.data.ctrl))),
-                    ]
-                )
+                if w.data.time - last_log >= 1 / run.log_hz - 1e-9:
+                    last_log = w.data.time
+                    position = w.data.xpos[w.object_body].tolist() if w.object_body is not None else [None] * 3
+                    rows.append(
+                        [
+                            w.data.time,
+                            task.stage,
+                            *position,
+                            float(w.data.qpos[w.switch_q]) if w.switch_q is not None else None,
+                            len(w.hand_contacts()),
+                            float(np.max(np.abs(w.data.ctrl))),
+                        ]
+                    )
             now = time.monotonic()
-            if not args.headless and now - last_ui > 1 / 30:
+            if viewer is not None and now - last_ui >= 1 / config.simulation.render_hz:
                 last_ui = now
-                rgb = w.render_camera()
-                if rgb is not None and not args.no_camera_window:
-                    image = camera_overlay(w, task.stage if task else "MANUAL: B=ON N=OFF G=grasp", paused)
-                    cv2.imshow("H1-2 - Wrist RGB-D | use keys in MuJoCo window", image)
+                if run.camera_window:
+                    w.render_camera()
+                    cv2.imshow("H1-2 wrist RGB-D", camera_overlay(w, task.stage, paused))
                     cv2.waitKey(1)
                 viewer.sync()
-            if not args.headless:
-                delay = w.model.opt.timestep - (time.monotonic() - tick_wall)
+            if task.finished and run.stop_on_completion:
+                break
+            if not run.headless and run.realtime:
+                delay = w.env.control_dt - (time.monotonic() - tick_wall)
                 if delay > 0:
                     time.sleep(delay)
-            elif task and task.finished:
-                break
-        if args.snapshot:
+        if run.snapshot:
             w.render_camera(True)
-            cv2.imwrite(str(output / "wrist.png"), camera_overlay(w, task.stage if task else "MANUAL"))
-            renderer = mujoco.Renderer(w.model, height=720, width=960)
-            cam = mujoco.MjvCamera()
-            configure_overview(cam)
-            renderer.update_scene(w.data, camera=cam)
-            cv2.imwrite(str(output / "overview.png"), cv2.cvtColor(renderer.render(), cv2.COLOR_RGB2BGR))
-            renderer.close()
-        task_name = (
-            "grasp"
-            if isinstance(task, GraspTask)
-            else ("switch-on" if task.on else "switch-off")
-            if isinstance(task, SwitchTask)
-            else "manual"
-        )
+            cv2.imwrite(str(output / "wrist.png"), camera_overlay(w, task.stage, paused))
         result = dict(
-            task=task_name,
-            simulated_seconds=round(w.data.time, 3),
-            wall_seconds=round(time.monotonic() - start_wall, 2),
-            full_robot=True,
+            task=task_cfg.name,
+            backend="newton.solvers.SolverMuJoCo",
+            use_mujoco_cpu=True,
+            simulated_seconds=float(w.data.time),
+            physics_hz=config.simulation.physics_hz,
+            control_hz=config.simulation.control_hz,
+            physics_steps=w.env.physics_steps,
+            control_steps=w.env.control_steps,
+            wall_seconds=time.monotonic() - start_wall,
             base_fixed=False,
-            object_attached=False,
-            stage=task.stage if task else "MANUAL",
-            success=task.success if task else None,
-            reason=task.reason if task else "",
-            object_position=w.data.xpos[w.object_body].tolist(),
-            switch_angle=float(w.data.qpos[w.switch_q]),
-            switch_on=w.switch_state,
-            events=task.events if task else [],
+            gravity_compensation=config.simulation.robot.gravity_compensation,
+            stage=task.stage,
+            finished=task.finished,
+            success=task.success,
+            reason=task.reason,
+            events=task.events,
         )
         if isinstance(task, SwitchTask):
             result.update(
+                switch_on=w.switch_state,
+                switch_angle=float(w.data.qpos[w.switch_q]),
                 visual_verified=task.visual_verified,
                 index_contact=task.index_contact,
-                detected_switch_center=task.detected_center.tolist() if task.detected_center is not None else None,
             )
-        result["robot_model"] = w.config["robot_model"]
+        else:
+            result.update(
+                object_position=w.data.xpos[w.object_body].tolist(),
+                lift_height_m=float(w.data.xpos[w.object_body, 2] - task.initial_object_z),
+            )
         (output / "last_run.json").write_text(json.dumps(result, indent=2))
-        with (output / "telemetry.csv").open("w", newline="") as f:
-            writer = csv.writer(f)
+        with (output / "telemetry.csv").open("w", newline="") as file:
+            writer = csv.writer(file)
             writer.writerow(
                 [
                     "time_s",
@@ -175,20 +146,20 @@ def main(args=None):
             )
             writer.writerows(rows)
         print(json.dumps(result, indent=2))
+        if run.require_success and not (task.finished and task.success):
+            raise RuntimeError(f"{task_cfg.name} did not succeed: {task.stage}: {task.reason}")
         return result
     finally:
         if viewer:
             viewer.close()
         w.close()
-        if not args.headless and not args.no_camera_window:
+        if not run.headless and run.camera_window:
             cv2.destroyAllWindows()
 
 
-def cli():
-    args = parse_args()
-    result = main(args)
-    if args.headless and args.task != "manual" and not (result["success"] and result["stage"] == "DONE"):
-        raise SystemExit(1)
+@hydra.main(version_base="1.3", config_path=str(CONFIG_DIR), config_name="config")
+def cli(config):
+    run_experiment(config)
 
 
 if __name__ == "__main__":

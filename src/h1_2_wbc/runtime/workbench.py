@@ -6,8 +6,8 @@ from h1_2_wbc.perception.wrist import WristVision
 
 
 class Workbench:
-    def __init__(self, environment=None):
-        self.env = environment if environment is not None else WorkbenchEnvironment()
+    def __init__(self, environment=None, config=None):
+        self.env = environment if environment is not None else WorkbenchEnvironment(config)
         self.controller = WorkbenchController(self.env)
         self.vision = WristVision(self.env)
         self.model, self.data, self.config = self.env.model, self.env.data, self.env.config
@@ -44,11 +44,13 @@ class Workbench:
         self.env.step_physics(self.controller.compute_torques())
 
     def render_camera(self, force=False):
-        if not force and self.data.time - self.env.last_camera < 1 / 20:
+        if not force and self.data.time - self.env.last_camera < 1 / self.env.settings.simulation.camera_hz:
             return self.last_rgb
         rgb, depth = self.env.capture_camera()
-        self.observation = self.vision.estimate_object(rgb, depth)
-        self.switch_observation = self.vision.estimate_switch(rgb, depth)
+        if self.env.settings.task.name == "grasp":
+            self.observation = self.vision.estimate_object(rgb, depth)
+        else:
+            self.switch_observation = self.vision.estimate_switch(rgb, depth)
         return rgb
 
     def hand_contacts(self):

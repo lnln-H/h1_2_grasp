@@ -8,7 +8,7 @@
 ```bash
 uv sync --python 3.12
 uv run python scripts/hand_grasp_editor.py
-uv run python scripts/hand_grasp_editor.py --hand left
+uv run python scripts/hand_grasp_editor.py hand=left
 ```
 
 GLFW 编辑器在 macOS 也使用普通 Python。左键拖动手掌平移，Shift+左键旋转；
@@ -37,7 +37,7 @@ GLFW 编辑器在 macOS 也使用普通 Python。左键拖动手掌平移，Shif
 空格记录当前状态，屈曲主动目标向内增加 0.1 rad 并裁剪到限位，拇指
 `thumb_1_joint` 目标保持不变。闭合 1.5 秒，两秒 smoothstep 上移 10 cm，再保持一秒。
 角度目标独立于电机 ctrl，PD Kp=10、Kd=0.05，受官方 **±10 N·m** 限幅。
-物理 500 Hz、GLFW 显示 50 Hz，字体适应显示器缩放。
+物理 500 Hz、PD 控制 50 Hz、GLFW 显示 50 Hz，字体适应显示器缩放。
 
 成功要求最终持续至少 0.5 秒满足：物块抬升 5 cm、相对跟随误差小于 3 cm、
 有手部承载接触且没有地面支撑。再次暂停恢复准备好的手、关节和物块，速度及时间
@@ -49,8 +49,8 @@ GLFW 编辑器在 macOS 也使用普通 Python。左键拖动手掌平移，Shif
 运行前及关闭窗口时自动保存；运行中保存准备好的姿态，不保存抬升瞬间。
 
 ```bash
-uv run python scripts/hand_grasp_editor.py --pose grasp_poses/my_ftp.json
-uv run python scripts/hand_grasp_editor.py --headless --grasp-test --load grasp_poses/my_ftp.json --pose /tmp/replay.json
+uv run python scripts/hand_grasp_editor.py pose=grasp_poses/my_ftp.json
+uv run python scripts/hand_grasp_editor.py headless=true grasp_test=true load=grasp_poses/my_ftp.json pose=/tmp/replay.json
 ```
 
 v3 格式记录 `model=unitree_h1_2_inspire_ftp`、side、米/弧度、wxyz 四元数、实际手根
@@ -59,6 +59,11 @@ v3 格式记录 `model=unitree_h1_2_inspire_ftp`、side、米/弧度、wxyz 四�
 
 ## 与整机实验的姿态格式
 
-独立手编辑器是唯一调姿入口，使用上述 v3 格式。Newton 实验保留相对物体的
+独立手编辑器是唯一调姿入口，使用上述 v3 格式。包内历史示教采用相对物体的
 `wrist_in_object/finger_targets` 格式，其中 wrist_body 指
-`right_palm_force_sensor`，不等同于腕关节 frame；不能直接加载编辑器的 v3 文件。
+`right_palm_force_sensor`，不等同于腕关节 frame。新整机实验默认通过 RGB-D 定位
+物块，不加载该历史示教，也不能直接加载编辑器的 v3 文件。
+
+启动选项、频率和控制参数使用 [Hydra 配置](../config/README.md)，可以通过
+`--cfg job --resolve` 查看。编辑器仍使用原生 MuJoCo 交互，整机 grasp/switch 环境
+统一使用 Newton 的 MuJoCo CPU 后端。

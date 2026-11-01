@@ -1,0 +1,22 @@
+name: grasp
+observe: [0.40, -0.25, 1.17]
+observe_delay: 3.0
+observe_timeout: 7.0
+pregrasp_height: 0.13
+pregrasp_seconds: 3.0
+approach_offset: 0.008
+approach_seconds: 4.0
+close_delta: 0.1
+close_seconds: 1.5
+test_lift_height: 0.035
+test_lift_seconds: 2.5
+min_test_lift: 0.01
+lift_height: 0.10
+lift_seconds: 2.0
+hold_seconds: 1.0
+hold_timeout: 6.0
+min_lift: 0.05
+lower_offset: 0.015
+lower_seconds: 4.0
+release_seconds: 3.0
+retreat_height: 0.15
