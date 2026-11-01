@@ -14,7 +14,7 @@ import warp as wp
 
 import newton.examples
 
-from robot_controller import RIGHT_ARM_JOINTS, RIGHT_HAND_TCP_OFFSET, MuJoCoRightArmIK, NewtonArmController
+from robot_controller import LEFT_ARM_JOINTS, RIGHT_ARM_JOINTS, RIGHT_HAND_TCP_OFFSET, MuJoCoRightArmIK, NewtonArmController
 from wall_switch_env import H12WallSwitchEnv, H12_MJCF_PATH, WallSwitchSceneConfig
 
 
@@ -25,7 +25,7 @@ class WallSwitchExperiment:
         self.config = WallSwitchSceneConfig()
         self.env = H12WallSwitchEnv(
             viewer,
-            RIGHT_ARM_JOINTS,
+            RIGHT_ARM_JOINTS + LEFT_ARM_JOINTS,
             config=self.config,
             enable_contacts=args.enable_contacts,
         )
@@ -38,6 +38,9 @@ class WallSwitchExperiment:
 
         self.ik = MuJoCoRightArmIK(H12_MJCF_PATH, self.config.robot_position)
         self.arm_controller = NewtonArmController(self.env.model, self.env.control, self.env.state_0)
+        self.left_controller = NewtonArmController(
+            self.env.model, self.env.control, self.env.state_0, joint_names=LEFT_ARM_JOINTS, kp=60.0, kd=18.0
+        )
         self.ee_body = self.env.find_body("right_wrist_yaw_link")
         self.tcp_offset_wp = wp.vec3(*RIGHT_HAND_TCP_OFFSET.astype(np.float32))
 
@@ -104,8 +107,14 @@ class WallSwitchExperiment:
             move_time = max(1.0e-6, 0.50 * self.hold_time)
             phase = min(self.target_elapsed / move_time, 1.0)
             self.arm_controller.update(phase, self.env.sim_dt)
+            self.left_controller.sync_state(self.env.state_0)
+            self.left_controller.update(0.0, self.env.sim_dt)
 
         self.env.step_physics()
+        # Newton 会在每个显示帧交换 state_0/state_1；控制器必须重新绑定
+        # 当前状态，否则第二帧开始会一直读取上一帧的关节状态，表现为
+        # 手臂不再向随机目标移动。
+        self.arm_controller.sync_state(self.env.state_0)
         if not self.completed:
             actual = self.env.tcp_position(self.ee_body, self.tcp_offset_wp)
             target = self.targets[self.current_target]["target"]
