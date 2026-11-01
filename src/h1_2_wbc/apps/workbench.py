@@ -47,9 +47,13 @@ def run_experiment(config):
             import pyglet
             import warp as wp
 
+            from .contact_visualization import solver_contact_display
+
             viewer = newton.viewer.ViewerGL(width=1360, height=980)
             viewer.renderer.set_title("H1-2 manipulation | Newton ViewerGL")
             viewer.set_model(w.env.newton_model)
+            viewer.show_contacts = run.show_contacts
+            contact_display = solver_contact_display(viewer, w.env.solver, config.simulation.contact_visualization)
             viewer.set_camera(wp.vec3(2.0, -2.0, 1.8))
             viewer.camera.look_at((0.25, -0.08, 1.0))
             w.env.apply_external_forces = viewer.apply_forces
@@ -124,6 +128,7 @@ def run_experiment(config):
                         )
                 viewer.begin_frame(float(w.data.time))
                 viewer.log_state(w.env.state_0)
+                contact_display.draw(w.env.state_0)
                 viewer.end_frame()
             if task.finished and run.stop_on_completion:
                 break

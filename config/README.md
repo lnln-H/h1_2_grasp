@@ -8,7 +8,7 @@
 | --- | --- |
 | `config.yaml` | 整机公共入口、组合默认组、运行时长/界面/输出 |
 | `switch.yaml` | 选择 switch 的实验入口 |
-| `simulation/mujoco.yaml` | Newton 原生 MuJoCo CPU 后端、物理/控制/渲染频率、碰撞参数、机器人 XML 路径、浮动基座和重力 |
+| `simulation/mujoco.yaml` | Newton 原生 MuJoCo CPU 后端、物理/控制/渲染频率、碰撞参数、CPU 接触标记尺寸、机器人 XML 路径、浮动基座和重力 |
 | `controller/pd.yaml` | PD、关节限速、初始左臂姿态、手型、IK 和末端朝向 |
 | `task/grasp.yaml` | 观察、接近、闭指、试抬、抬升、保持及成功判据 |
 | `task/switch.yaml` | ON/OFF 目标、双稳态机构、按压路径、阶段时长和视觉确认 |
@@ -37,8 +37,8 @@ uv run --extra newton --extra vision h1-workbench task=switch task.desired_on=fa
 uv run h1-build-scene task=switch
 uv run h1-workbench task=grasp simulation.robot.floating_base=false
 uv run h1-workbench task=switch --cfg job --resolve
-uv run h1-workbench task=grasp run.camera_window=true
-uv run python scripts/hand_grasp_editor.py hand=left
+uv run h1-workbench task=grasp run.camera_window=true run.show_contacts=true
+uv run python scripts/hand_grasp_editor.py hand=left show_contacts=true
 ```
 
 `task=switch` 自动选择 `scene/switch.yaml`；开关初始状态默认与目标相反。
@@ -48,3 +48,7 @@ Hydra 另存命令行覆盖记录。wheel 内含相同配置，安装后也可�
 
 图形窗口均使用 Newton ViewerGL；`run.camera_window=true` 将腕部 RGB-D 图像显示在
 ViewerGL 内。相机图像仍由 MuJoCo 离屏传感器生成，用于 RGB-D 任务感知。
+
+`run.show_contacts=true` 为整机 ViewerGL 启动时启用接触，手部工具使用
+`show_contacts=true`；也可在界面中切换。`simulation.contact_visualization` 的点半径、
+法向长度和力箭头缩放用于原生 MuJoCo CPU；MuJoCo-Warp 使用 ViewerGL 原生缩放。

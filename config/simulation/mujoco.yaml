@@ -14,6 +14,11 @@ ls_iterations: 50
 nconmax: 2048
 njmax: 4096
 contact_force_threshold: 0.01
+contact_visualization:
+  point_radius_m: 0.004
+  normal_length_m: 0.035
+  force_scale_m_per_n: 0.01
+  max_force_length_m: 0.15
 contact:
   condim: 4
   friction: [2.5, 0.01, 0.001]

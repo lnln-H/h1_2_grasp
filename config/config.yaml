@@ -11,6 +11,7 @@ run:
   seconds: 35.0
   realtime: true
   camera_window: false
+  show_contacts: false
   snapshot: false
   stop_on_completion: true
   require_success: false

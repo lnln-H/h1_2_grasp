@@ -19,6 +19,8 @@ uv run python -m experiments.newton_grasp
 uv run python -m experiments.newton_switch
 # 在 ViewerGL 中显示腕部相机图像
 uv run python -m experiments.newton_grasp run.camera_window=true
+# 启动时显示实际接触
+uv run python -m experiments.newton_grasp run.show_contacts=true
 ```
 
 两个整机环境均由 **Newton `SolverMuJoCo(use_mujoco_cpu=True)`** 推进物理，使用
@@ -27,6 +29,12 @@ MuJoCo 自身的碰撞求解。默认 **500 Hz 物理、50 Hz 控制、50 Hz 目
 空格暂停，R 重置任务，O/C 张手/闭手，中键拖动旋转视角，滚轮缩放。
 腕部 RGB-D 图像由 MuJoCo 离屏传感器生成，按需在 ViewerGL 内显示并用于任务感知。
 窗口渲染跟不上时，实际运行可能慢于实时；仿真内部的物理与控制步长不变。
+
+也可在 ViewerGL 左侧 **Visualization → Show Contacts** 中启用。原生 MuJoCo CPU
+后端显示黄色接触点、绿色法向和红色接触力；仅有几何接触而无约束力时不显示力箭头。
+`Contact Mode` 控制黄色点，它不区分粘着和滑动；各层可通过 ViewerGL 的选项单独开关。
+MuJoCo-Warp 使用 Newton 原生接触显示。接触显示支持两种数据接口，但当前工作台环境
+仍只实现 MuJoCo CPU 后端；本机无 CUDA，尚未进行 GPU 实机验证。
 
 所有入口使用 Hydra 的 `key=value` 覆盖配置，不再使用旧 argparse 参数：
 
@@ -97,6 +105,7 @@ path = robot_xml_path()
 ```bash
 uv run python scripts/hand_grasp_editor.py
 uv run python scripts/hand_grasp_editor.py hand=left
+uv run python scripts/hand_grasp_editor.py show_contacts=true
 uv run python scripts/hand_grasp_editor.py headless=true grasp_test=true pose=/tmp/ftp-right.json
 ```
 

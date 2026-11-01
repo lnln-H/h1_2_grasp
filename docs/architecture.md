@@ -46,6 +46,7 @@ experiments/                grasp/switch 入口及验收
 | `runtime/hand_editor.py` | 组合独立手环境、手指 IK、50 Hz PD 和抓取状态机。 |
 | `apps/workbench.py` | Hydra 配置、任务构造、ViewerGL 交互/无界面循环、结果和遥测；对应 `h1-workbench`。 |
 | `apps/hand_viewer.py` | 手部 ViewerGL、手掌/手指射线拾取、鼠标拖拽和 ImGui 调姿面板；显示状态从独立手 MuJoCo 状态同步。 |
+| `apps/contact_visualization.py` | 原生 MuJoCo CPU 接触点/力显示；MuJoCo-Warp 和其他 Newton 后端可使用 Newton Contacts 与力观测接口。 |
 | `apps/display.py` | 腕部 RGB-D 识别结果叠加。 |
 
 各子包的 `__init__.py` 仅声明 Python 包，无隐藏初始化。
@@ -80,6 +81,16 @@ Newton 导入后可能改变名称和内部顺序。环境按源关节名建立�
 显示模型；拖拽拾取用 MuJoCo 射线查询，指节调整仍走耦合 IK。腕部 RGB-D 是任务
 感知输入，由 MuJoCo 离屏传感器生成；可选图像窗口由 ViewerGL 显示。两个 OpenGL
 上下文在采集和显示时显式切换。
+
+接触可视化读取求解器真正使用的接触：MuJoCo CPU 直接读取 `MjData.contact` 和
+`mj_contactForce`，按 ViewerGL 的 Show Contacts/Normal/Contact Mode/Force 开关
+绘制；黄色点不表示接触模式分类。Newton 1.7 的 CPU `update_contacts()` 不支持接触
+导出，因此不依赖它，也不运行另一套碰撞检测。MuJoCo-Warp 使用设备上的 Newton
+`Contacts` 与 ViewerGL 原生 `log_contacts()`，支持传入力观测。`solver_contact_display()`
+按 MuJoCo CPU / MuJoCo-Warp 自动选择数据来源；已有 Newton `Contacts` 和新版力观测
+的调用方可通过 `contacts=`、`observables=` 传入同一组缓冲。未提供力观测时，Newton
+1.7 的 MuJoCo-Warp 导出使用其兼容接口填充接触力。当前整机环境仍限于 MuJoCo CPU；
+Warp 接口已在 CPU 上运行验证，尚未在 CUDA 设备上实测。
 
 XML 保留碰撞掩码：默认机器人内部不碰撞，任务物体仍能与手、桌面、地面或开关
 接触。不能对整个导入场景关闭 self collisions，否则物块与桌面也可能被过滤。

@@ -14,6 +14,7 @@ import numpy as np
 import pyglet
 import warp as wp
 
+from h1_2_wbc.apps.contact_visualization import MuJoCoContactDisplay
 from h1_2_wbc.envs.render_geometry import show_scene_geometry
 from h1_2_wbc.paths import ASSET_DIR
 from h1_2_wbc.transforms import quat_rpy, rpy_quat
@@ -58,6 +59,10 @@ class HandViewer(newton.viewer.ViewerGL):
         super().__init__(width=1360, height=980, paused=not editor.simulating)
         self.renderer.set_title(f"H1-2 {editor.side} hand | Newton ViewerGL")
         self.set_model(self.render_model)
+        self.show_contacts = editor.settings.show_contacts
+        self.contact_display = MuJoCoContactDisplay(
+            self, editor.model, editor.data, editor.settings.simulation.contact_visualization
+        )
         self.set_camera(wp.vec3(0.42, -0.42, 0.35))
         self.camera.look_at((0.0, 0.0, 0.07))
         self.picking_enabled = False
@@ -256,6 +261,7 @@ class HandViewer(newton.viewer.ViewerGL):
                 self._sync_render_state()
                 self.begin_frame(float(self.editor.data.time))
                 self.log_state(self.render_state)
+                self.contact_display.draw()
                 self.end_frame()
                 count += 1
                 time.sleep(max(0.0, self.frame_dt - (time.monotonic() - start)))

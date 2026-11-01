@@ -16,6 +16,12 @@ uv run python scripts/hand_grasp_editor.py hand=left
 中键拖动旋转相机，Shift+中键平移，滚轮缩放；左侧面板的 Example Options 中提供
 手掌位姿、六个主动关节滑块以及保存、加载和张闭手按钮。空格或 Pause 控制仿真。
 
+在 ViewerGL 的 **Visualization → Show Contacts** 打开接触显示，也可在启动时设置
+`show_contacts=true`。黄色点表示 MuJoCo 接触位置，绿色箭头表示法向，红色箭头
+表示作用在第一个碰撞几何上的接触力；无有效约束力时没有红色箭头。`Contact Mode`
+只控制黄色点，不对粘着或滑动分类。暂停调姿时显示当前前向计算的接触，运行时
+显示物理模拟的接触。
+
 ## 主动关节与 mimic
 
 每手 12 个物理关节、6 个主动通道，前缀为 `left_` 或 `right_`：

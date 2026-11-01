@@ -9,6 +9,7 @@ pose: null
 load: null
 headless: false
 grasp_test: false
+show_contacts: false
 frames: null
 headless_frames: 100
 grasp_frames: 250
