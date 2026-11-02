@@ -211,7 +211,8 @@ class WorkbenchViewer:
             env.render_camera()
         viewer.renderer.window.switch_to()
         if self.config.camera_window and env.last_rgb is not None:
-            image = camera_overlay(env, self.get_task().stage, viewer.is_paused())
+            task, _ = self.get_task()
+            image = camera_overlay(env, task.stage, viewer.is_paused())
             viewer.log_image(self._camera_image_name, cv2.cvtColor(image, cv2.COLOR_BGR2RGB))
             # This texture is rendered by our fixed lower-right overlay rather
             # than ImageLogger's separate movable image window.
