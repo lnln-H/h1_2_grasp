@@ -43,6 +43,7 @@ class WorkbenchSimulation:
         self.episodes = []
         self.episode_start_wall = None
         self.pause_until = 0.0
+        self.hold_final = False
 
     def __enter__(self):
         from h1_2_wbc.envs.workbench import WorkbenchEnvironment
@@ -76,6 +77,7 @@ class WorkbenchSimulation:
 
     def make_episode(self):
         """Start the next trial from a fresh reset; its clock restarts at zero."""
+        self.hold_final = False
         self.episode += 1
         self.episode_start_wall = time.monotonic()
         self.pause_until = self.episode_start_wall + float(self.config.run.episode_pause)
@@ -105,13 +107,18 @@ class WorkbenchSimulation:
         )
 
     def _finish_trial(self, *, timed_out):
-        """Close out one trial and start the next; return False when the run is done."""
+        """Close out one trial, advancing only when another trial is configured."""
         self._record_trial_final()
         self._conclude_episode(timed_out=timed_out)
+        if self.episode < self.config.run.episodes:
+            self.make_episode()
+            self._start_trial_recording()
+            return True
         if self._run_finished():
             return False
-        self.make_episode()
-        self._start_trial_recording()
+        # Keep the final scene exactly as it completed. The viewer remains
+        # responsive, but physics does not advance until the user presses R.
+        self.hold_final = True
         return True
 
     def _record_trial_final(self):
@@ -133,6 +140,14 @@ class WorkbenchSimulation:
         Restarting keeps the trial number, so a flaky trial can be watched
         again without consuming a slot in run.episodes.
         """
+        if self.hold_final:
+            self.hold_final = False
+            if self.episodes and self.episodes[-1].get("episode") == self.episode:
+                self.episodes.pop()
+            self.make_task()
+            self.pause_until = 0.0
+            self._start_trial_recording()
+            return
         over, _ = self._trial_over()
         if over or self.episode >= self.config.run.episodes:
             self.make_episode()
@@ -151,8 +166,8 @@ class WorkbenchSimulation:
         """Advance the task and physics by one control step, then log it."""
         if not self.task.finished:
             self._update_sensors()
-        # Keep calling the task after DONE/FAILED so long-running interactive
-        # sessions can maintain grasps and update their controller state.
+        # The final completed scene is frozen by simulate(); active trials are
+        # the only ones that reach this controller/physics update.
         action = self.task.act(self.state)
         _, _, _, _, info = self.env.step(action)
         self.state = WorkbenchState(**info["state"])
@@ -200,7 +215,7 @@ class WorkbenchSimulation:
             self._advance()
             self._capture_frame()
         self.viewer.render()
-        if self.viewer.interactive and self.config.run.realtime and not paused:
+        if self.viewer.interactive and self.config.run.realtime:
             delay = self.env.control_dt - (time.monotonic() - tick_wall)
             if delay > 0:
                 time.sleep(delay)
@@ -234,6 +249,9 @@ class WorkbenchSimulation:
             self.recorder = WorkbenchRecorder(self.config, self.env, self.output)
             self.recorder.start_episode(self.episode, self.task.stage)
         while self.viewer.is_running():
+            if self.hold_final:
+                self._render_tick(paused=True)
+                continue
             over, timed_out = self._trial_over()
             if over:
                 if not self._finish_trial(timed_out=timed_out):
@@ -243,11 +261,7 @@ class WorkbenchSimulation:
         return self._finalize()
 
     def _run_finished(self):
-        """Report whether ending the current trial ends the whole run.
-
-        An interactive window may stay open after the last trial, but only that
-        trial can be kept: finished trials are always replaced by a new reset.
-        """
+        """Report whether to close instead of freezing the final trial."""
         if self.episode < self.config.run.episodes:
             return False
         return self.config.run.stop_on_completion or not (self.viewer.interactive and self.config.run.keep_window_open)
