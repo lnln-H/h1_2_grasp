@@ -45,7 +45,7 @@ uv run python scripts/hand_grasp_editor.py hand=left
 
 空格记录当前状态，屈曲主动目标向内增加 0.1 rad 并裁剪到限位，拇指
 `thumb_1_joint` 目标保持不变。屈曲目标在 1.5 秒内线性闭合，两秒 smoothstep 上移 10 cm，再保持一秒。
-独立手与整机的手部 PD 增益共用 `controller/pd.yaml` 的 `controller.hand` 配置，默认 Kp=10、Kd=0.2；
+独立手与整机的手部 PD 增益共用 `controller/pd.yaml` 的 `controller.hand` 配置，默认 Kp=180、Kd=28；
 独立手模型的电机受官方 **±10 N·m** 限幅，整机右手使用配置的 ±15 N·m。
 目标更新 50 Hz，PD 力矩每个 500 Hz 物理子步重新计算；ViewerGL 目标显示频率为 50 Hz。
 
@@ -104,8 +104,9 @@ uv run python -m experiments.newton_grasp task.grasp_pose="$(pwd)/grasp_poses/my
 腕部朝向收敛不到 `task.orientation_tolerance_deg` 而停滞并超时失败。
 静态可达并不保证运动轨迹无碰撞或抓取成功。当前
 整机任务只控制右手；左手 v3 文件不能用于此入口。接近和下降时，整机将各屈曲关节
-伸展至关节下限，拇指 yaw 保持编辑器保存的角度；到位后，屈曲关节从张开位置线性运动至
-文件中的 `finger_targets.closed`。编辑器保存该目标时在调整的手型上增加 `task.close_delta`。
+伸展至关节下限，拇指 yaw 使用文件中的张开目标；到位后，所有手指关节从张开位置线性运动至
+文件中的 `finger_targets.closed`。保持阶段继续使用闭合的拇指 yaw，并对屈曲关节施加小幅预紧。
+编辑器保存闭合目标时在调整的手型上增加 `task.close_delta`。
 能读取姿态不保证物理抓取成功，仍需用仿真检查。
 
 已有同尺寸但缺少 `wrist_in_object` 或 `finger_targets` 的旧 v3 文件，可以先在更新后的

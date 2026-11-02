@@ -70,8 +70,20 @@ uv run python scripts/hand_grasp_editor.py hand=left show_contacts=true
 每次运行保存完整解析配置、生成场景、结果和遥测；
 Hydra 另存命令行覆盖记录。wheel 内含相同配置，安装后也可以覆盖。
 
+`run.keep_window_open=true` 只对交互 Viewer 生效：任务成功、失败或超过 `run.seconds` 后
+都继续推进物理并保持窗口，直到用户手动关闭。headless 验收仍由 `stop_on_completion`
+和运行时限决定何时退出。
+
 图形窗口均使用 Newton ViewerGL；`run.camera_window=true` 将腕部 RGB-D 图像显示在
 ViewerGL 内。相机图像仍由 MuJoCo 离屏传感器生成，用于 RGB-D 任务感知。
+
+RGB-D 感知使用眼在手上的标定链路：右腕关节前向运动学乘以
+`perception.hand_eye` 固定外参，再将 RGB-D 点云转换到世界坐标。运行时不会读取
+MuJoCo 相机全局位姿或物块全局位姿来生成抓取目标。重新验证仿真手眼外参可运行：
+
+```bash
+uv run python -m experiments.calibrate_hand_eye run.headless=true
+```
 
 `run.show_contacts=true` 为整机 ViewerGL 启动时启用接触，手部工具使用
 `show_contacts=true`；也可在界面中切换。`simulation.contact_visualization` 的点半径、

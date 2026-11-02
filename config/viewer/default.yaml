@@ -10,6 +10,8 @@ camera_position: ${scene.viewer_camera_position}
 camera_lookat: ${scene.viewer_camera_lookat}
 render_hz: ${simulation.render_hz}
 camera_window: ${run.camera_window}
+camera_overlay_width: 360
+camera_overlay_margin: 16
 show_contacts: ${run.show_contacts}
 keys:
   reset: R

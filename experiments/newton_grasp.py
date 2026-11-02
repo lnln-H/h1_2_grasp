@@ -80,8 +80,10 @@ class GraspTask:
         self.motion.update(state)
         motion = self.motion
         self.state = state
-        self.initial_object_position = state.object_position.copy()
-        self.initial_object_z = float(state.object_position[2])
+        # Simulator object pose is retained only for post-run scoring.  The
+        # default controller path never reads it for localization or motion.
+        self.evaluation_initial_object_position = state.object_position.copy()
+        self.evaluation_initial_object_z = float(state.object_position[2])
         self.stage = "OBSERVE"
         self.start = state.time
         self.position = None
@@ -120,9 +122,6 @@ class GraspTask:
                 for i in motion.hand
             }
             self.closed_fingers = dict(pose.closed_fingers)
-            for name in self.approach_fingers:
-                if "thumb_1_joint" in name:
-                    self.closed_fingers[name] = self.approach_fingers[name]
             self.grasp, self.grasp_rotation, self.symmetry_angle = self._choose_grasp(state, pose)
             self.above_object = self.grasp + np.array([0.0, 0.0, self.cfg.safe_transit_clearance])
             # SAFE_LIFT previously retargeted the very same point as
@@ -168,9 +167,12 @@ class GraspTask:
             except (OSError, ValueError, KeyError, TypeError):
                 continue
         candidate = latest_migrated_pose(source, compatible)
-        if candidate is None:
-            raise FileNotFoundError("No compatible right-hand editor pose found; save one with scripts/hand_grasp_editor.py or set task.grasp_pose explicitly")
-        return candidate
+        if candidate is not None:
+            return candidate
+        # A fresh checkout has no user-created grasp_poses/ directory. Keep
+        # the default command runnable by falling back to the validated pose
+        # shipped with the package; an editor pose still takes precedence.
+        return asset_path("grasp_poses/right_ftp_table_grasp.json")
 
     def _candidate_grasps(self, state, pose):
         """Grasp poses made interchangeable by the object's 180 deg symmetry."""
@@ -268,7 +270,7 @@ class GraspTask:
                     self.transition("TEST_LIFT")
             elif self.stage == "TEST_LIFT" and elapsed > cfg.test_lift_seconds:
                 # Ground truth is evaluator-only, never fed into grasp planning.
-                if state.object_position[2] < self.initial_object_z + cfg.min_test_lift:
+                if state.object_position[2] < self.evaluation_initial_object_z + cfg.min_test_lift:
                     self.fail("Object did not follow during test lift")
                 else:
                     w.move(self.position + [0, 0, cfg.lift_height])
@@ -276,7 +278,10 @@ class GraspTask:
             elif self.stage == "LIFT" and elapsed > cfg.lift_seconds:
                 self.transition("HOLD")
             elif self.stage == "HOLD":
-                if state.object_position[2] > self.initial_object_z + cfg.min_lift and state.opposing_contacts:
+                if (
+                    state.object_position[2] > self.evaluation_initial_object_z + cfg.min_lift
+                    and state.opposing_contacts
+                ):
                     self.hold_time += 1.0 / self.config.simulation.control_hz
                 else:
                     self.hold_time = 0
@@ -446,7 +451,7 @@ class GraspTask:
                 self.fail("No stable opposing thumb/finger contacts after closing")
         elif self.stage == "TEST_LIFT":
             self._ramp_move_saved(self.grasp, self.test_lift, elapsed, cfg.test_lift_seconds)
-            height_ok = state.object_position[2] >= self.initial_object_z + cfg.min_test_lift
+            height_ok = state.object_position[2] >= self.evaluation_initial_object_z + cfg.min_test_lift
             stable = height_ok and self._stable_grasp_contacts()
             self.test_lift_frames = self.test_lift_frames + 1 if stable else 0
             required = max(1, round(cfg.test_lift_confirm_seconds * self.config.simulation.control_hz))
@@ -460,13 +465,16 @@ class GraspTask:
             self._ramp_move_saved(self.test_lift, self.lift, elapsed, cfg.lift_seconds)
             phase = np.clip(elapsed / cfg.lift_seconds, 0.0, 1.0)
             expected_lift = cfg.test_lift_height + phase * (cfg.lift_height - cfg.test_lift_height)
-            actual_lift = state.object_position[2] - self.initial_object_z
+            actual_lift = state.object_position[2] - self.evaluation_initial_object_z
             if actual_lift < 0.6 * expected_lift or not self._stable_grasp_contacts():
                 self._recover_grip()
             if elapsed >= cfg.lift_seconds:
                 self.transition("HOLD")
         elif self.stage == "HOLD":
-            if state.object_position[2] > self.initial_object_z + cfg.min_lift and self._stable_grasp_contacts():
+            if (
+                state.object_position[2] > self.evaluation_initial_object_z + cfg.min_lift
+                and self._stable_grasp_contacts()
+            ):
                 self.hold_time += 1.0 / self.config.simulation.control_hz
             else:
                 self.hold_time = 0.0
@@ -477,7 +485,7 @@ class GraspTask:
             elif elapsed > cfg.hold_timeout:
                 self.fail("Could not sustain the configured lift and opposing contacts")
         elif self.stage == "DONE":
-            lift = state.object_position[2] - self.initial_object_z
+            lift = state.object_position[2] - self.evaluation_initial_object_z
             if lift < cfg.maintenance_lift or not self._stable_grasp_contacts():
                 self._recover_grip()
 
@@ -489,9 +497,9 @@ class GraspTask:
     def result_details(self, state):
         """Report grasp-specific metrics without coupling the runner to this task."""
         return {
-            "initial_object_position": self.initial_object_position.tolist(),
+            "initial_object_position": self.evaluation_initial_object_position.tolist(),
             "object_position": state.object_position.tolist(),
-            "lift_height_m": float(state.object_position[2] - self.initial_object_z),
+            "lift_height_m": float(state.object_position[2] - self.evaluation_initial_object_z),
             "grasp_pose": str(self.pose_path) if self.pose_path else None,
             "object_z_symmetry_degrees": self.symmetry_angle if self.saved_pose is not None else None,
         }

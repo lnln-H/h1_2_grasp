@@ -40,6 +40,15 @@ def run():
     urdf = ET.parse(source).getroot()
     model = load_robot()
     assert (model.nq, model.nv, model.nu, model.neq) == (58, 57, 39, 12)
+    assert model.ncam == 1
+    camera = model.camera("wrist_camera")
+    assert model.body(camera.bodyid[0]).name == "wrist_camera_body"
+    np.testing.assert_allclose(camera.pos, [0.018, 0.025, 0])
+    for side in ("left", "right"):
+        assert model.body(f"{side}_camera_support").id >= 0
+        support = model.geom(f"{side}_camera_support_visual").id
+        assert model.geom_contype[support] == 0
+        assert model.geom_conaffinity[support] == 0
     root = model.joint("floating_base_joint").id
     assert model.jnt_type[root] == mujoco.mjtJoint.mjJNT_FREE
     links = urdf.findall("link")

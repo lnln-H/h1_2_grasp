@@ -1,4 +1,4 @@
-hand: {kp: 10.0, kd: 0.2, speed: 0.40, effort_limit: 15.0}
+hand: {kp: 180.0, kd: 28.0, speed: 0.40, effort_limit: 15.0}
 wrist: {kp: 14.0, kd: 1.0}
 arm: {kp: 35.0, kd: 2.5}
 body: {kp: 55.0, kd: 4.0}

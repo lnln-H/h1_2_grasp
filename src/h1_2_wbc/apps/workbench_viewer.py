@@ -55,8 +55,15 @@ class WorkbenchViewer:
         self.episode_count = int(config.run.episodes)
         self.task_name = config.task.name
         self.get_task, self.on_reset, self.on_hand = get_task, on_reset, on_hand
-        if self.config.render_hz <= 0 or self.config.width <= 0 or self.config.height <= 0:
-            raise ValueError("Viewer dimensions and render_hz must be positive")
+        if (
+            self.config.render_hz <= 0
+            or self.config.width <= 0
+            or self.config.height <= 0
+            or self.config.camera_overlay_width <= 0
+            or self.config.camera_overlay_margin < 0
+        ):
+            raise ValueError("Viewer dimensions, render_hz, and camera overlay settings are invalid")
+        self._camera_image_name = "Wrist camera"
         self._actions = deque()
         self._last_frame = -1.0
         self._step_cached = None
@@ -85,6 +92,7 @@ class WorkbenchViewer:
             viewer.renderer.register_key_press(self._on_key)
             viewer.set_reset_callback(lambda: self._actions.append("reset"))
             viewer.register_ui_callback(self._draw_controls)
+            viewer.register_ui_callback(self._draw_camera_overlay, position="free")
         except Exception:
             self.close()
             raise
@@ -116,6 +124,50 @@ class WorkbenchViewer:
             self._actions.append("close_hand")
         if task.finished:
             imgui.text_wrapped(task.reason or ("Task succeeded" if task.success else "Task failed"))
+
+    def _draw_camera_overlay(self, imgui):
+        """Pin the wrist-camera texture to the lower-right of the main viewport."""
+        if not self.config.camera_window or self.environment.last_rgb is None:
+            return
+        logger = self.viewer._image_logger
+        name = self.viewer._qualify(self._camera_image_name)
+        texture = logger.get_texture(name)
+        if texture is None:
+            return
+        texture_id, texture_width, texture_height = texture
+        scale = self.viewer.gui.ui.dpi_scale
+        width = float(self.config.camera_overlay_width) * scale
+        height = width * texture_height / texture_width
+        margin = float(self.config.camera_overlay_margin) * scale
+        padding = 5.0 * scale
+        viewport = imgui.get_main_viewport()
+        pos = imgui.ImVec2(
+            viewport.work_pos.x + viewport.work_size.x - margin,
+            viewport.work_pos.y + viewport.work_size.y - margin,
+        )
+        imgui.set_next_window_pos(pos, pivot=imgui.ImVec2(1.0, 1.0))
+        imgui.set_next_window_size(imgui.ImVec2(width + 2 * padding, height + 2 * padding))
+        imgui.set_next_window_bg_alpha(0.82)
+        flags = (
+            imgui.WindowFlags_.no_decoration.value
+            | imgui.WindowFlags_.no_resize.value
+            | imgui.WindowFlags_.no_saved_settings.value
+            | imgui.WindowFlags_.no_focus_on_appearing.value
+            | imgui.WindowFlags_.no_nav.value
+            | imgui.WindowFlags_.no_move.value
+        )
+        imgui.push_style_var(imgui.StyleVar_.window_padding, imgui.ImVec2(padding, padding))
+        try:
+            if imgui.begin("##wrist_camera_overlay", flags=flags):
+                imgui.image(
+                    imgui.ImTextureRef(texture_id),
+                    imgui.ImVec2(width, height),
+                    uv0=imgui.ImVec2(0.0, 0.0),
+                    uv1=imgui.ImVec2(1.0, 1.0),
+                )
+            imgui.end()
+        finally:
+            imgui.pop_style_var()
 
     def process_actions(self):
         while self._actions:
@@ -160,7 +212,10 @@ class WorkbenchViewer:
         viewer.renderer.window.switch_to()
         if self.config.camera_window and env.last_rgb is not None:
             image = camera_overlay(env, self.get_task().stage, viewer.is_paused())
-            viewer.log_image("Wrist RGB-D", cv2.cvtColor(image, cv2.COLOR_BGR2RGB))
+            viewer.log_image(self._camera_image_name, cv2.cvtColor(image, cv2.COLOR_BGR2RGB))
+            # This texture is rendered by our fixed lower-right overlay rather
+            # than ImageLogger's separate movable image window.
+            viewer._image_logger._selected = None
         viewer.begin_frame(float(env.data.time))
         viewer.log_state(env.state_0)
         self.contact_display.draw(env.state_0)

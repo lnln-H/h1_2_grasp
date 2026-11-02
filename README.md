@@ -18,12 +18,37 @@ uv run h1-workbench task=switch task.desired_on=false run.headless=true run.rend
 
 # Newton ViewerGL 窗口（macOS、Linux、Windows 均使用普通 Python）
 uv run python -m experiments.newton_grasp
+uv run python -m experiments.calibrate_hand_eye run.headless=true
 uv run python -m experiments.newton_switch
 # 在 ViewerGL 中显示腕部相机图像
-uv run python -m experiments.newton_grasp run.camera_window=true
+uv run python -m experiments.newton_grasp
 # 启动时显示实际接触
 uv run python -m experiments.newton_grasp run.show_contacts=true
 ```
+
+如果使用已有 Conda 环境，必须用将要运行程序的同一个 Python 安装项目；不同
+虚拟环境的包互不共享。推荐 editable 安装，这样修改 `src/` 后立即生效：
+
+```bash
+cd /home/lnln/sim/newton_h1_2_scene
+/home/lnln/miniconda3/envs/Newton/bin/python -m pip install -e '.[newton,vision]'
+
+# 可以使用模块入口，也可以直接执行实验脚本
+/home/lnln/miniconda3/envs/Newton/bin/python -m experiments.newton_grasp
+/home/lnln/miniconda3/envs/Newton/bin/python experiments/newton_grasp.py
+```
+
+抓取任务默认在已验证的桌面可抓取区域内随机初始化物块 XY 位置。每次正常启动都会
+重新采样；指定 `run.seed=2` 可复现实验。采样范围由
+[config/task/grasp.yaml](config/task/grasp.yaml) 的 `object_xy_region` 控制；设置
+`task.randomize_object=false` 可恢复 XML 固定位置。随机化只发生在 reset，抓取过程中
+物块始终是受重力和接触作用的动态刚体。默认在中心 `[0.115,-0.30] m`、半径
+`[0.04,0.06] m` 的椭圆内按面积均匀采样。
+整张物理桌面超过单只固定右臂的可达范围。
+
+若出现 `ModuleNotFoundError`，先用同一个解释器执行
+`python -m pip show h1-2-wbc hydra-core gymnasium`，不要使用另一个环境的裸
+`pip`。无窗口服务器应追加 `run.headless=true`。
 
 两个整机环境均由 **Newton `SolverMuJoCo(use_mujoco_cpu=True)`** 推进物理，使用
 MuJoCo 自身的碰撞求解。默认 **500 Hz 物理、50 Hz 控制、50 Hz 目标显示频率**；PD 每
@@ -145,14 +170,14 @@ src/h1_2_wbc/assets/
     left_hand.xml           # 六主动关节、六从动关节及 mimic
     right_hand.xml
     defaults.xml            # 共享关节、接触参数
-    meshes/                 # 88 个官方网格
+    meshes/                 # 88 个官方网格和左右腕部 D345I 支架
     source.json             # 固定官方提交及校验值
   scenes/
     common.xml              # 地面、灯光、材质和显示
     grasp_object.xml        # 整机和独立手共用的物块定义
     grasp.xml               # 桌子、7.5×16×7 cm / 0.1 kg 动态物块
     switch.xml              # 墙面、开关面板和活动摇臂
-    hand_sensors.xml        # 相机和工具点的挂载位置
+    hand_sensors.xml        # 工具点和指尖 site 的挂载位置
   hand_grasp/               # 独立左右手调姿场景
 ```
 
@@ -196,14 +221,15 @@ uv run python scripts/hand_grasp_editor.py headless=true grasp_test=true pose=/t
 ```
 
 拖动手掌/手指或使用滑块；S 保存相对于物块的手和腕部位姿，L 加载，空格开始 PD 闭指、抬升和保持；再次暂停
-恢复准备好的位姿。右手新姿态可通过 `task.grasp_pose` 传给整机抓取。拇指 yaw 保持，屈曲目标从当前角度向内增加 0.1 rad。
+恢复准备好的位姿。右手新姿态可通过 `task.grasp_pose` 传给整机抓取。独立手测试保持当前拇指 yaw，屈曲目标从当前角度向内增加 0.1 rad。
 调姿窗口使用 Newton ViewerGL，独立手物理仍由原生 MuJoCo 推进；它与整机实验共用
 手模型、物块定义和碰撞配置；两者的电机力矩限制与控制方式不同。
 [交互与姿态格式](docs/hand_grasp.md)。旧尺寸物块的 FTP v3 姿态会自动迁移到新文件，原文件保留；请重新检查接触。
 
 ## 当前验证结果
 
-默认整机抓取读取右手编辑器保存的相对抓姿和仿真物块位姿。物块在机器人右侧的矩形区域内
+默认整机抓取优先读取右手编辑器保存的相对抓姿和仿真物块位姿；没有兼容的编辑器姿态时，
+自动使用仓库内置的右手抓姿，因此默认启动命令可以直接运行。物块在机器人右侧的矩形区域内
 均匀随机初始化，`task.object_xy_region` 用 `shape: rectangle`、`center` 和 `half_extents`
 描述该区域，默认 `center: [0.115, -0.29]`、`half_extents: [0.10, 0.09]`，即
 x 落在 0.015–0.215 m、y 落在 -0.38–-0.20 m。桌面本身为 x [-0.05, 0.95]、y 半宽 0.4 m，
@@ -216,15 +242,16 @@ x 落在 0.015–0.215 m、y 落在 -0.38–-0.20 m。桌面本身为 x [-0.05, 
 约 70–105°，用完整旋转矩阵比较区分明确；`task.symmetry_angle_deg`（默认 180°）只是
 给出候选的生成角度，另一个为它加 180°，不决定最终选哪个。
 
-需要先在编辑器保存兼容当前物块的右手抓姿，或通过 `task.grasp_pose` 指定文件。
+也可以在编辑器保存兼容当前物块的右手抓姿，或通过 `task.grasp_pose` 指定文件。
 通过 `run.seed=1` 可复现，`task.randomize_object=false` 可使用 XML 固定位置。
 手指闭合及末端升降采用线性插值；闭合后通过接触与持续抬升判断成功。图形模式默认
 在最后一次试验结束或超时后继续保留窗口，直到关闭；可设置 `run.keep_window_open=false`。
 已完成的试验会按顺序自动重置进入下一次，窗口不会停在某个完成的试验上。
 保存抓姿的抓取路径使用仿真真值，不代表视觉定位抓取；开关任务仍需独立验证。
-接近时手指伸开、拇指 yaw 保持保存的角度，到位后再向保存的闭合目标运动。
+接近时手指伸开、拇指 yaw 使用保存的张开角度，到位后所有手指（包括拇指 yaw）再向保存的闭合目标运动。
+保持阶段维持闭合的拇指 yaw，并在抬升不足或接触减弱时逐步增加屈曲预紧，避免物体缓慢滑落。
 当前编辑器抓姿可以完成抓取：在上述区域和朝向范围内连续试验的成功率约 0.8–1.0，
-单次试验通常 19 s 左右。区域边缘（如 `x≈0.06, y≈-0.33`）仍会失败，此时腕部朝向最少
+区域边缘（如 `x≈0.06, y≈-0.33`）仍会失败，此时腕部朝向最少
 只能收敛到约 31–36°，达不到 `task.orientation_tolerance_deg` 的 30°，会在
 `ABOVE_OBJECT` 阶段空等到 `task.motion_timeout` 后明确报告失败。
 两段式传输只在 `SAFE_LIFT` 用较粗的 `task.transit_tolerance` 和

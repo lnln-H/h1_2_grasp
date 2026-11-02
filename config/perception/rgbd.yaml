@@ -1,3 +1,20 @@
+# Calibrated pinhole intrinsics for the 640x480 wrist RGB-D stream.
+camera:
+  width: 640
+  height: 480
+  fx: 432.97146126514167
+  fy: 432.97146126514167
+  cx: 319.5
+  cy: 239.5
+
+# Eye-in-hand result: right_wrist_yaw_link -> wrist_camera optical frame.
+# This fixed transform is applied to robot FK; perception never reads the
+# simulator camera's world pose.
+hand_eye:
+  reference_body: right_wrist_yaw_link
+  translation: [0.04765155311594792, 0.04745951111044418, 0.04847621044520499]
+  quaternion_wxyz: [-0.4614288356143554, -0.17156131792801177, 0.35995500966990435, 0.792516583339379]
+
 # Appearance/geometric priors of the RGB-D baseline; no target world pose.
 switch:
   hsv_lower: [98, 110, 45]
@@ -29,4 +46,11 @@ object:
   min_value: 70
   depth_range: [0.025, 1.2]
   min_pixels: 35
-  percentiles: [3, 97]
+  surface_percentiles: [3, 97]
+  # Physical cuboid calibration, expressed in the object's fixed yaw frame.
+  # The two visible faces are selected from RGB-D surfaces, not simulator pose.
+  yaw_rad: 2.481457148537619
+  half_extents: [0.0375, 0.08, 0.035]
+  # At the unchanged initial grasp posture these are the two faces seen by the
+  # calibrated wrist camera in the object's yaw-frame X/Y axes.
+  visible_faces_xy: [max, min]
