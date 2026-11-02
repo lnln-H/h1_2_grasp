@@ -23,14 +23,14 @@
 Hydra。场景生成器只装配 XML、挂载相机和应用配置，不在 Python 中创建桌子、物块
 或开关。相对资产路径相对于包内 assets；输出路径相对于工作目录，绝对路径也可用。
 
-默认物理 500 Hz、控制 50 Hz、界面 50 Hz，相机采样上限 20 Hz。每次 PD 输出保持
-10 个物理步。整机的身体、手臂、手腕和手部 PD 增益从 `controller/pd.yaml` 读取，
+默认物理 500 Hz、控制 50 Hz、界面 50 Hz，相机采样上限 20 Hz。任务每 20 ms 更新
+关节目标，PD 力矩每个 2 ms 物理子步重新计算。整机的身体、手臂、手腕和手部 PD 增益从 `controller/pd.yaml` 读取，
 每次环境步进固定使用这些增益；动作只包含身体和手部关节目标位置。修改频率时，物理频率必须是控制频率的整数倍。
 
 `simulation.robot.floating_base=false` 为默认值，在生成场景中移除骨盆 freejoint；
 设为 `true` 可启用浮动基座。不修改官方源模型，也不影响物块的自由关节。
 `simulation.gravity=[0.0,0.0,-9.81]` 同时应用于 grasp、switch 和独立手编辑器；
-所有刚体的重力补偿关闭。基座开关用于整机环境，独立手工具仍通过 mocap/weld
+所有刚体的 `gravcomp` 为零；整机默认对双臂电机添加重力前馈。基座开关用于整机环境，独立手工具仍通过 mocap/weld
 控制腕部轨迹，并在重力下模拟手指和物块。当前没有站立平衡控制器。
 
 ```bash
@@ -46,7 +46,9 @@ uv run python scripts/hand_grasp_editor.py hand=left show_contacts=true
 `task=switch` 自动选择 `scene/switch.yaml`；各任务的 `initial_site` 和 `initial_rotation`
 配置控制器的初始观测姿态。开关初始状态默认与目标相反。
 显式设置 `task.initial_angle` 可覆盖该规则；任务入口将计算出的初始角写入场景配置，环境只读取场景物理参数。`run.require_success=true` 会在任务未完成
-或失败时返回非零退出状态。每次运行保存完整解析配置、生成场景、结果和遥测；
+或失败时返回非零退出状态。`run.seed` 可复现随机物块位置；
+`run.keep_window_open=true` 使图形窗口在任务完成或超时后持续仿真，直到手动关闭。
+每次运行保存完整解析配置、生成场景、结果和遥测；
 Hydra 另存命令行覆盖记录。wheel 内含相同配置，安装后也可以覆盖。
 
 图形窗口均使用 Newton ViewerGL；`run.camera_window=true` 将腕部 RGB-D 图像显示在

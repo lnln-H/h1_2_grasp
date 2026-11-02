@@ -1,6 +1,6 @@
 xml: scenes/grasp.xml
 sensors_xml: scenes/hand_sensors.xml
-robot_position: [0.0, 0.0, 1.03]
+robot_position: [-0.35, 0.0, 1.005]
 robot_quaternion: [1.0, 0.0, 0.0, 0.0]
 camera: {height: 480, width: 640}
 viewer_ground_color: [0.19, 0.225, 0.265]

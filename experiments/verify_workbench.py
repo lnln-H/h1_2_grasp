@@ -47,6 +47,10 @@ def main(config):
                     getattr(source, field)[va], getattr(backend, field)[vb], rtol=1e-6, atol=1e-8
                 )
         initial = w.data.qpos.copy()
+        expected_gravity_joints = len(config.controller.gravity_compensation.joints)
+        assert int(w._gravity_mask.sum()) == (
+            expected_gravity_joints if config.controller.gravity_compensation.enabled else 0
+        )
         commands = []
         for _ in range(config.verify.control_steps):
             observation, reward, terminated, truncated, info = w.step(controller.action())
@@ -59,6 +63,8 @@ def main(config):
         assert np.isclose(w.data.time, expected_steps / config.simulation.physics_hz)
         assert np.isfinite(w.data.qpos).all() and not any(w.data.warning.number)
         assert not any(w.solver.mj_data.warning.number)
+        if config.controller.gravity_compensation.enabled:
+            assert np.max(np.abs(w._gravity_torque[w._gravity_mask])) > 0.1
         contact_count = len(w.contact_bodies())
         if config.task.name == "grasp":
             assert any("object" in (a, b) and "table" in (a, b) and force > 0 for a, b, force in w.contact_bodies())
@@ -81,6 +87,7 @@ def main(config):
                     native_contacts=contact_count,
                     floating_base=config.simulation.robot.floating_base,
                     gravity=list(config.simulation.gravity),
+                    gravity_compensation_joints=int(w._gravity_mask.sum()),
                     reset=True,
                 ),
                 indent=2,

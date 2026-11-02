@@ -58,7 +58,7 @@ experiments/                独立的 grasp/switch 任务控制脚本及验收
 | 包外代码 | 职责 |
 | --- | --- |
 | `scripts/hand_grasp_editor.py` | Hydra `editor.yaml` 入口，负责左右手、位姿加载和无界面运行，并启动 ViewerGL 调姿窗口。 |
-| `experiments/newton_grasp.py` | 抓取任务的主要开发脚本：观察、预抓取、接近、闭指、试抬、抬升、保持和放回，以及接触和物块跟随判据。 |
+| `experiments/newton_grasp.py` | 抓取任务的主要开发脚本：根据保存的相对抓姿执行安全上抬、接近、闭指、试抬、抬升和保持，以及接触和物块跟随判据。 |
 | `experiments/newton_switch.py` | 开关任务的主要开发脚本：观察、视觉定位、对准、接近、按压、撤回和视觉复核，以及食指接触判据。 |
 | `experiments/launch.py` | `h1-workbench` 兼容入口，根据配置选择并启动对应实验。 |
 | `experiments/verify_model.py` | 官方 URDF、网格、惯性、关节、mimic、浮动基座和 FK/导出一致性校验。 |
@@ -70,8 +70,8 @@ experiments/                独立的 grasp/switch 任务控制脚本及验收
 `Hydra → build_scene(XML) → Newton ModelBuilder.add_mjcf → SolverMuJoCo`。
 机器人/场景几何只来自 XML；ModelBuilder 不手动创建物体。
 
-每 20 ms：任务读取环境状态并发送关节目标位置 → 环境计算一次限速 PD → 力矩保持 → Newton 推进
-10 个 2 ms 子步。开关的双稳态被动力矩每物理步更新。手指从动关节通过 equality
+每 20 ms：任务读取环境状态并发送关节目标位置；环境在 10 个 2 ms 物理子步中
+分别计算 PD 力矩并叠加每控制周期更新的双臂重力前馈。开关的双稳态被动力矩每物理步更新。手指从动关节通过 equality
 传动，没有独立电机；启用浮动时六自由度基座没有电机或固定约束；关闭浮动时仅移除生成场景的骨盆 freejoint。
 
 Newton 导入后可能改变名称和内部顺序。环境按源关节名建立映射，保留一份源
@@ -110,8 +110,8 @@ Newton 会将极小但有效的传感器框架惯量加上约 1e-6；由于源 X
 
 身体和双手来自同一官方模型；`assets/scenes/grasp.xml` 与 `switch.xml` 分别定义
 环境，`common.xml` 定义公共地面/灯光，`hand_sensors.xml` 定义附件位置。
-抓取物块为 10×5×5 cm、0.1 kg。历史示教 JSON 数据保留在 `assets/grasp_poses/`，
-尺寸与新默认物块不同，不自动作为新任务输入；个人抓姿保留在根目录 `grasp_poses/`。
+整机抓取物块为 7.5×16×7 cm、0.1 kg；默认加载 `assets/grasp_poses/right_ftp_table_grasp.json`
+的相对抓姿并使用仿真真值定位。独立手编辑器使用另一套 10×5×5 cm 物块和 v3 姿态格式。
 
 生成场景位于 `outputs/<task>/scene/scene.xml`，每次从 XML 和配置重新生成。
 同目录上级保存 `config.yaml`、`last_run.json`、`telemetry.csv` 和 Hydra 覆盖记录。
@@ -125,9 +125,8 @@ wheel 包含包代码、资产、相同的 Hydra 配置、两个实验任务及�
 默认 `simulation.robot.floating_base=false`，可设为 `true` 启用浮动骨盆。
 所有环境开启重力 `[0,0,-9.81]`，所有刚体 `gravcomp=0`。当前没有站立/全身平衡控制器。
 
-历史重力补偿模式下开关 ON 通过真实食指接触与视觉复核；该结果不代表当前正常重力模式。
-OFF 在对准后丢失视觉目标，尚未通过。
-默认整机抓取未形成对向接触，
-如实报告失败；基础环境验收通过不代表抓取任务成功。
+整机默认对双臂电机添加重力前馈；仍无站立/全身平衡控制器。抓取结果取决于随机初始
+位置，应分别验证多个种子；该保存抓姿路径使用物块真值，不是视觉定位结果。开关任务
+需要在当前控制参数下单独验证，基础环境验收不代表任务成功。
 旧程序化 Newton 环境、重复右臂控制器、旧直接 MuJoCo 工作台构建器及其 JSON
 参数已删除，两项任务共享同一物理入口和 Hydra 配置。

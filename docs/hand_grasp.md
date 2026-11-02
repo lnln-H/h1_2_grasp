@@ -70,8 +70,7 @@ v3 格式记录 `model=unitree_h1_2_inspire_ftp`、side、米/弧度、wxyz 四�
 
 独立手编辑器是唯一调姿入口，使用上述 v3 格式。包内历史示教采用相对物体的
 `wrist_in_object/finger_targets` 格式，其中 wrist_body 指
-`right_palm_force_sensor`，不等同于腕关节 frame。新整机实验默认通过 RGB-D 定位
-物块，不加载该历史示教，也不能直接加载编辑器的 v3 文件。
+`right_palm_force_sensor`，不等同于腕关节 frame。整机抓取默认加载该相对抓姿并使用仿真物块位置，而不是视觉定位；不能直接加载编辑器的 v3 文件。
 
 启动选项、频率和控制参数使用 [Hydra 配置](../config/README.md)，可以通过
 `--cfg job --resolve` 查看。编辑器的物理模拟使用原生 MuJoCo，显示使用 Newton

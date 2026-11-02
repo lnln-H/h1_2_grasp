@@ -27,7 +27,7 @@ uv run python -m experiments.newton_grasp run.show_contacts=true
 
 两个整机环境均由 **Newton `SolverMuJoCo(use_mujoco_cpu=True)`** 推进物理，使用
 MuJoCo 自身的碰撞求解。默认 **500 Hz 物理、50 Hz 控制、50 Hz 目标显示频率**；PD 每
-20 ms 计算一次力矩，保持 10 个 2 ms 子步。可视化统一使用 Newton ViewerGL：
+20 ms 更新一次关节目标，在每个 2 ms 物理子步重新计算力矩。可视化统一使用 Newton ViewerGL：
 空格暂停，R 重置任务，O/C 张手/闭手，中键拖动旋转视角，滚轮缩放。
 腕部 RGB-D 图像由 MuJoCo 离屏传感器生成，按需在 ViewerGL 内显示并用于任务感知。
 窗口渲染跟不上时，实际运行可能慢于实时；仿真内部的物理与控制步长不变。
@@ -67,7 +67,7 @@ uv run python -m experiments.verify_model
 
 数组顺序分别由环境的 `robot_joint_names`、`hand_joint_names` 提供，角度单位为弧度。
 PD 增益由 [config/controller/pd.yaml](config/controller/pd.yaml) 按身体、手臂、手腕和手指配置，
-不随动作变化。环境对目标限速，按 `Kp * (目标 - 位置) - Kd * 速度` 计算力矩并按电机上限裁剪；
+不随动作变化。环境对目标限速，按 `Kp * (目标 - 位置) - Kd * 速度 + 重力前馈` 计算力矩并按电机上限裁剪；
 从动关节仍由 XML mimic 约束驱动。观测包括关节位置、速度和场景物体状态；`info["state"]`
 还包含时间、接触、力矩和可选相机观测的快照。数组是副本，修改不会改变仿真状态。
 
@@ -105,7 +105,7 @@ src/h1_2_wbc/assets/
     source.json             # 固定官方提交及校验值
   scenes/
     common.xml              # 地面、灯光、材质和显示
-    grasp.xml               # 桌子、10×5×5 cm / 0.1 kg 动态物块
+    grasp.xml               # 桌子、7.5×16×7 cm / 0.1 kg 动态物块
     switch.xml              # 墙面、开关面板和活动摇臂
     hand_sensors.xml        # 相机和工具点的挂载位置
   hand_grasp/               # 独立左右手调姿场景
@@ -114,7 +114,8 @@ src/h1_2_wbc/assets/
 机器人与环境几何全部从 XML 读取。Python 只装配身体/手、挂载传感器、应用 Hydra
 参数并调用 Newton；不再通过 ModelBuilder 手工创建桌子和物块。
 官方关节范围、质量、惯量和 mimic 保持不变：51 个物理关节加自由基座、39 个主动通道、
-12 条 mimic。手部电机上限为官方 **±10 N·m**。
+12 条 mimic。官方手部模型电机上限为 ±10 N·m；整机场景生成时将右手主动电机上限
+覆盖为配置中的 **±15 N·m**，左手仍为 ±10 N·m。
 
 碰撞参数采用独立手编辑器的配置：`condim=4`、`friction=[2.5,0.01,0.001]`、
 `solref=[0.004,1]`、`solimp=[0.95,0.99,0.001,0.5,2]`、`impratio=10`。
@@ -122,7 +123,8 @@ src/h1_2_wbc/assets/
 
 默认 `simulation.robot.floating_base=false`，在生成的任务场景中固定骨盆；
 设为 `true` 可启用六自由度浮动基座，官方源模型保持不变。
-所有环境使用 `simulation.gravity=[0,0,-9.81]`，所有刚体重力补偿为零。
+所有环境使用 `simulation.gravity=[0,0,-9.81]`，所有刚体 `gravcomp=0`。整机控制默认
+对双臂施加随姿态变化的重力前馈，可通过 `controller.gravity_compensation.enabled=false` 关闭。
 当前没有站立/平衡控制器，浮动机器人不会被人为悬住。
 
 ```bash
@@ -151,17 +153,18 @@ uv run python scripts/hand_grasp_editor.py headless=true grasp_test=true pose=/t
 拖动手掌/手指或使用滑块；S 保存，L 加载，空格开始 PD 闭指、抬升和保持；再次暂停
 恢复准备好的位姿。拇指 yaw 保持，屈曲目标从当前角度向内增加 0.1 rad。
 调姿窗口使用 Newton ViewerGL，独立手物理仍由原生 MuJoCo 推进；它与整机实验共用
-手模型、碰撞配置和 PD 增益。
+手模型和碰撞配置；独立手与整机使用各自配置的 PD 增益。
 [交互与姿态格式](docs/hand_grasp.md)。个人文件不会被覆盖。
 
 ## 当前验证结果
 
-新后端的时序、XML 参数导入、浮动基座、mimic、物块桌面支撑和重置验收通过。
-此前启用重力补偿时，开关 ON 在 16.58 秒完成，具有真实食指接触和 RGB-D 状态确认。
-当前已关闭补偿，这一任务结果不能作为正常重力下的成功结论。
-开关 OFF 在对准后丢失腕部视觉目标，尚未通过。
-默认整机抓取在闭指后未形成对向接触而失败，当前不能宣称稳定持物；环境重构没有
-通过修改物块状态或放宽判据使其成功。抓姿仍需针对新默认小物块调整。
+默认整机抓取使用包内保存的相对抓姿和仿真物块位置，物块在椭圆区域内随机初始化；
+通过 `run.seed=1` 可复现，`task.randomize_object=false` 可使用 XML 固定位置。
+手指闭合及末端升降采用线性插值；闭合后通过接触与持续抬升判断成功。图形模式默认
+在任务结束或超过运行时限后继续运行，直到关闭窗口；可设置 `run.keep_window_open=false`。
+保存抓姿的抓取路径使用仿真真值，不代表视觉定位抓取；开关任务仍需独立验证。
+在当前 0.1 kg、线性插值配置下，CPU 无界面种子 1–5 均进入 DONE，实际抬升约
+74–79 mm；这只是有限样本，不代表整个随机区域均可靠。
 
 ## 代码与发行
 

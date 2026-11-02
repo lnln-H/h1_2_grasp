@@ -8,6 +8,7 @@ defaults:
   - _self_
 
 run:
+  seed: null
   headless: false
   seconds: 35.0
   realtime: true
@@ -15,6 +16,7 @@ run:
   show_contacts: false
   snapshot: false
   stop_on_completion: true
+  keep_window_open: true
   require_success: false
   output_dir: outputs/${task.name}
   log_hz: 20

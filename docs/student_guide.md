@@ -35,7 +35,7 @@ uv run python -m experiments.newton_switch
 
 做对比实验时，请给每次运行指定不同目录，例如 `run.output_dir=outputs/grasp_trial_a`，否则后一次运行会覆盖同目录的结果。
 
-**当前基线不是成功演示。** 默认固定基座、开启重力时，整机抓取在闭指后未形成对向接触；开关任务可能因腕部 RGB-D 未识别完整面板而失败。这些结果可以作为调试起点，不能把程序能运行或出现接触点当作任务成功。
+**当前抓取基线使用仿真真值。** 默认固定基座、开启重力与双臂电机重力前馈，抓取使用保存的相对抓姿及物块真实位置；开关任务可能因腕部 RGB-D 未识别完整面板而失败。这些结果可以作为调试起点，不能把程序能运行或出现接触点当作任务成功。
 
 ## 2. 一个机器人仿真由什么组成？
 
@@ -80,7 +80,7 @@ flowchart LR
 | 项目 | 默认 | 含义 |
 | --- | --- | --- |
 | 物理 | 500 Hz | 每个物理子步 2 ms。 |
-| 控制 | 50 Hz | 每 20 ms 更新一次动作和 PD 力矩；力矩保持 10 个物理子步。 |
+| 控制 | 50 Hz | 每 20 ms 更新一次动作；PD 力矩在每个物理子步重新计算。 |
 | 显示目标 | 50 Hz | 窗口尝试按此频率刷新，实际帧率取决于运行速度。 |
 | 腕部相机采样上限 | 20 Hz | 普通相机请求受缓存频率限制，强制采样请求可绕过缓存。 |
 
@@ -124,10 +124,10 @@ action = {
 环境对目标限速，然后每个控制周期计算：
 
 ```text
-力矩 = Kp × (限速后的关节目标 - 当前关节位置) - Kd × 当前关节速度
+力矩 = Kp × (限速后的关节目标 - 当前关节位置) - Kd × 当前关节速度 + 重力前馈
 ```
 
-之后按电机允许范围裁剪力矩。`Kp`、`Kd` 从 [controller/pd.yaml](../config/controller/pd.yaml) 读取；动作中只发送目标位置，不能通过动作动态覆盖增益。直接调用环境时应在 `finally` 中调用 `env.close()`；README 中有一个完整的最小 Gymnasium 调用示例。
+双臂重力前馈默认开启、每控制周期更新；之后按电机允许范围裁剪力矩。`Kp`、`Kd` 从 [controller/pd.yaml](../config/controller/pd.yaml) 读取；动作中只发送目标位置，不能通过动作动态覆盖增益。直接调用环境时应在 `finally` 中调用 `env.close()`；README 中有一个完整的最小 Gymnasium 调用示例。
 
 基础环境返回零奖励、`terminated=False` 和 `truncated=False`。这只是标准交互形式，不是现成的强化学习任务。要训练策略，还需要单独实现任务 wrapper，定义奖励、成功/失败终止、时间截断，并按所用算法处理动作空间的范围与归一化。
 
@@ -147,7 +147,7 @@ action = {
 
 完成现有任务时，优先阅读和修改 `experiments/newton_grasp.py` 或 `experiments/newton_switch.py`。它们是后续实验策略的主要开发脚本；不需要为了改一条抓取路径而修改求解器和 Viewer。
 
-抓取中的主要阶段为 `OBSERVE → PREGRASP → APPROACH → CLOSE → TEST_LIFT → LIFT → HOLD → LOWER → RELEASE → DONE`，也可能进入 `FAILED`。读 `tick()` 时要同时看阶段进入条件、使用的观测、下一目标和超时/失败分支。`act(state)` 调用任务逻辑并返回动作；`camera_request(state)` 向运行器请求图像识别；`result_details(state)` 提供任务专属结果。开关任务使用相同接口，但维护自己的阶段和判据。
+默认保存抓姿路径的主要阶段为 `INITIAL → SAFE_LIFT → ABOVE_OBJECT → DESCEND → CLOSE → TEST_LIFT → LIFT → HOLD → DONE`，也可能进入 `FAILED`。读 `tick()` 时要同时看阶段进入条件、使用的观测、下一目标和超时/失败分支。`act(state)` 调用任务逻辑并返回动作；`camera_request(state)` 向运行器请求图像识别；`result_details(state)` 提供任务专属结果。开关任务使用相同接口，但维护自己的阶段和判据。
 
 抓取阶段尤其要区分：看到物块、手碰到物块、拇指和其他手指对向接触、物块跟随抬升、持续保持，这些是不同事件。不要只根据一次接触或物块短暂升高判成功，也不要通过直接改物块位置制造成功。
 
@@ -211,7 +211,7 @@ cat outputs/hold_pose/last_run.json
 
 ### 改场景几何
 
-以抓取物块为例，打开 [grasp.xml](../src/h1_2_wbc/assets/scenes/grasp.xml)，找到 `object` 刚体和 `object_geom`。MuJoCo box 的 `size` 是**半尺寸**：当前 `.05 .025 .025` 对应 10 × 5 × 5 cm；`mass=".1"` 是 0.1 kg。`object_free` 允许物块自由运动。
+以抓取物块为例，打开 [grasp.xml](../src/h1_2_wbc/assets/scenes/grasp.xml)，找到 `object` 刚体和 `object_geom`。MuJoCo box 的 `size` 是**半尺寸**：当前 `.0375 .08 .035` 对应 7.5 × 16 × 7 cm；`mass=".1"` 是 0.1 kg。`object_free` 允许物块自由运动。
 
 例如要改物块长度，可在副本场景中调整第一个半尺寸，再检查物块初始高度是否仍在桌面上、惯量/质量是否合理。当前视觉定位使用物块几何尺寸和桌面高度作为先验，改变尺寸、颜色或桌面也可能要求调整感知算法和抓取路径。保留任务代码所需的 `object`、`object_geom`、工具点和相机名称，或同步修改所有引用；仅添加一个 XML 文件不会让现有任务自动适配新对象。
 

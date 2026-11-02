@@ -42,8 +42,11 @@ class WorkbenchEnvironment(gym.Env):
         self.switch_state = False
         self.physics_steps = self.control_steps = 0
         object_body = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_BODY, "object")
+        object_joint = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_JOINT, "object_free")
         switch_joint = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_JOINT, "switch_hinge")
         self.object_body = object_body if object_body >= 0 else None
+        self.object_joint = object_joint if object_joint >= 0 else None
+        self.object_q = self.model.jnt_qposadr[self.object_joint] if self.object_joint is not None else None
         self.object_geom = self.model.geom("object_geom").id if self.object_body is not None else None
         self.switch_j = switch_joint if switch_joint >= 0 else None
         self.switch_q = self.model.jnt_qposadr[self.switch_j] if self.switch_j is not None else None
@@ -154,10 +157,13 @@ class WorkbenchEnvironment(gym.Env):
         # joint target actuators. Never drive the free base or mimic followers.
         if self.control.mujoco.ctrl.shape[0] != self.model.nu:
             raise ValueError("Source actuator order/count was not preserved")
+        backend_actuator_joints = backend.actuator_trnid[:, 0]
+        self._backend_actuator_qadr = backend.jnt_qposadr[backend_actuator_joints]
+        self._backend_actuator_vadr = backend.jnt_dofadr[backend_actuator_joints]
         self.validate_backend()
 
     def _configure_actuators(self):
-        """Set up actuator indices, configured gains and target rate limits."""
+        """Set up actuator indices, gains and joint velocity limits."""
         cfg = self.settings
         self.actuator_names = tuple(a["joint"] for a in self.config["actuators"])
         self._qadr = self.model.jnt_qposadr[[self.model.joint(n).id for n in self.actuator_names]]
@@ -168,12 +174,25 @@ class WorkbenchEnvironment(gym.Env):
         self._command = np.zeros(self.model.nu)
         self._kp = np.array([a["kp"] for a in self.config["actuators"]], dtype=float)
         self._kd = np.array([a["kd"] for a in self.config["actuators"]], dtype=float)
+        for name, gains in cfg.controller.get("joint_gains", {}).items():
+            if name not in self.actuator_names:
+                raise ValueError(f"Configured joint gain refers to an unknown actuator: {name}")
+            index = self.actuator_names.index(name)
+            self._kp[index], self._kd[index] = float(gains.kp), float(gains.kd)
         if any(not np.isfinite(g).all() or np.any(g < 0) for g in (self._kp, self._kd)):
             raise ValueError("Configured PD gains must be finite and non-negative")
         self._joint_speed = np.full(self.model.nu, cfg.controller.joint_speed, dtype=float)
         self._joint_speed[self._hand] = cfg.controller.hand.speed
-        if not np.isfinite(self._joint_speed).all() or np.any(self._joint_speed < 0):
-            raise ValueError("Configured joint speeds must be finite and non-negative")
+        if not np.isfinite(self._joint_speed).all() or np.any(self._joint_speed <= 0):
+            raise ValueError("Configured joint speeds must be finite and positive")
+        gravity = cfg.controller.gravity_compensation
+        unknown = sorted(set(gravity.joints) - set(self.actuator_names))
+        if unknown:
+            raise ValueError(f"Gravity compensation refers to unknown actuators: {unknown}")
+        selected = set(gravity.joints) if gravity.enabled else set()
+        self._gravity_mask = np.array([name in selected for name in self.actuator_names], dtype=bool)
+        self._gravity_data = mujoco.MjData(self.model)
+        self._gravity_torque = np.zeros(self.model.nu)
 
     def _configure_spaces(self):
         """Describe the Gymnasium action and observation arrays."""
@@ -207,12 +226,20 @@ class WorkbenchEnvironment(gym.Env):
         super().reset(seed=seed)
         options = options or {}
         joint_position = options.get("joint_position")
+        object_position = options.get("object_position")
         mujoco.mj_resetData(self.model, self.data)
         if joint_position is not None:
             positions = np.asarray(joint_position, dtype=float)
             if positions.shape != (self.model.nu,) or not np.isfinite(positions).all():
                 raise ValueError("Initial position must contain one finite value per actuator")
             self.data.qpos[self._qadr] = positions
+        if object_position is not None:
+            if self.object_q is None:
+                raise ValueError("This scene has no free object to position")
+            position = np.asarray(object_position, dtype=float)
+            if position.shape != (3,) or not np.isfinite(position).all():
+                raise ValueError("Object position must contain three finite XYZ values")
+            self.data.qpos[self.object_q : self.object_q + 3] = position
         for e in range(self.model.neq):
             if self.model.eq_type[e] == mujoco.mjtEq.mjEQ_JOINT:
                 a, b = self.model.eq_obj1id[e], self.model.eq_obj2id[e]
@@ -306,12 +333,22 @@ class WorkbenchEnvironment(gym.Env):
             if position.shape != (len(indices),) or not np.isfinite(position).all():
                 raise ValueError(f"{name} must match its joint order and contain finite values")
             target[indices] = position
+        # Move linearly toward each target at the configured maximum speed.
         delta = np.clip(
             target - self._command, -self._joint_speed * self.control_dt, self._joint_speed * self.control_dt
         )
         self._command += delta
-        torque = self._kp * (self._command - self.data.qpos[self._qadr]) - self._kd * self.data.qvel[self._vadr]
-        self.step_physics(torque)
+        if self._gravity_mask.any():
+            # qfrc_bias at zero velocity is the generalized gravity force g(q).
+            # It is evaluated on the same assembled MuJoCo model used by the
+            # Newton CPU solver, then added only to the configured arm motors.
+            self._gravity_data.qpos[:] = self.data.qpos
+            self._gravity_data.qvel[:] = 0.0
+            self._gravity_data.qacc[:] = 0.0
+            mujoco.mj_forward(self.model, self._gravity_data)
+            self._gravity_torque[:] = 0.0
+            self._gravity_torque[self._gravity_mask] = self._gravity_data.qfrc_bias[self._vadr[self._gravity_mask]]
+        self.step_physics()
         state = self.observe()
         return self._observation_dict(state), 0.0, False, False, self._info(state)
 
@@ -384,15 +421,20 @@ class WorkbenchEnvironment(gym.Env):
         self.data.time = source.time
         mujoco.mj_forward(self.model, self.data)
 
-    def step_physics(self, torques):
-        """Hold one 50 Hz torque command for ten 500 Hz Newton physics steps."""
-        torques = np.asarray(torques)
-        if torques.shape != (self.model.nu,) or not np.isfinite(torques).all():
-            raise ValueError("Expected one finite torque per XML actuator")
-        torques = np.clip(torques, self.model.actuator_ctrlrange[:, 0], self.model.actuator_ctrlrange[:, 1])
-        self.data.ctrl[:] = torques
-        self.control.mujoco.ctrl.assign(torques.astype(np.float32))
+    def step_physics(self):
+        """Track the 50 Hz position command with PD evaluated at every 500 Hz substep."""
         for _ in range(self.substeps):
+            backend = self.solver.mj_data
+            torques = (
+                self._kp * (self._command - backend.qpos[self._backend_actuator_qadr])
+                - self._kd * backend.qvel[self._backend_actuator_vadr]
+                + self._gravity_torque
+            )
+            if not np.isfinite(torques).all():
+                raise ValueError("Controller generated non-finite actuator torque")
+            torques = np.clip(torques, self.model.actuator_ctrlrange[:, 0], self.model.actuator_ctrlrange[:, 1])
+            self.data.ctrl[:] = torques
+            self.control.mujoco.ctrl.assign(torques.astype(np.float32))
             self.state_0.clear_forces()
             if self.apply_external_forces is not None:
                 self.apply_external_forces(self.state_0)

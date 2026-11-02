@@ -80,6 +80,17 @@ def build_scene(config, output_dir):
             continue
         for key, value in OmegaConf.to_container(sim.contact).items():
             geom.set(key, " ".join(map(str, value)) if isinstance(value, list) else str(value))
+    # Keep official hand assets unchanged, but preserve the task controller's
+    # previously validated right-hand effort range in the generated scene.
+    hand_limit = float(config.controller.hand.effort_limit)
+    right_fingers = ("right_thumb_", "right_index_", "right_middle_", "right_ring_", "right_little_")
+    for joint in root.iter("joint"):
+        if joint.get("name", "").startswith(right_fingers) and joint.get("actuatorfrcrange") is not None:
+            joint.set("actuatorfrcrange", f"{-hand_limit} {hand_limit}")
+    for motor in root.findall("actuator/motor"):
+        if motor.get("joint", "").startswith(right_fingers):
+            motor.set("ctrlrange", f"{-hand_limit} {hand_limit}")
+            motor.set("forcerange", f"{-hand_limit} {hand_limit}")
     out = Path(output_dir)
     out.mkdir(parents=True, exist_ok=True)
     path = out / "scene.xml"

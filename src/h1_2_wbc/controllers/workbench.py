@@ -30,6 +30,7 @@ class WorkbenchController:
         self.robot, self.all_hand = actuator_groups(self.names)
         self.hand = np.array([i for i in self.all_hand if self.names[i].startswith("right_")], dtype=int)
         self.target = np.zeros(len(self.names))
+        self._grasp_hold_origin = None
         self.hand_body = self.model.body("right_base_link").id
 
     def update(self, state):
@@ -42,15 +43,26 @@ class WorkbenchController:
     def reset(self, state):
         """Compute initial robot posture; the caller chooses whether to apply it."""
         self.update(state)
-        self.target[:] = 0
+        measured = self.data.qpos[self.qadr].copy()
+        self.target[:] = measured
+        self._grasp_hold_origin = None
         for name, value in self.settings.initial_left_arm.items():
             self.target[self.names.index(name)] = value
         self.set_hand(0)
         task = self.task_settings
         self.target = self.solve_ik(
-            np.array(task.observe), rotation=np.array(task.initial_rotation), site_name=task.initial_site
+            np.array(task.observe),
+            rotation=np.array(task.initial_rotation),
+            site_name=task.initial_site,
+            orientation_site=bool(task.get("initial_orientation_site", False)),
         )
-        return self.target.copy()
+        if bool(self.task_settings.get("initialize_at_target", True)):
+            return self.target.copy()
+        return measured
+
+    def hold_current(self):
+        """Use the measured posture as target without changing simulator state."""
+        self.target[:] = self.data.qpos[self.qadr]
 
     def action(self):
         """Publish joint targets in the environment's named joint order."""
@@ -59,7 +71,7 @@ class WorkbenchController:
             "hand_position": self.target[self.all_hand].copy(),
         }
 
-    def solve_ik(self, position, rotation=None, site_name="grasp_site"):
+    def solve_ik(self, position, rotation=None, site_name="grasp_site", orientation_site=False):
         """Only joint targets are returned; live robot qpos is never teleported."""
         rotation = self.grasp_rotation if rotation is None else rotation
         m, d = self.model, self.ik_data
@@ -76,7 +88,7 @@ class WorkbenchController:
             d.qpos[qa] = q
             mujoco.mj_forward(m, d)
             dp = d.site_xpos[sid] - position
-            current = d.xmat[self.hand_body].reshape(3, 3)
+            current = d.site_xmat[sid].reshape(3, 3) if orientation_site else d.xmat[self.hand_body].reshape(3, 3)
             dr = Rotation.from_matrix(rotation @ current.T).as_rotvec()
             return np.r_[dp, cfg.orientation_weight * dr, cfg.regularization * (q - seed)]
 
@@ -96,10 +108,30 @@ class WorkbenchController:
             raise RuntimeError(f"IK target unreachable: residual {error:.3f} m")
         return target
 
-    def move(self, position, site_name="grasp_site", rotation=None):
-        self.target = self.solve_ik(np.asarray(position), rotation=rotation, site_name=site_name)
+    def move(self, position, site_name="grasp_site", rotation=None, orientation_site=False):
+        self.target = self.solve_ik(
+            np.asarray(position), rotation=rotation, site_name=site_name, orientation_site=orientation_site
+        )
+
+    def set_hand_targets(self, values, default=0.0):
+        """Set the six active right-hand motors from a named saved pose."""
+        for i in self.hand:
+            self.target[i] = float(values.get(self.names[i], default))
+
+    def hold_grasp_from_current(self, opened, closed, preload):
+        """Hold established contacts with a small closing preload, not full squeeze."""
+        if not np.isfinite(preload) or preload < 0:
+            raise ValueError("Grasp preload must be finite and non-negative")
+        if self._grasp_hold_origin is None:
+            self._grasp_hold_origin = self.data.qpos[self.qadr[self.hand]].copy()
+        for local_index, i in enumerate(self.hand):
+            name = self.names[i]
+            current = float(self._grasp_hold_origin[local_index])
+            direction = np.sign(float(closed.get(name, current)) - float(opened.get(name, current)))
+            self.target[i] = np.clip(current + direction * preload, *self.model.jnt_range[self.jids[i]])
 
     def set_hand(self, closure, pointing=False):
+        self._grasp_hold_origin = None
         profile = self.settings.hand_profile
         for i in self.hand:
             name = self.names[i]

@@ -31,6 +31,7 @@ class WorkbenchSimulation:
         self.controller = self.task = self.state = None
         self.rows, self.last_log = [], -1.0
         self.start_wall = None
+        self.rng = np.random.default_rng(config.run.seed)
 
     def __enter__(self):
         from h1_2_wbc.envs.workbench import WorkbenchEnvironment
@@ -51,23 +52,49 @@ class WorkbenchSimulation:
         """Reset the physical state and recreate the task and its controller."""
         from h1_2_wbc.controllers.workbench import WorkbenchController
 
-        _, info = self.env.reset()
+        reset_options = self._task_reset_options()
+        _, info = self.env.reset(options=reset_options)
         self.controller = WorkbenchController(self.env.model, self.env.config, self.config)
         positions = self.controller.reset(WorkbenchState(**info["state"]))
-        _, info = self.env.reset(options={"joint_position": positions})
+        _, info = self.env.reset(options={"joint_position": positions, **reset_options})
         self.state = WorkbenchState(**info["state"])
         self.controller.update(self.state)
         self.task = self.task_factory(self.controller, self.config, self.state)
         self.last_log = -1.0
+
+    def _task_reset_options(self):
+        """Sample one task pose and reuse it across the two-stage robot reset."""
+        task = self.config.task
+        if not bool(task.get("randomize_object", False)):
+            return {}
+        if self.env.object_q is None:
+            raise ValueError("Object randomization requires an object_free joint")
+        default_position = self.env.model.qpos0[self.env.object_q : self.env.object_q + 3]
+        position = default_position.copy()
+        region = task.object_xy_region
+        if region.shape != "ellipse":
+            raise ValueError("task.object_xy_region.shape must be ellipse")
+        center = np.asarray(region.center, dtype=float)
+        radii = np.asarray(region.radii, dtype=float)
+        if center.shape != (2,) or radii.shape != (2,) or not np.isfinite(np.r_[center, radii]).all():
+            raise ValueError("task.object_xy_region center/radii must contain two finite values")
+        if np.any(radii <= 0):
+            raise ValueError("task.object_xy_region radii must be positive")
+        # sqrt gives uniform area density instead of clustering at the center.
+        radius = np.sqrt(self.rng.random())
+        angle = self.rng.uniform(0.0, 2.0 * np.pi)
+        position[:2] = center + radius * radii * np.array([np.cos(angle), np.sin(angle)])
+        print(f"random object position: {np.array2string(position, precision=4)}", flush=True)
+        return {"object_position": position}
 
     def _advance(self):
         if not self.task.finished:
             detect, force = self.task.camera_request(self.state)
             if detect is not None:
                 self.state = self.env.observe(detect=detect, force_camera=force)
-            action = self.task.act(self.state)
-        else:
-            action = self.controller.action()
+        # Keep calling the task after DONE/FAILED so long-running interactive
+        # sessions can maintain grasps and update their controller state.
+        action = self.task.act(self.state)
         _, _, _, _, info = self.env.step(action)
         self.state = WorkbenchState(**info["state"])
         if self.state.time - self.last_log >= 1 / self.config.run.log_hz - 1e-9:
@@ -94,13 +121,17 @@ class WorkbenchSimulation:
             self.config, self.env, lambda: self.task, self.make_task, lambda closure: self.controller.set_hand(closure)
         )
         run = self.config.run
-        while self.env.data.time + self.env.control_dt * 0.5 < run.seconds and self.viewer.is_running():
+        while self.viewer.is_running():
+            within_time_limit = self.env.data.time + self.env.control_dt * 0.5 < run.seconds
+            keep_window_open = self.viewer.interactive and run.keep_window_open
+            if not within_time_limit and not keep_window_open:
+                break
             tick_wall = time.monotonic()
             self.viewer.process_actions()
             if self.viewer.should_step():
                 self._advance()
             self.viewer.render()
-            if self.task.finished and run.stop_on_completion:
+            if self.task.finished and run.stop_on_completion and not keep_window_open:
                 break
             if self.viewer.interactive and run.realtime:
                 delay = self.env.control_dt - (time.monotonic() - tick_wall)
