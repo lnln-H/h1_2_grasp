@@ -97,9 +97,6 @@ class GraspTask:
                 for i in motion.hand
             }
             self.closed_fingers = dict(pose.closed_fingers)
-            for name in self.approach_fingers:
-                if "thumb_1_joint" in name:
-                    self.closed_fingers[name] = self.approach_fingers[name]
             self.grasp, self.grasp_rotation, self.symmetry_angle = self._choose_grasp(state, pose)
             self.above_object = self.grasp + np.array([0.0, 0.0, self.cfg.safe_transit_clearance])
             self.safe_lift = self.above_object.copy()

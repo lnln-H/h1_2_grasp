@@ -95,8 +95,9 @@ uv run python -m experiments.newton_grasp task.grasp_pose="$(pwd)/grasp_poses/my
 并不等同于连续碰撞检测。当前抓姿在接近阶段可能陷入局部停滞，尚未通过抓取验证。
 静态可达并不保证运动轨迹无碰撞或抓取成功。当前
 整机任务只控制右手；左手 v3 文件不能用于此入口。接近和下降时，整机将各屈曲关节
-伸展至关节下限，拇指 yaw 保持编辑器保存的角度；到位后，屈曲关节从张开位置线性运动至
-文件中的 `finger_targets.closed`。编辑器保存该目标时在调整的手型上增加 `task.close_delta`。
+伸展至关节下限，拇指 yaw 使用文件中的张开目标；到位后，所有手指关节从张开位置线性运动至
+文件中的 `finger_targets.closed`。保持阶段继续使用闭合的拇指 yaw，并对屈曲关节施加小幅预紧。
+编辑器保存闭合目标时在调整的手型上增加 `task.close_delta`。
 能读取姿态不保证物理抓取成功，仍需用仿真检查。
 
 已有同尺寸但缺少 `wrist_in_object` 或 `finger_targets` 的旧 v3 文件，可以先在更新后的

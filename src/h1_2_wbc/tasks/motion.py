@@ -115,7 +115,7 @@ class TaskMotion:
         for local_index, i in enumerate(self.hand):
             name = self.names[i]
             if "thumb_1_joint" in name:
-                self.target[i] = np.clip(float(opened.get(name, self.target[i])), *self.model.jnt_range[self.jids[i]])
+                self.target[i] = np.clip(float(closed.get(name, self.target[i])), *self.model.jnt_range[self.jids[i]])
                 continue
             current = float(self._grasp_hold_origin[local_index])
             direction = np.sign(float(closed.get(name, current)) - float(opened.get(name, current)))
