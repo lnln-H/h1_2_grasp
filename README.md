@@ -56,6 +56,20 @@ uv run python -m experiments.verify_model
 生成场景 XML、结果及遥测；Hydra 保存参数覆盖记录。
 设置 `run.require_success=true` 可将任务未完成/失败作为非零退出状态。
 
+需要反复测同一任务时用 `run.episodes` 指定试验次数，每次试验完成（成功或失败）
+或到达 `run.seconds` 时限后都会重置环境、重新采样物块位置并开始下一次：
+
+```bash
+uv run python -m experiments.newton_grasp run.headless=true run.episodes=10 run.episode_pause=0.2
+```
+
+每次试验的编号、结果、耗时和物理步数保存在 `episodes.json`，`last_run.json` 追加
+`episodes_run`、`episodes_succeeded`、`episodes_timed_out`、`success_rate` 等汇总，
+`telemetry.csv` 首列为 `episode`。`run.episodes=1`（默认）与单次运行完全一致：不生成
+`episodes.json`，退出状态只看这一次试验；多试验时 `run.require_success=true` 仅在所有
+试验都失败时返回非零。窗口模式下按 `R` 重跑当前试验，不占用编号；试验之间由
+`run.episode_pause` 控制停留时间。
+
 无窗口模式默认不渲染腕部传感器，适合只使用状态的仿真。开关任务依赖 RGB-D，
 需要额外设置 `run.render_sensors=true`；关闭传感器时物理仍会运行，但视觉任务无法识别目标。
 窗口关闭与离屏渲染是两回事：启用传感器、录制或截图仍需要可用的图形上下文。
@@ -69,6 +83,8 @@ uv run python -m experiments.newton_grasp run.headless=true run.capture.video=tr
 输出 `video.mp4`、`final.png` 和 `frames/` 中的阶段截图。可用 `run.capture.fps`、
 `run.capture.width`、`run.capture.height` 设置帧率与尺寸，`run.capture.camera=overview`
 选择总览视角。`run.snapshot=true` 仍可单独保存腕部相机画面 `wrist.png`。
+多次试验时第一次仍用上述名称，之后每次写入 `episode_002_video.mp4`、`episode_002_final.png`
+和 `episode_002_frames/`，录像按试验分段而不是连续成一条。
 
 总览视角在 `config/scene/<task>.yaml` 中按场景定义：`viewer_camera_focus`（注视点）、
 `viewer_camera_direction`（相机相对注视点的方向）和 `viewer_camera_distance`（距离），
@@ -91,6 +107,9 @@ Newton ViewerGL 由进程内唯一的 pyglet 事件循环驱动，任何窗口�
 - `hand_position`：双手主动关节目标位置。
 
 数组顺序分别由环境的 `robot_joint_names`、`hand_joint_names` 提供，角度单位为弧度。
+`reset(options=...)` 接受 `joint_position`（身体关节初始位置）、`object_position`（物块
+世界坐标）和 `object_quaternion`（物块朝向，WXYZ 四元数，会自动归一化）；未给出的项
+沿用场景 XML 中的初值。
 PD 增益由 [config/controller/pd.yaml](config/controller/pd.yaml) 按身体、手臂、手腕和手指配置，
 不随动作变化。环境对目标限速，按 `Kp * (目标 - 位置) - Kd * 速度 + 重力前馈` 计算力矩并按电机上限裁剪；
 从动关节仍由 XML mimic 约束驱动。观测包括关节位置、速度和场景物体状态；`info["state"]`
@@ -184,16 +203,35 @@ uv run python scripts/hand_grasp_editor.py headless=true grasp_test=true pose=/t
 
 ## 当前验证结果
 
-默认整机抓取读取右手编辑器保存的相对抓姿和仿真物块位姿，物块在椭圆区域内随机初始化；
-物块局部 Z 轴对称角由 `task.symmetry_angle_deg` 指定，默认 180°，也可设为 0°。
+默认整机抓取读取右手编辑器保存的相对抓姿和仿真物块位姿。物块在机器人右侧的矩形区域内
+均匀随机初始化，`task.object_xy_region` 用 `shape: rectangle`、`center` 和 `half_extents`
+描述该区域，默认 `center: [0.115, -0.29]`、`half_extents: [0.10, 0.09]`，即
+x 落在 0.015–0.215 m、y 落在 -0.38–-0.20 m。桌面本身为 x [-0.05, 0.95]、y 半宽 0.4 m，
+右肩在 y = -0.148，因此整个区域都在桌面内且在机器人右侧。仍支持 `shape: ellipse`
+配 `radii` 的旧写法。物块朝向按 `task.randomize_object_yaw=true` 在
+`task.object_yaw_range`（默认 `[-π, π]`）内均匀采样，只改变绕竖直轴的 yaw，物块保持直立。
+
+物块绕竖直轴有 180° 对称，保存的手姿两端都能抓。物块朝向换算出两个候选手部朝向，
+程序选与机器人初始抓姿（`task.initial_rotation`）更接近的那个。两个候选的完整朝向相差
+约 70–105°，用完整旋转矩阵比较区分明确；`task.symmetry_angle_deg`（默认 180°）只是
+给出候选的生成角度，另一个为它加 180°，不决定最终选哪个。
+
 需要先在编辑器保存兼容当前物块的右手抓姿，或通过 `task.grasp_pose` 指定文件。
 通过 `run.seed=1` 可复现，`task.randomize_object=false` 可使用 XML 固定位置。
 手指闭合及末端升降采用线性插值；闭合后通过接触与持续抬升判断成功。图形模式默认
-在任务结束或超过运行时限后继续运行，直到关闭窗口；可设置 `run.keep_window_open=false`。
+在最后一次试验结束或超时后继续保留窗口，直到关闭；可设置 `run.keep_window_open=false`。
+已完成的试验会按顺序自动重置进入下一次，窗口不会停在某个完成的试验上。
 保存抓姿的抓取路径使用仿真真值，不代表视觉定位抓取；开关任务仍需独立验证。
 接近时手指伸开、拇指 yaw 保持保存的角度，到位后再向保存的闭合目标运动。
-雅可比转置逐步控制仍在调试：使用当前编辑器抓姿时，测试在接近阶段未达到朝向容差，
-尚未完成抓取。达到超时后会明确报告失败，不会把位置接近视为抓取成功。
+当前编辑器抓姿可以完成抓取：在上述区域和朝向范围内连续试验的成功率约 0.8–1.0，
+单次试验通常 19 s 左右。区域边缘（如 `x≈0.06, y≈-0.33`）仍会失败，此时腕部朝向最少
+只能收敛到约 31–36°，达不到 `task.orientation_tolerance_deg` 的 30°，会在
+`ABOVE_OBJECT` 阶段空等到 `task.motion_timeout` 后明确报告失败。
+两段式传输只在 `SAFE_LIFT` 用较粗的 `task.transit_tolerance` 和
+`task.transit_orientation_tolerance_deg` 判定到位，`ABOVE_OBJECT`、`DESCEND` 仍按抓取容差收尾；
+放宽 `ABOVE_OBJECT` 的朝向容差并不能提高成功率（30°→40° 实测成功率 0.80→0.70，
+平均耗时 24.7 s→27.9 s），只会把停滞转移到 `DESCEND`。达到超时后会明确报告失败，
+不会把位置接近视为抓取成功。
 
 ## 代码与发行
 

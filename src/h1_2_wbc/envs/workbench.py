@@ -228,6 +228,7 @@ class WorkbenchEnvironment(gym.Env):
         options = options or {}
         joint_position = options.get("joint_position")
         object_position = options.get("object_position")
+        object_quaternion = options.get("object_quaternion")
         mujoco.mj_resetData(self.model, self.data)
         if joint_position is not None:
             positions = np.asarray(joint_position, dtype=float)
@@ -241,6 +242,16 @@ class WorkbenchEnvironment(gym.Env):
             if position.shape != (3,) or not np.isfinite(position).all():
                 raise ValueError("Object position must contain three finite XYZ values")
             self.data.qpos[self.object_q : self.object_q + 3] = position
+        if object_quaternion is not None:
+            if self.object_q is None:
+                raise ValueError("This scene has no free object to orient")
+            quaternion = np.asarray(object_quaternion, dtype=float)
+            if quaternion.shape != (4,) or not np.isfinite(quaternion).all():
+                raise ValueError("Object quaternion must contain four finite WXYZ values")
+            norm = float(np.linalg.norm(quaternion))
+            if norm < 1e-9:
+                raise ValueError("Object quaternion must not be zero")
+            self.data.qpos[self.object_q + 3 : self.object_q + 7] = quaternion / norm
         for e in range(self.model.neq):
             if self.model.eq_type[e] == mujoco.mjtEq.mjEQ_JOINT:
                 a, b = self.model.eq_obj1id[e], self.model.eq_obj2id[e]

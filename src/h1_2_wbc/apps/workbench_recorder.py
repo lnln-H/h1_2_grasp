@@ -76,8 +76,33 @@ class WorkbenchRecorder:
         self.last_stage = None
         self.frame_index = 0
         self.camera_position, self.camera_lookat = resolve_camera(config)
+        self.episode = None
+        self.media = output
+        self.video_path, self.frames_dir, self.final_path = output / "video.mp4", output / "frames", output / "final.png"
+        self.episodes_recorded = 0
         if cfg.stage_frames:
             (output / "frames").mkdir(parents=True, exist_ok=True)
+
+    def start_episode(self, episode, stage):
+        """Begin a trial; a single trial keeps the plain names in run.output_dir."""
+        if self.episode is not None:
+            raise RuntimeError("Call end_episode() before recording another trial")
+        self.episode = int(episode)
+        prefix = "" if self.episode == 1 else f"episode_{self.episode:03d}_"
+        self.media.mkdir(parents=True, exist_ok=True)
+        self.video_path = self.media / f"{prefix}video.mp4"
+        self.final_path = self.media / f"{prefix}final.png"
+        self.frames_dir = self.media / f"{prefix}frames"
+        self.frames = self.frame_index = 0
+        self.elapsed = 0.0
+        self.last_stage = None
+        self.capture(stage)
+
+    def end_episode(self):
+        """Flush this trial's video and forget its bookkeeping."""
+        self._release()
+        self.episode = None
+        self.episodes_recorded += 1
 
     def _open(self):
         """Create the offscreen viewer; new headless viewers start with no frames."""
@@ -133,7 +158,7 @@ class WorkbenchRecorder:
         if video_due:
             if self.writer is None:
                 self.writer = self.cv2.VideoWriter(
-                    str(self.output / "video.mp4"), self.cv2.VideoWriter_fourcc(*"mp4v"),
+                    str(self.video_path), self.cv2.VideoWriter_fourcc(*"mp4v"),
                     float(self.cfg.fps), (int(self.cfg.width), int(self.cfg.height)),
                 )
                 if not self.writer.isOpened():
@@ -142,16 +167,20 @@ class WorkbenchRecorder:
             self.frames += 1
         if stage_changed:
             label = re.sub(r"[^A-Za-z0-9_-]+", "_", str(stage)) or "stage"
-            self._save(self.output / "frames" / f"{self.frame_index:03d}_{label}.png", image)
+            self.frames_dir.mkdir(parents=True, exist_ok=True)
+            self._save(self.frames_dir / f"{self.frame_index:03d}_{label}.png", image)
             self.frame_index += 1
             self.last_stage = stage
         if final and self.cfg.final_frame:
-            self._save(self.output / "final.png", image)
+            self._save(self.final_path, image)
 
-    def close(self):
+    def _release(self):
         if self.writer is not None:
             self.writer.release()
             self.writer = None
+
+    def close(self):
+        self._release()
         if self.renderer is not None:
             self.renderer.close()
             self.renderer = None

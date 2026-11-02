@@ -1,12 +1,16 @@
 name: grasp
 randomize_object: true
 object_xy_region:
-  # Uniform-area ellipse matching the fixed-base right arm's reliable workspace.
-  shape: ellipse
-  # Off the robot's centre line so the body does not hide the object from
-  # the overview camera, and free of saved right-hand poses in the old region.
-  center: [0.115, -0.30]
-  radii: [0.04, 0.06]
+  # Uniform-area rectangle over the reachable right-hand patch of table.
+  # The table spans x [-0.05, 0.95] with half width 0.4 in y, and the right
+  # shoulder sits at y = -0.148, so every sample stays on the robot's right and
+  # on the table. y stops at -0.38 to keep the block clear of the table edge.
+  shape: rectangle
+  center: [0.115, -0.29]
+  half_extents: [0.10, 0.09]
+# Full-turn sampling about the object's vertical axis.
+randomize_object_yaw: true
+object_yaw_range: [-3.14159265358979, 3.14159265358979]
 initialize_at_target: false
 initial_hold_seconds: 1.0
 elbow_open_seconds: 1.0
@@ -15,7 +19,7 @@ prepare_arm:
 safe_transit_clearance: 0.08
 safe_lift_seconds: 2.0
 above_object_seconds: 3.0
-descent_seconds: 4.0
+descent_seconds: 2.5
 observe: [0.05725309, -0.30413342, 1.00683371]
 initial_site: grasp_site
 initial_rotation: [[-0.07316850969412683, 0.9973144657978626, -0.0031977334886869116], [0.9963655748755352, 0.07323835263600917, 0.04349465376466716], [0.04361204411725244, -0.000003672570131549313, -0.9990485421612043]]
@@ -23,19 +27,26 @@ initial_orientation_site: true
 grasp_pose: null  # null: use the right-hand editor's default saved pose
 use_saved_pose: true
 symmetry_angle_deg: 180  # 0 or 180 about the object local Z axis
+# The block turns 180 deg onto itself about its vertical axis, so both ends of
+# the saved hand pose are valid grasps. Each candidate gives a hand orientation
+# once the object's own orientation is applied, and the one closer to the
+# initial grasp orientation above is used.
 observe_delay: 3.0
 observe_timeout: 7.0
 pregrasp_height: 0.13
 pregrasp_seconds: 3.0
 motion_timeout: 30.0
 position_tolerance: 0.025
+# Coarser gate for the transit waypoint; the arm is still far from the object.
+transit_tolerance: 0.06
+transit_orientation_tolerance_deg: 75.0
 orientation_tolerance_deg: 30.0
 joint_tolerance_deg: 5.0
-speed_tolerance_deg_s: 8.0
+speed_tolerance_deg_s: 20.0
 approach_offset: 0.008
 approach_seconds: 4.0
 close_delta: 0.0
-close_seconds: 4.5
+close_seconds: 3.0
 min_close_fraction_before_lift: 0.90
 grip_preload_rad: 0.05
 max_grip_preload_rad: 0.10
@@ -46,13 +57,13 @@ contact_confirm_seconds: 0.4
 grasp_contact_force: 0.05
 min_finger_contacts: 2
 test_lift_height: 0.03
-test_lift_seconds: 2.5
+test_lift_seconds: 1.2
 test_lift_timeout: 6.0
 test_lift_confirm_seconds: 0.3
 min_test_lift: 0.01
 lift_height: 0.10
-lift_seconds: 6.0
-hold_seconds: 3.0
+lift_seconds: 3.5
+hold_seconds: 1.5
 hold_timeout: 10.0
 min_lift: 0.06
 maintenance_lift: 0.07

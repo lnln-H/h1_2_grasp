@@ -1,6 +1,8 @@
 .venv/
 .uv-cache/
-/grasp_poses/
+# The debugged grasp pose ships with the repo so runs are reproducible, while
+# poses saved during local experiments stay untracked.
+/grasp_poses/*.local.json
 __pycache__/
 *.py[cod]
 .pytest_cache/

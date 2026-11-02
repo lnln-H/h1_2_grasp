@@ -21,7 +21,7 @@ class GraspTask:
         self.cfg = config.task
 
     def reset_options(self, rng):
-        """Sample one object position for both stages of the environment reset."""
+        """Sample the object pose used by both stages of the environment reset."""
         if not self.cfg.randomize_object:
             return {}
         try:
@@ -30,20 +30,45 @@ class GraspTask:
             raise ValueError("Object randomization requires an object_free joint") from error
         address = self.motion.model.jnt_qposadr[joint.id]
         position = self.motion.model.qpos0[address : address + 3].copy()
+        quaternion = self.motion.model.qpos0[address + 3 : address + 7].copy()
+        position[:2] = self._sample_xy(rng)
+        if self.cfg.randomize_object_yaw:
+            low, high = (float(v) for v in self.cfg.object_yaw_range)
+            if not np.isfinite([low, high]).all() or low > high:
+                raise ValueError("task.object_yaw_range must be two finite ascending radians")
+            # Yaw is applied to the model's initial orientation, so the reset
+            # keeps the object upright whatever its rest pose is.
+            quaternion = quaternion_multiply(quaternion, yaw_quaternion(rng.uniform(low, high)))
+        print(
+            f"random object position: {np.array2string(position, precision=4)}, "
+            f"yaw: {np.degrees(2 * np.arctan2(quaternion[3], quaternion[0])):.1f} deg",
+            flush=True,
+        )
+        return {"object_position": position, "object_quaternion": quaternion}
+
+    def _sample_xy(self, rng):
+        """Draw one point from the configured placement region.
+
+        A rectangle covers the reachable patch of table without favouring any
+        direction; the ellipse keeps older configs working as they were.
+        """
         region = self.cfg.object_xy_region
-        if region.shape != "ellipse":
-            raise ValueError("task.object_xy_region.shape must be ellipse")
         center = np.asarray(region.center, dtype=float)
-        radii = np.asarray(region.radii, dtype=float)
-        if center.shape != (2,) or radii.shape != (2,) or not np.isfinite(np.r_[center, radii]).all():
-            raise ValueError("task.object_xy_region center/radii must contain two finite values")
-        if np.any(radii <= 0):
-            raise ValueError("task.object_xy_region radii must be positive")
-        radius = np.sqrt(rng.random())  # Uniform density over the ellipse area.
-        angle = rng.uniform(0.0, 2.0 * np.pi)
-        position[:2] = center + radius * radii * np.array([np.cos(angle), np.sin(angle)])
-        print(f"random object position: {np.array2string(position, precision=4)}", flush=True)
-        return {"object_position": position}
+        if center.shape != (2,) or not np.isfinite(center).all():
+            raise ValueError("task.object_xy_region center must contain two finite values")
+        if region.shape == "rectangle":
+            half = np.asarray(region.half_extents, dtype=float)
+            if half.shape != (2,) or not np.isfinite(half).all() or np.any(half <= 0):
+                raise ValueError("task.object_xy_region half_extents must be two positive finite values")
+            return center + rng.uniform(-1.0, 1.0, size=2) * half
+        if region.shape == "ellipse":
+            radii = np.asarray(region.radii, dtype=float)
+            if radii.shape != (2,) or not np.isfinite(radii).all() or np.any(radii <= 0):
+                raise ValueError("task.object_xy_region radii must be two positive finite values")
+            radius = np.sqrt(rng.random())  # Uniform density over the ellipse area.
+            angle = rng.uniform(0.0, 2.0 * np.pi)
+            return center + radius * radii * np.array([np.cos(angle), np.sin(angle)])
+        raise ValueError("task.object_xy_region.shape must be rectangle or ellipse")
 
     def initial_joint_positions(self, state):
         return self.motion.reset(state)
@@ -100,6 +125,10 @@ class GraspTask:
                     self.closed_fingers[name] = self.approach_fingers[name]
             self.grasp, self.grasp_rotation, self.symmetry_angle = self._choose_grasp(state, pose)
             self.above_object = self.grasp + np.array([0.0, 0.0, self.cfg.safe_transit_clearance])
+            # SAFE_LIFT previously retargeted the very same point as
+            # above_object, so the arm settled twice during one transit and the
+            # second wait cost 10-20 s. The elbow-open hold already establishes
+            # the clear transit posture, so the arm now goes straight there.
             self.safe_lift = self.above_object.copy()
             self.test_lift = self.grasp + np.array([0.0, 0.0, self.cfg.test_lift_height])
             self.lift = self.grasp + np.array([0.0, 0.0, self.cfg.lift_height])
@@ -130,24 +159,58 @@ class GraspTask:
             pose = load_grasp_pose(path)
             return pose.editor_pose and np.allclose(pose.object_size, size, atol=1e-8, rtol=0)
 
-        try:
-            if source.is_file() and compatible(source):
-                return source
-        except (OSError, ValueError, KeyError, TypeError):
-            pass
+        # Prefer a pose that matches the current object, so a stale default file
+        # left over from an older object size cannot silently drive the grasp.
+        for candidate in (source, PROJECT_DIR / "grasp_poses/ftp_right_migrated.json"):
+            try:
+                if candidate.is_file() and compatible(candidate):
+                    return candidate
+            except (OSError, ValueError, KeyError, TypeError):
+                continue
         candidate = latest_migrated_pose(source, compatible)
         if candidate is None:
             raise FileNotFoundError("No compatible right-hand editor pose found; save one with scripts/hand_grasp_editor.py or set task.grasp_pose explicitly")
         return candidate
 
-    def _choose_grasp(self, state, pose):
-        """Transform the configured object-local symmetry into a world pose."""
-        angle = float(self.cfg.symmetry_angle_deg)
-        if angle % 180.0 != 0.0:
+    def _candidate_grasps(self, state, pose):
+        """Grasp poses made interchangeable by the object's 180 deg symmetry."""
+        base = float(self.cfg.symmetry_angle_deg)
+        if base % 180.0 != 0.0:
             raise ValueError("Grasp symmetry angle must be 0 or 180 degrees")
-        object_q = quaternion_multiply(state.object_quaternion, yaw_quaternion(np.deg2rad(angle)))
-        position = state.object_position + quat_matrix(object_q) @ pose.wrist_position_in_object
-        rotation = quat_matrix(quaternion_multiply(object_q, pose.wrist_quaternion_in_object))
+        for angle in (base, base + 180.0):
+            object_q = quaternion_multiply(state.object_quaternion, yaw_quaternion(np.deg2rad(angle)))
+            position = state.object_position + quat_matrix(object_q) @ pose.wrist_position_in_object
+            rotation = quat_matrix(quaternion_multiply(object_q, pose.wrist_quaternion_in_object))
+            yield angle % 360.0, position, rotation
+
+    def _initial_grasp_rotation(self):
+        """The robot's initial grasp orientation, which both candidates are compared to."""
+        rotation = self.cfg.get("initial_rotation")
+        if rotation is None:
+            return None
+        matrix = np.asarray(rotation, dtype=float)
+        if matrix.shape != (3, 3) or not np.isfinite(matrix).all():
+            raise ValueError("task.initial_rotation must be a finite 3x3 matrix")
+        return matrix
+
+    def _choose_grasp(self, state, pose):
+        """Pick the symmetry-equivalent grasp nearest the robot's initial pose.
+
+        The block turns 180 deg onto itself about its vertical axis, so both ends
+        of the saved hand pose are valid grasps. The object's orientation puts
+        the hand at a wrist orientation for each of them, and the one whose hand
+        orientation is closer to the robot's initial grasp pose is used.
+        """
+        candidates = list(self._candidate_grasps(state, pose))
+        if len(candidates) == 1:
+            angle, position, rotation = candidates[0]
+            return position, rotation, angle
+        reference = self._initial_grasp_rotation()
+        if reference is None:
+            reference = self.motion.data.site("grasp_site").xmat.reshape(3, 3)
+        angle, position, rotation = min(
+            candidates, key=lambda c: Rotation.from_matrix(reference.T @ c[2]).magnitude()
+        )
         return position, rotation, angle
 
     def transition(self, stage):
@@ -253,8 +316,10 @@ class GraspTask:
         }
         self.motion.set_hand_targets(targets)
 
-    def _motion_ready(self, target):
+    def _motion_ready(self, target, position_tolerance=None, orientation_tolerance_deg=None):
         w, cfg = self.motion, self.cfg
+        tolerance = cfg.position_tolerance if position_tolerance is None else position_tolerance
+        angle = cfg.orientation_tolerance_deg if orientation_tolerance_deg is None else orientation_tolerance_deg
         site_error = float(np.linalg.norm(w.data.site("grasp_site").xpos - target))
         site_rotation = w.data.site("grasp_site").xmat.reshape(3, 3)
         orientation_error = Rotation.from_matrix(self.grasp_rotation @ site_rotation.T).magnitude()
@@ -263,8 +328,8 @@ class GraspTask:
         dof = w.model.jnt_dofadr[w.jids[w.arm]]
         speed = float(np.max(np.abs(w.data.qvel[dof])))
         return (
-            site_error <= cfg.position_tolerance
-            and orientation_error <= np.deg2rad(cfg.orientation_tolerance_deg)
+            site_error <= tolerance
+            and orientation_error <= np.deg2rad(angle)
             and joint_error <= np.deg2rad(cfg.joint_tolerance_deg)
             and speed <= np.deg2rad(cfg.speed_tolerance_deg_s)
         )
@@ -336,7 +401,13 @@ class GraspTask:
             elif elapsed > cfg.motion_timeout:
                 self.fail("Elbow opening did not converge")
         elif self.stage == "SAFE_LIFT":
-            if elapsed > cfg.safe_lift_seconds and self._motion_ready(self.safe_lift):
+            # Transit waypoint: only the coarse approach is waited for here,
+            # because ABOVE_OBJECT repeats the same target and settles it.
+            if elapsed > cfg.safe_lift_seconds and self._motion_ready(
+                self.safe_lift,
+                position_tolerance=cfg.transit_tolerance,
+                orientation_tolerance_deg=cfg.transit_orientation_tolerance_deg,
+            ):
                 self._move_saved(self.above_object)
                 self.transition("ABOVE_OBJECT")
             elif elapsed > cfg.motion_timeout:

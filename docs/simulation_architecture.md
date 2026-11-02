@@ -25,7 +25,8 @@ flowchart LR
 
 - **模型与场景**定义物理世界：机器人、桌子、物体、质量、关节、碰撞几何、相机等。
 - **环境**管理世界状态并提供交互接口：接收动作、推进仿真、返回观测。
-- **任务**决定要完成什么，何时切换阶段、成功或失败。
+- **任务**决定要完成什么，何时切换阶段、成功或失败；也决定初始条件，例如物块采样区域。
+- **运行器**在任务与环境之间推进循环，并负责试验之间的重置与结果记录。
 - **任务侧运动学**根据观测和任务目标求解逆运动学，生成关节目标。
 - **追踪控制器**属于环境，依据关节目标与当前状态计算 PD 力矩。
 - **求解器**根据力、约束和接触计算物理状态如何变化。
@@ -47,11 +48,12 @@ scripts/                 独立工具，例如手部抓姿调试
 src/h1_2_wbc/
   assets/                机器人、手和场景的 XML、网格与来源
   envs/                  场景装配、仿真环境与状态接口
-  controllers/           任务使用的运动学与目标生成
+  controllers/           环境侧 PD 追踪、独立手 PD 与手指 IK
+  kinematics/            任务侧右臂雅可比转置 IK
   perception/            从传感器观测提取目标信息
-  runtime/               任务与环境交互的仿真循环
-  apps/                  运行入口、Viewer 与显示
-  tasks/                 当前保留独立手编辑器的测试逻辑
+  tasks/                 任务侧运动学与目标生成（含 TaskMotion）、独立手抓取状态机
+  runtime/               整机仿真循环与独立手调姿运行时
+  apps/                  运行入口、Viewer、录制与显示
 ```
 
 这不是要求所有项目使用同样的目录名。关键是每个模块应有清晰的责任和数据接口，避免一个脚本同时定义机器人、创建桌子、运行求解器、控制关节、判定成功并处理窗口按键。
@@ -93,6 +95,12 @@ observation, reward, terminated, truncated, info = env.step(action)
 ```
 
 `reset()` 恢复初始状态；`step()` 接收动作、推进一个控制周期并返回结果。环境应确保观测、动作、关节顺序和单位有明确含义，任务才能在不操作求解器内部状态的情况下使用它。
+
+`reset(options=...)` 的选项描述**初始条件**而不是运行中的状态：`joint_position` 设置身体
+关节初始位置，`object_position` 和 `object_quaternion` 设置物块的世界位姿（四元数为
+WXYZ，会归一化），未给出的项沿用场景 XML 中的初值。随机化由任务决定——`reset_options(rng)`
+从配置的区域内采样并返回这些选项，环境只负责应用。这样“采样范围”属于任务与配置，
+“如何写入初始状态”属于环境，两者修改时互不影响。
 
 当前动作包含两组关节目标位置：
 
@@ -136,7 +144,14 @@ Newton 导入 XML 后，内部对象名称和顺序可能与源模型不同。�
 | `stage`、`finished`、`success`、`reason`、`events` | 描述阶段和执行结果。 |
 | `result_details(state)` | 返回任务特有的结果字段。 |
 
-任务构造函数接收机器人模型、元数据和配置；`reset_options(rng)` 指定场景初始条件，`initial_joint_positions(state)` 计算初始关节位置，`reset(state)` 初始化任务，重置时重新创建。若添加新任务，可以参考现有实验中的类实现这些约定，再通过 `run_experiment(config, task_factory)` 接入共享运行循环。当前 [experiments/launch.py](../experiments/launch.py) 只分发 grasp 和 switch；新实验可以先使用自己的 `python -m experiments.<模块名>` 入口。
+任务构造函数接收机器人模型、元数据和配置；`reset_options(rng)` 指定场景初始条件（物块位置与朝向），`initial_joint_positions(state)` 计算初始关节位置，`reset(state)` 初始化任务，重置时重新创建。若添加新任务，可以参考现有实验中的类实现这些约定，再通过 `run_experiment(config, task_factory)`（[apps/workbench.py](../src/h1_2_wbc/apps/workbench.py)）接入共享运行循环。当前 [experiments/launch.py](../experiments/launch.py) 只分发 grasp 和 switch；新实验可以先使用自己的 `python -m experiments.<模块名>` 入口。
+
+阶段推进不要写成“时间到了就算到位”。抓取任务用 `_motion_ready(target)` 同时检查
+末端位置、末端朝向、关节误差和速度是否都在容差内，超时则明确失败。不同阶段对精度的要求
+不同：传输途中的中间点只需大致到位，而闭指前的目标位姿必须准确，因此该检查允许传入
+更松的容差，用于途中路点；对所有路点都用最严的容差会让手臂在不可达的位置上反复等待。
+放宽某个判据前，应确认失败是“收敛太慢”还是“根本到不了”——后者靠放宽判据只会把问题
+转移到下一阶段。
 
 设计判据时应写清信息来源。默认保存抓姿路径使用 `object_position` 仿真真值定位；备用视觉路径通过腕部 RGB-D 估计目标，真值也用于评价抬升。若策略直接使用真值，应在实验报告中说明，不能将其描述为纯视觉策略。
 
@@ -163,6 +178,29 @@ Newton 导入 XML 后，内部对象名称和顺序可能与源模型不同。�
 
 [workbench_viewer.py](../src/h1_2_wbc/apps/workbench_viewer.py) 负责创建窗口、按键、相机和接触显示。它自己判断何时绘制；无窗口模式使用空 Viewer，仿真循环仍可调用 `render()`。窗口尺寸、视角、按键和显示选项由 [viewer/default.yaml](../config/viewer/default.yaml) 配置。Viewer 不负责推进物理或判断任务成功。
 
+### 试验循环与外层循环
+
+`simulate()` 里有两层循环，区分它们才能正确理解“一次运行”和“一次试验”：
+
+```text
+外层：while viewer.is_running()        # 窗口关闭即整体结束
+        若本次试验结束（成功、失败或超时）：
+            记录结果 → 若还有试验额度则重置环境并开始下一次，否则退出
+        否则：推进并渲染一帧
+```
+
+内层是每个控制周期的推进，外层是试验之间的切换。一次“试验”（trial/episode）指一次
+`reset` 到任务结束之间的完整过程；`run.seconds` 是**单次试验**的时限，不是整个运行的时限。
+`run.episodes` 决定跑几次，每次结束时都会重新采样物块位姿再开始下一次。
+
+结束条件集中在 `_run_finished()` 一处判断：试验次数用完即结束；`run.keep_window_open=true`
+且当前是图形窗口时，最后一个试验结束后仍保留窗口供观察，但已完成的试验不会再停留——新的
+试验一定以重置开始。这样避免了“窗口卡在上一次已完成状态”和“重跑覆盖已记录结果”两类问题。
+
+重置本身分两步：先用 `reset_options(rng)` 采样物块位姿，再重置关节，然后再次应用该位姿。
+重采样只发生在试验边界，因此同一次试验内物块不会跳变；同一 `run.seed` 下采样序列可复现。
+录制按试验分段，后续试验写入带编号的文件名，而不是把多次试验连成一条视频。
+
 ## 7. 配置和资产：参数应该放在哪里
 
 Hydra 配置把可调参数从执行逻辑中分离。学生应能在不改求解器源码的情况下调整频率、重力、增益和任务阈值，同时保留运行记录。
@@ -170,6 +208,7 @@ Hydra 配置把可调参数从执行逻辑中分离。学生应能在不改求�
 | 想改变的内容 | 主要位置 |
 | --- | --- |
 | 抓取路径、阶段时间、成功判据 | [task/grasp.yaml](../config/task/grasp.yaml) 与 [newton_grasp.py](../experiments/newton_grasp.py) |
+| 物块采样区域与朝向范围 | [task/grasp.yaml](../config/task/grasp.yaml) 的 `object_xy_region`、`object_yaw_range` |
 | 开关路径、目标状态和阶段 | [task/switch.yaml](../config/task/switch.yaml) 与 [newton_switch.py](../experiments/newton_switch.py) |
 | PD 增益、关节限速、IK 与手型 | [controller/pd.yaml](../config/controller/pd.yaml)、[tasks/motion.py](../src/h1_2_wbc/tasks/motion.py) |
 | 重力、频率、碰撞和求解器 | [simulation/mujoco.yaml](../config/simulation/mujoco.yaml) |
@@ -192,6 +231,10 @@ uv run python -m experiments.newton_grasp run.headless=true run.seconds=1 contro
 ### 完成现有抓取或开关任务
 
 从对应的 `experiments/` 脚本开始，阅读各阶段的进入条件、使用的观测、动作和退出条件。若只是改变阶段时间或路径偏移，优先检查对应任务配置；若要改变策略，再修改任务脚本或控制器。记录失败阶段和原因，结合腕部图像、接触、物体轨迹与力矩分析，不要为了让结果变绿而放宽判据或直接移动物体。
+
+想评估“换到别的物块位置还能不能抓”，只需改 `object_xy_region` 和 `object_yaw_range` 并用
+`run.episodes` 多次试验，不必改代码。扩大区域时要先确认新范围仍在桌面上、在可达范围内，
+否则失败的原因会从抓取策略变成不可达，成功率下降并不说明策略变差。
 
 目前默认固定基座且开启重力与双臂电机重力前馈，抓取使用保存的相对抓姿和物块真值；开关任务曾因腕部视觉无法识别完整面板而失败。基础环境能运行不代表两项任务已完成。应以当前运行记录为准，重新验证后再报告效果。
 
@@ -222,6 +265,13 @@ uv run python -m experiments.newton_grasp run.headless=true run.seconds=1 contro
 ## 9. 可复现与验证是架构的一部分
 
 一个仿真项目不仅要能跑，还应能说明**运行了什么、观测到了什么、成功是什么意思**。当前默认结果目录 `outputs/grasp/` 或 `outputs/switch/` 包含解析后的 `config.yaml`、生成的 `scene/scene.xml`、`last_run.json` 和 `telemetry.csv`。并行或对照实验应覆盖 `run.output_dir`，防止结果互相覆盖。
+
+`run.episodes>1` 时还会写出 `episodes.json`，每次试验一条记录，包含该次的物块初始位姿、
+结束阶段、是否成功、失败原因、仿真与物理步数以及阶段事件。`last_run.json` 则追加
+`episodes_run`、`episodes_succeeded`、`episodes_timed_out`、`success_rate` 等汇总，
+`telemetry.csv` 首列为 `episode`。报告成功率时应说明试验次数和采样范围：单次或少量试验的
+成功率噪声很大，且同一区域的不同位置难度并不相同（例如抓取区域靠近机械臂工作空间边缘的
+位置更容易失败）。因此只看总成功率不够，应结合 `episodes.json` 中失败位置和失败阶段一起判断。
 
 基本验证命令：
 

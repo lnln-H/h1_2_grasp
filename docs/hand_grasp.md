@@ -57,6 +57,10 @@ uv run python scripts/hand_grasp_editor.py hand=left
 
 默认 `grasp_poses/ftp_right.json` / `ftp_left.json`；S 保存、L 加载、R 重置。
 运行前及关闭窗口时自动保存；运行中保存准备好的姿态，不保存抬升瞬间。
+仓库只附带调试通过的右手抓姿 `grasp_poses/ftp_right_migrated.json`（对应 7.5×16×7 cm 物块）；
+默认文件不存在或与当前物块尺寸不符时会自动加载它。整机抓取优先使用与当前物块匹配的姿态，
+因此旧尺寸的遗留文件不会在无提示的情况下决定抓取。自己实验产生的姿态可用
+`*.local.json` 命名以免被提交。
 
 ```bash
 uv run python scripts/hand_grasp_editor.py pose=grasp_poses/my_ftp.json
@@ -89,10 +93,15 @@ uv run python -m experiments.newton_grasp task.grasp_pose="$(pwd)/grasp_poses/my
 下的腕部位姿转换到世界坐标，公式为 `p_world = p_object + R_object @ p_relative`，
 `q_world = q_object ⊗ q_relative`；因此相同相对抓姿可以用于不同的物块位置和朝向。
 通过 `task.symmetry_angle_deg` 选择物块局部 Z 轴 0° 或 180° 抓姿，默认 180°；
-角度和文件写入运行结果。任务侧每个控制周期读取当前状态，用 MuJoCo 雅可比转置计算一步
+角度和文件写入运行结果。物块绕竖直轴本身还有 180° 对称，两个候选的手部朝向都有效：
+整机任务用物块朝向把两者换算成世界手部朝向，再与机器人初始抓姿 `task.initial_rotation`
+比较完整旋转矩阵，取角度更小的那个。两者相差约 70–105°，区分明确。只比较手腕 z 轴
+不可行——两个候选的点积仅差约 0.03；用机械臂当前姿态作参照同样不可行，那与初始姿态无关。
+任务侧每个控制周期读取当前状态，用 MuJoCo 雅可比转置计算一步
 关节目标，并以零空间投影优化右肩 roll 和手肘与躯干的距离。右肩偏好、增益和间距可在
 `controller/pd.yaml` 中调整。手肘距离约束只检查当前与下一步的运动学几何，实际 PD 轨迹可能不同，
-并不等同于连续碰撞检测。当前抓姿在接近阶段可能陷入局部停滞，尚未通过抓取验证。
+并不等同于连续碰撞检测。使用当前编辑器抓姿可以完成抓取；区域边缘的物块位置仍可能因
+腕部朝向收敛不到 `task.orientation_tolerance_deg` 而停滞并超时失败。
 静态可达并不保证运动轨迹无碰撞或抓取成功。当前
 整机任务只控制右手；左手 v3 文件不能用于此入口。接近和下降时，整机将各屈曲关节
 伸展至关节下限，拇指 yaw 保持编辑器保存的角度；到位后，屈曲关节从张开位置线性运动至
