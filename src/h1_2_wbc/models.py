@@ -20,6 +20,8 @@ def robot_fingerprint():
     digest.update(Path(__file__).read_bytes())
     for name in ("body.xml", "left_hand.xml", "right_hand.xml", "defaults.xml", "source.json"):
         digest.update((ROBOT_DIR / name).read_bytes())
+    for name in ("left_d345i_support.stl", "right_d345i_support.stl"):
+        digest.update((ROBOT_DIR / "meshes" / name).read_bytes())
     return digest.hexdigest()
 
 

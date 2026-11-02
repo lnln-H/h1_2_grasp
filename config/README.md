@@ -55,15 +55,25 @@ Hydra 另存命令行覆盖记录。wheel 内含相同配置，安装后也可�
 和运行时限决定何时退出。
 
 抓取配置中的 `randomize_object` 默认开启；`object_xy_region` 定义按面积均匀采样的
-椭圆形右臂可靠工作区，当前覆盖
-约 8×12 cm。`run.seed=null` 表示每次运行使用新随机序列；设置整数种子可复现物块位置。
+椭圆形右臂可靠抓取区，当前覆盖
+约 5×9 cm。`run.seed=null` 表示每次运行使用新随机序列；设置整数种子可复现物块位置。
 `close_seconds` 控制同步 smoothstep 闭手，`min_close_fraction_before_lift` 控制稳定接触后最早
 起抬时刻，`grip_preload_rad` 控制接触成立后的低振动夹持预紧；
 `test_lift_height/test_lift_seconds` 控制连续试提，
 `lift_height/lift_seconds` 控制无停顿衔接的正式抬升；环境层继续执行关节速度和加速度限制。
 
-图形窗口均使用 Newton ViewerGL；`run.camera_window=true` 将腕部 RGB-D 图像显示在
-ViewerGL 内。相机图像仍由 MuJoCo 离屏传感器生成，用于 RGB-D 任务感知。
+图形窗口均使用 Newton ViewerGL；腕部 RGB-D 图像默认固定显示在 ViewerGL 右下角，
+设置 `run.camera_window=false` 可将其关闭。相机图像仍由 MuJoCo 离屏传感器生成，
+用于 RGB-D 任务感知。`viewer.camera_overlay_width` 和
+`viewer.camera_overlay_margin` 分别控制预览宽度与右下边距。
+
+抓取默认使用眼在手上的标定链路：右腕关节前向运动学乘以
+`perception.hand_eye` 固定外参，再将 RGB-D 点云转换到世界坐标。运行时不会读取
+MuJoCo 相机全局位姿或物块全局位姿来生成抓取目标。重新验证仿真手眼外参可运行：
+
+```bash
+uv run python -m experiments.calibrate_hand_eye run.headless=true
+```
 
 `run.show_contacts=true` 为整机 ViewerGL 启动时启用接触，手部工具使用
 `show_contacts=true`；也可在界面中切换。`simulation.contact_visualization` 的点半径、

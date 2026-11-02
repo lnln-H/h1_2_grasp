@@ -33,6 +33,8 @@
     <mesh name="right_wrist_roll_link" file="right_wrist_roll_link.STL" />
     <mesh name="right_wrist_pitch_link" file="right_wrist_pitch_link.STL" />
     <mesh name="logo_link" file="logo_link.STL" />
+    <mesh name="left_d345i_support" file="left_d345i_support.stl" />
+    <mesh name="right_d345i_support" file="right_d345i_support.stl" />
   </asset>
   <worldbody>
     <body name="pelvis" pos="0 0 1.03">
@@ -147,6 +149,9 @@
                       <inertial pos="0.027966999999999999 9.6000000000000002e-05 0.00073899999999999997" mass="0.124" fullinertia="0.0001373 0.00016999800000000001 8.4808000000000005e-05 -1.7100000000000001e-07 2.942e-06 -2.4999999999999999e-08" />
                       <joint name="left_wrist_yaw_joint" type="hinge" axis="0 0 1" range="-1.27 1.27" actuatorfrcrange="-19.0 19.0" user="31.4" class="robot_joint" />
                       <geom name="left_wrist_yaw_link_visual_0" pos="0 0 0" quat="1 0 0 0" class="robot_visual" type="mesh" mesh="wrist_yaw_link" rgba="0.1 0.1 0.1 1" />
+                      <body name="left_camera_support" pos="0.015 0 0.0425">
+                        <geom name="left_camera_support_visual" class="robot_visual" type="mesh" mesh="left_d345i_support" contype="0" conaffinity="0" group="2" rgba="0.12 0.62 0.82 1" />
+                      </body>
                       <frame name="left_hand_mount" pos="0.041500000000000002 0 0" quat="3.1746684776911598e-11 0.70710678122009851 -3.1746684773898948e-11 0.70710678115299652" />
                     </body>
                   </body>
@@ -189,6 +194,16 @@
                       <inertial pos="0.027966999999999999 -9.6000000000000002e-05 0.00073899999999999997" mass="0.124" fullinertia="0.0001373 0.00016999800000000001 8.4808000000000005e-05 1.7100000000000001e-07 2.942e-06 2.4999999999999999e-08" />
                       <joint name="right_wrist_yaw_joint" type="hinge" axis="0 0 1" range="-1.27 1.27" actuatorfrcrange="-19.0 19.0" user="31.4" class="robot_joint" />
                       <geom name="right_wrist_yaw_link_visual_0" pos="0 0 0" quat="1 0 0 0" class="robot_visual" type="mesh" mesh="wrist_yaw_link" rgba="0.1 0.1 0.1 1" />
+                      <body name="right_camera_support" pos="0.015 0 0.0425">
+                        <geom name="right_camera_support_visual" class="robot_visual" type="mesh" mesh="right_d345i_support" contype="0" conaffinity="0" group="2" rgba="0.95 0.48 0.12 1" />
+                        <body name="wrist_camera_body" pos="0.0095 0.0313 0.0183" quat="0.90330547 0.08718857 0.35772126 -0.22016558">
+                          <geom name="wrist_camera_visual" type="box" size="0.012 0.043 0.012" contype="0" conaffinity="0" group="2" rgba="0.055 0.06 0.065 1" />
+                          <geom name="wrist_camera_lens" type="cylinder" pos="0.013 0 0" quat="0.70710678 0 0.70710678 0" size="0.006 0.002" contype="0" conaffinity="0" group="2" rgba="0.04 0.10 0.16 1" />
+                          <geom name="wrist_camera_left_sensor" type="cylinder" pos="0.013 0.025 0" quat="0.70710678 0 0.70710678 0" size="0.004 0.002" contype="0" conaffinity="0" group="2" rgba="0.07 0.12 0.16 1" />
+                          <geom name="wrist_camera_right_sensor" type="cylinder" pos="0.013 -0.025 0" quat="0.70710678 0 0.70710678 0" size="0.004 0.002" contype="0" conaffinity="0" group="2" rgba="0.07 0.12 0.16 1" />
+                          <camera name="wrist_camera" pos="0.018 0.025 0" xyaxes="-0.088 -0.996 0 0 0 1" fovy="58" />
+                        </body>
+                      </body>
                       <frame name="right_hand_mount" pos="0.041500000000000002 0 0" quat="0.70710678122009851 0 0.70710678115299652 0" />
                     </body>
                   </body>

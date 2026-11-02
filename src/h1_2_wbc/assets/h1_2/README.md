@@ -6,6 +6,8 @@ all 88 official mesh blob hashes.
 
 - `body.xml`: body and arms, 27 active joints, `floating_base_joint`, and
   `left_hand_mount`/`right_hand_mount` frames at the official wrist transforms.
+  It also mounts the project-provided left/right D345I wrist supports and a
+  visual/MuJoCo wrist camera near the center of the right support.
 - `left_hand.xml`, `right_hand.xml`: neutral palm-rooted submodels named
   `left_base_link` / `right_base_link`. Each has six motors, six passive joints
   and six native joint equalities. All child frames follow the official URDF.

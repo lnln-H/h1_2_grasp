@@ -7,6 +7,8 @@ camera_position: [2.0, -2.0, 1.8]
 camera_lookat: [0.25, -0.08, 1.0]
 render_hz: ${simulation.render_hz}
 camera_window: ${run.camera_window}
+camera_overlay_width: 360
+camera_overlay_margin: 16
 show_contacts: ${run.show_contacts}
 keys:
   reset: R

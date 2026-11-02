@@ -12,7 +12,7 @@ run:
   headless: false
   seconds: 35.0
   realtime: true
-  camera_window: false
+  camera_window: true
   show_contacts: false
   snapshot: false
   stop_on_completion: true

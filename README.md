@@ -18,9 +18,10 @@ uv run h1-workbench task=switch task.desired_on=false run.headless=true
 
 # Newton ViewerGL 窗口（macOS、Linux、Windows 均使用普通 Python）
 uv run python -m experiments.newton_grasp
+uv run python -m experiments.calibrate_hand_eye run.headless=true
 uv run python -m experiments.newton_switch
 # 在 ViewerGL 中显示腕部相机图像
-uv run python -m experiments.newton_grasp run.camera_window=true
+uv run python -m experiments.newton_grasp
 # 启动时显示实际接触
 uv run python -m experiments.newton_grasp run.show_contacts=true
 ```
@@ -42,7 +43,8 @@ cd /home/lnln/sim/newton_h1_2_scene
 [config/task/grasp.yaml](config/task/grasp.yaml) 的 `object_xy_region` 控制；设置
 `task.randomize_object=false` 可恢复 XML 固定位置。随机化只发生在 reset，抓取过程中
 物块始终是受重力和接触作用的动态刚体。默认在中心 `[0.115,-0.22] m`、半径
-`[0.04,0.06] m` 的椭圆内按面积均匀采样，覆盖约 8×12 cm 的固定基座右臂可靠工作区。
+`[0.025,0.045] m` 的椭圆内按面积均匀采样，覆盖约 5×9 cm 的固定基座右臂可靠抓取区。
+这不是手臂仅能到达的范围，而是当前固定腕姿无需重新规划即可形成稳定力闭合的范围。
 整张物理桌面超过单只固定右臂的可达范围。
 
 若出现 `ModuleNotFoundError`，先用同一个解释器执行
@@ -129,13 +131,13 @@ src/h1_2_wbc/assets/
     left_hand.xml           # 六主动关节、六从动关节及 mimic
     right_hand.xml
     defaults.xml            # 共享关节、接触参数
-    meshes/                 # 88 个官方网格
+    meshes/                 # 88 个官方网格和左右腕部 D345I 支架
     source.json             # 固定官方提交及校验值
   scenes/
     common.xml              # 地面、灯光、材质和显示
     grasp.xml               # 桌子、7.5×16×7 cm / 0.05 kg 动态物块
     switch.xml              # 墙面、开关面板和活动摇臂
-    hand_sensors.xml        # 相机和工具点的挂载位置
+    hand_sensors.xml        # 工具点和指尖 site 的挂载位置
   hand_grasp/               # 独立左右手调姿场景
 ```
 
@@ -191,17 +193,19 @@ uv run python scripts/hand_grasp_editor.py headless=true grasp_test=true pose=/t
 PD。机器人先以模型原始关节姿态启动并保持 1 秒，再先向上抬到安全高度、在物块上方
 完成横向移动，最后垂直下降到抓取位；不会
 把 IK 解写入初始 `qpos`。加入平滑加减速后，多个随机初始位置的 CPU 无界面验收均进入 DONE：
-真实对向接触成立；六个主动手指按 4.5 秒同步 smoothstep 闭合，轨迹达到 75% 且夹持稳定后
-立即起抬，剩余闭合量由底层限速柔和完成；随后用连续末端轨迹完成
+真实对向接触成立；六个主动手指按 4.5 秒同步 smoothstep 闭合，轨迹达到 90% 且夹持稳定后
+开始试抬，剩余闭合量由底层限速柔和完成；随后用连续末端轨迹完成
 2.5 秒试提和 6 秒正式抬升，两段之间不停车，最终到达 100 mm 末端目标。随机位置测试中
-0.05 kg 物块实际抬升约 77.6 mm，并保持 1.5 秒；
+0.05 kg 物块实际抬升约 75--77 mm，并连续保持 3 秒；
 `run.require_success=true`
 返回 0。程序只在 reset 设置初始位置，抓取过程中没有改写物块位姿或
 放宽成功判据。开关环境及短时入口回归通过；完整 ON/OFF 结果仍需分别运行验收。
 
-稳定接触后，手指不再继续追踪完全闭合姿态，而是以实际接触角度加 `0.025 rad` 小预紧
-保持物块。右手采用 `Kp=180`、`Kd=28` 和 `12 N·m` 力矩上限，避免高刚度满力矩挤压
-激发接触振动。45 秒持续保持测试中，35–45 秒稳定段的 XY 摆幅约为 0.68/1.53 mm。
+稳定接触后，手指不再继续追踪完全闭合姿态，而是以实际接触角度加 `0.04 rad` 小预紧
+保持物块。检测到实际抬升落后或稳定接触丢失时，每 0.5 秒仅增加 `0.005 rad`，上限
+`0.08 rad`。右手采用 `Kp=180`、`Kd=28` 和 `15 N·m` 力矩上限，避免一步跳到大夹紧力
+而激发接触振动。抓取建立与试抬阶段要求拇指和至少两个不同手指具有受力接触；保持阶段
+则要求物块持续离桌并保有真实对向接触，避免因接触力在相邻指节间切换而产生误判。
 
 ## 代码与发行
 
