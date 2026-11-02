@@ -45,7 +45,7 @@ uv run python scripts/hand_grasp_editor.py hand=left
 
 空格记录当前状态，屈曲主动目标向内增加 0.1 rad 并裁剪到限位，拇指
 `thumb_1_joint` 目标保持不变。屈曲目标在 1.5 秒内线性闭合，两秒 smoothstep 上移 10 cm，再保持一秒。
-独立手与整机的手部 PD 增益共用 `controller/pd.yaml` 的 `controller.hand` 配置，默认 Kp=10、Kd=0.2；
+独立手与整机的手部 PD 增益共用 `controller/pd.yaml` 的 `controller.hand` 配置，默认 Kp=180、Kd=28；
 独立手模型的电机受官方 **±10 N·m** 限幅，整机右手使用配置的 ±15 N·m。
 目标更新 50 Hz，PD 力矩每个 500 Hz 物理子步重新计算；ViewerGL 目标显示频率为 50 Hz。
 
@@ -88,7 +88,7 @@ uv run python -m experiments.newton_grasp task.grasp_pose="$(pwd)/grasp_poses/my
 编辑器按 S 或退出窗口时保存。整机任务使用当前物块的位置和朝向，把保存的物块坐标系
 下的腕部位姿转换到世界坐标，公式为 `p_world = p_object + R_object @ p_relative`，
 `q_world = q_object ⊗ q_relative`；因此相同相对抓姿可以用于不同的物块位置和朝向。
-通过 `task.symmetry_angle_deg` 选择物块局部 Z 轴 0° 或 180° 抓姿，默认 180°；
+通过 `task.symmetry_angle_deg` 选择物块局部 Z 轴 0° 或 180° 抓姿；内置抓姿默认使用 0°；
 角度和文件写入运行结果。任务侧每个控制周期读取当前状态，用 MuJoCo 雅可比转置计算一步
 关节目标，并以零空间投影优化右肩 roll 和手肘与躯干的距离。右肩偏好、增益和间距可在
 `controller/pd.yaml` 中调整。手肘距离约束只检查当前与下一步的运动学几何，实际 PD 轨迹可能不同，

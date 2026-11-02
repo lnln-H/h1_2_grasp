@@ -22,7 +22,7 @@ initial_rotation: [[-0.07316850969412683, 0.9973144657978626, -0.003197733488686
 initial_orientation_site: true
 grasp_pose: null  # null: prefer the editor pose, then use the bundled fallback
 use_saved_pose: true
-symmetry_angle_deg: 180  # 0 or 180 about the object local Z axis
+symmetry_angle_deg: 0  # bundled pose already matches the object's configured yaw
 observe_delay: 3.0
 observe_timeout: 7.0
 pregrasp_height: 0.13
@@ -36,9 +36,9 @@ approach_offset: 0.008
 approach_seconds: 4.0
 close_delta: 0.0
 close_seconds: 4.5
-min_close_fraction_before_lift: 0.90
-grip_preload_rad: 0.05
-max_grip_preload_rad: 0.10
+min_close_fraction_before_lift: 1.0
+grip_preload_rad: 0.08
+max_grip_preload_rad: 0.12
 grip_recovery_step_rad: 0.0025
 grip_recovery_interval: 0.5
 close_timeout: 15.0
@@ -46,8 +46,8 @@ contact_confirm_seconds: 0.4
 grasp_contact_force: 0.05
 min_finger_contacts: 2
 test_lift_height: 0.03
-test_lift_seconds: 2.5
-test_lift_timeout: 6.0
+test_lift_seconds: 4.0
+test_lift_timeout: 10.0
 test_lift_confirm_seconds: 0.3
 min_test_lift: 0.01
 lift_height: 0.10
