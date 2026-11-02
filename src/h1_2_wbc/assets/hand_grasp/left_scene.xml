@@ -5,6 +5,7 @@
   <default>
     <geom condim="4" friction="2.5 0.01 0.001" solref="0.004 1" solimp="0.95 0.99 0.001" contype="2" conaffinity="3" />
   </default>
+  <include file="../scenes/grasp_object.xml" />
   <asset>
     <model name="left_hand" file="../h1_2/left_hand.xml" />
   </asset>
@@ -20,9 +21,9 @@
       <attach model="left_hand" body="left_base_link" prefix="" />
     </body>
     <body name="hand_target" mocap="true" pos="0 0 .18" quat=".707106781 0 .707106781 0" />
-    <body name="block" pos=".13 0 .025">
+    <body name="block" pos=".13 0 .035" quat=".32391741819814956 0 0 .9460853588275453">
       <freejoint name="block_free" />
-      <geom name="block_collision" type="box" size=".05 .025 .025" mass=".1" rgba=".9 .25 .1 1" />
+      <geom name="block_collision" class="grasp_object" />
     </body>
   </worldbody>
   <equality>

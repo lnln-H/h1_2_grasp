@@ -3,10 +3,27 @@
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
+
+
+def latest_migrated_pose(source: Path, compatible) -> Path | None:
+    """Find the most recently saved compatible migration of an editor pose."""
+    candidates = sorted(source.parent.glob(f"{source.stem}_migrated*.json"),
+                        key=lambda candidate: candidate.stat().st_mtime, reverse=True)
+    pattern = re.compile(re.escape(source.stem) + r"_migrated(?:_\d+)?\.json$")
+    for candidate in candidates:
+        if not candidate.is_file() or not pattern.fullmatch(candidate.name):
+            continue
+        try:
+            if compatible(candidate):
+                return candidate
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+    return None
 
 
 @dataclass(frozen=True)
@@ -21,6 +38,7 @@ class SavedGraspPose:
     recommended_block_xy: tuple[float, float]
     recommended_block_yaw_rad: float
     pregrasp_clearance_m: float
+    editor_pose: bool = False
 
 
 def load_grasp_pose(path: str | Path) -> SavedGraspPose:
@@ -28,6 +46,8 @@ def load_grasp_pose(path: str | Path) -> SavedGraspPose:
 
     with Path(path).open(encoding="utf-8") as stream:
         payload = json.load(stream)
+    if payload.get("version") == 3:
+        return _load_editor_pose(payload, path)
     wrist = payload["wrist_in_object"]
     hand_base = payload["hand_base_in_object"]
     task = payload["table_task"]
@@ -46,10 +66,45 @@ def load_grasp_pose(path: str | Path) -> SavedGraspPose:
     )
 
 
+def _load_editor_pose(payload, path):
+    """Read the editor's right-hand object-relative pose and motor targets."""
+    from h1_2_wbc.models import MODEL_ID
+
+    if payload.get("model") != MODEL_ID or payload.get("side") != "right":
+        raise ValueError("Whole-body grasp requires an official FTP right-hand editor pose")
+    if payload.get("units") != "m,rad" or payload.get("quaternion_order") != "wxyz":
+        raise ValueError("Editor pose must use meters, radians, and wxyz quaternions")
+    if "wrist_in_object" not in payload or "finger_targets" not in payload:
+        raise ValueError("Editor pose lacks relative wrist data; reload and save it using the updated editor")
+    wrist, hand, fingers = payload["wrist_in_object"], payload["hand_in_block"], payload["finger_targets"]
+    position = np.asarray(wrist["position_m"], dtype=float)
+    hand_position = np.asarray(hand["position"], dtype=float)
+    size = np.asarray(payload["block_size_m"], dtype=float)
+    if any(a.shape != (3,) or not np.isfinite(a).all() for a in (position, hand_position, size)):
+        raise ValueError("Invalid editor pose position or object size")
+    opened = {name: float(value) for name, value in fingers["open"].items()}
+    closed = {name: float(value) for name, value in fingers["closed"].items()}
+    if not opened or set(opened) != set(closed) or not all(np.isfinite(list(opened.values()) + list(closed.values()))):
+        raise ValueError("Editor pose has invalid finger targets")
+    return SavedGraspPose(
+        name=Path(path).stem,
+        object_size=size,
+        wrist_position_in_object=position,
+        wrist_quaternion_in_object=_normalized(wrist["quaternion_wxyz"]),
+        hand_base_position_in_object=hand_position,
+        open_fingers=opened,
+        closed_fingers=closed,
+        recommended_block_xy=(0.0, 0.0),
+        recommended_block_yaw_rad=0.0,
+        pregrasp_clearance_m=0.0,
+        editor_pose=True,
+    )
+
+
 def _normalized(values) -> np.ndarray:
     quaternion = np.asarray(values, dtype=np.float64)
     norm = float(np.linalg.norm(quaternion))
-    if norm < 1.0e-12:
+    if quaternion.shape != (4,) or not np.isfinite(quaternion).all() or norm < 1.0e-12:
         raise ValueError("抓姿四元数不能为零")
     return quaternion / norm
 

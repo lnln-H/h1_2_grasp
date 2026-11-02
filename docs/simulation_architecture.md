@@ -14,9 +14,9 @@ flowchart LR
     P[Hydra 配置] --> B
     B --> E[仿真环境]
     E -->|状态和传感器观测| T[任务逻辑]
-    T --> C[运动控制器]
-    C -->|关节目标| E
-    E -->|目标加减速整形和 PD 力矩| S[Newton 物理求解]
+    T --> I[任务侧运动学与逆解]
+    I -->|关节目标| E
+    E -->|目标限速和 PD 力矩| S[Newton 物理求解]
     S -->|下一状态和接触| E
     E --> V[Viewer 和结果记录]
 ```
@@ -26,7 +26,8 @@ flowchart LR
 - **模型与场景**定义物理世界：机器人、桌子、物体、质量、关节、碰撞几何、相机等。
 - **环境**管理世界状态并提供交互接口：接收动作、推进仿真、返回观测。
 - **任务**决定要完成什么，何时切换阶段、成功或失败。
-- **控制器**根据任务目标生成可执行的关节目标，例如用逆运动学得到手臂姿态。
+- **任务侧运动学**根据观测和任务目标求解逆运动学，生成关节目标。
+- **追踪控制器**属于环境，依据关节目标与当前状态计算 PD 力矩。
 - **求解器**根据力、约束和接触计算物理状态如何变化。
 - **Viewer 与日志**帮助我们观察和复现实验。
 - **配置**组织模型路径、频率、控制参数、场景和任务参数。
@@ -104,14 +105,13 @@ action = {
 
 对应顺序分别由 `robot_joint_names` 和 `hand_joint_names` 提供，位置单位为弧度。完整场景的 `qpos`、`qvel` 还可能包含物块、浮动基座或从动关节；不要假定它们与动作数组具有相同顺序。任务侧使用的状态快照定义在 [interaction.py](../src/h1_2_wbc/envs/interaction.py)，包含时间、关节、接触、物体状态和可选相机观测。
 
-本项目的 `step()` 先用最大速度、最大加速度和停止距离约束，把跳变的关节目标整形成
-平滑的梯形速度轨迹，再用配置的 PD 增益计算力矩：
+本项目的 `step()` 先对关节目标限速，再用配置的 PD 增益计算力矩：
 
 ```text
-力矩 = Kp × (平滑后的目标位置 - 当前关节位置) - Kd × 当前关节速度
+力矩 = Kp × (限速后的目标位置 - 当前关节位置) - Kd × 当前关节速度 + 重力前馈
 ```
 
-力矩再按电机限制裁剪，之后由 Newton 求解。PD 增益来自 [controller/pd.yaml](../config/controller/pd.yaml)，不随每个动作发送。这样任务只需表达期望位置，环境集中维护执行器限制和物理推进；要研究动态增益或直接力矩控制，则需要明确设计并同步修改动作空间、环境和控制器。
+双臂重力前馈默认开启，每个控制周期更新；力矩再按电机限制裁剪，之后由 Newton 求解。PD 增益来自 [controller/pd.yaml](../config/controller/pd.yaml)，不随每个动作发送。这样任务只需表达期望位置，环境集中维护执行器限制和物理推进；要研究动态增益或直接力矩控制，则需要明确设计并同步修改动作空间、环境和控制器。
 
 **Gymnasium 接口不等于已经实现强化学习任务。** 当前基础环境返回零奖励，也不自行终止或截断。实际训练还需要任务 wrapper 定义奖励、成功/失败终止、时间截断以及适合算法的动作范围或归一化。现有状态机实验是控制任务示例，不是训练代码。
 
@@ -123,10 +123,7 @@ Newton 导入 XML 后，内部对象名称和顺序可能与源模型不同。�
 
 ### 任务负责目标、阶段和评价
 
-任务逻辑接收状态，输出动作，并决定何时完成。默认 [GraspTask](../experiments/newton_grasp.py)
-先在当前位置安全上抬，再在高处移动到物块正上方，然后垂直下降，之后执行闭指、试抬、
-抬升和保持；[SwitchTask](../experiments/newton_switch.py) 则负责观察、对准、按压、撤回与复核。
-两者各自维护失败原因和事件。
+任务逻辑接收状态，输出动作，并决定何时完成。[GraspTask](../experiments/newton_grasp.py) 的主要阶段是观察、预抓取、接近、闭指、试抬、抬升、保持、放回和释放；[SwitchTask](../experiments/newton_switch.py) 则负责观察、对准、按压、撤回与复核。两者各自维护失败原因和事件。
 
 拆成阶段的价值在于：每一步都可以单独观察输入、目标和失败条件。例如“看到物块”“手接触物块”“拇指与手指对向接触”“物块跟随抬升”是不同事件；出现接触点不代表抓取成功。
 
@@ -139,15 +136,15 @@ Newton 导入 XML 后，内部对象名称和顺序可能与源模型不同。�
 | `stage`、`finished`、`success`、`reason`、`events` | 描述阶段和执行结果。 |
 | `result_details(state)` | 返回任务特有的结果字段。 |
 
-任务构造函数接收控制器、配置和初始状态，重置时重新创建。若添加新任务，可以参考现有实验中的类实现这些约定，再通过 `run_experiment(config, task_factory)` 接入共享运行循环。当前 [experiments/launch.py](../experiments/launch.py) 只分发 grasp 和 switch；新实验可以先使用自己的 `python -m experiments.<模块名>` 入口。
+任务构造函数接收机器人模型、元数据和配置；`reset_options(rng)` 指定场景初始条件，`initial_joint_positions(state)` 计算初始关节位置，`reset(state)` 初始化任务，重置时重新创建。若添加新任务，可以参考现有实验中的类实现这些约定，再通过 `run_experiment(config, task_factory)` 接入共享运行循环。当前 [experiments/launch.py](../experiments/launch.py) 只分发 grasp 和 switch；新实验可以先使用自己的 `python -m experiments.<模块名>` 入口。
 
-设计判据时应写清信息来源。当前视觉抓取定位通过腕部 RGB-D 估计目标；`object_position` 是仿真真值，可用于评价抬升。若策略直接使用真值，应在实验报告中说明，不能将其描述为纯视觉策略。
+设计判据时应写清信息来源。默认保存抓姿路径使用 `object_position` 仿真真值定位；备用视觉路径通过腕部 RGB-D 估计目标，真值也用于评价抬升。若策略直接使用真值，应在实验报告中说明，不能将其描述为纯视觉策略。
 
-### 控制器负责目标生成
+### 任务求解目标，环境追踪目标
 
-[WorkbenchController](../src/h1_2_wbc/controllers/workbench.py) 将任务请求转成关节目标：`move()` 用右臂 IK 求解指定工具点位置，`set_hand()` 设置手型，`close_from_current()` 从测量关节角增加屈曲目标并保持拇指 yaw，`action()` 返回身体和手部目标数组。
+任务持有的 [TaskMotion](../src/h1_2_wbc/tasks/motion.py) 将任务请求转成关节目标：`move()` 用右臂 IK 求解指定工具点位置，`set_hand()` 设置手型，`close_from_current()` 从测量关节角增加屈曲目标并保持拇指 yaw，`action()` 返回身体和手部目标数组。
 
-这里的控制器和环境中的 PD 分属不同层次：前者决定**希望关节到哪里**，后者根据目标与当前状态计算**施加多大力矩**。将它们区分，可以分别调试路径、IK、关节跟踪和接触，而不是把所有问题都归因于“控制器不好”。
+任务侧运动学与环境中的 [JointPDTracker](../src/h1_2_wbc/controllers/joint_pd.py) 分属不同层次：前者决定**希望关节到哪里**，后者根据目标与当前状态计算**施加多大力矩**。将它们区分，可以分别调试路径、IK、关节跟踪和接触，而不是把所有问题都归因于“控制器不好”。
 
 ## 6. 运行循环、时间与 Viewer
 
@@ -158,8 +155,7 @@ Newton 导入 XML 后，内部对象名称和顺序可能与源模型不同。�
 | 环节 | 频率 | 作用 |
 | --- | --- | --- |
 | 物理步进 | 500 Hz | 每个子步 2 ms，用于动力学与接触求解。 |
-| 任务目标更新 | 50 Hz | 每 20 ms 更新一次关节位置目标。 |
-| PD/重力前馈 | 500 Hz | 每个物理子步按当前状态重算 PD；左右臂叠加 `g(q)`。 |
+| 控制更新 | 50 Hz | 每 20 ms 更新关节目标；PD 力矩在每个物理子步重新计算。 |
 | 显示目标 | 50 Hz | Viewer 尝试按该频率刷新；实际显示速度取决于计算负载。 |
 | 腕部相机普通采样 | 上限 20 Hz | 使用缓存控制普通请求频率；任务也可以请求强制采样。 |
 
@@ -175,7 +171,7 @@ Hydra 配置把可调参数从执行逻辑中分离。学生应能在不改求�
 | --- | --- |
 | 抓取路径、阶段时间、成功判据 | [task/grasp.yaml](../config/task/grasp.yaml) 与 [newton_grasp.py](../experiments/newton_grasp.py) |
 | 开关路径、目标状态和阶段 | [task/switch.yaml](../config/task/switch.yaml) 与 [newton_switch.py](../experiments/newton_switch.py) |
-| PD 增益、关节速度/加速度限制、IK 与手型 | [controller/pd.yaml](../config/controller/pd.yaml)、[controllers/workbench.py](../src/h1_2_wbc/controllers/workbench.py) |
+| PD 增益、关节限速、IK 与手型 | [controller/pd.yaml](../config/controller/pd.yaml)、[tasks/motion.py](../src/h1_2_wbc/tasks/motion.py) |
 | 重力、频率、碰撞和求解器 | [simulation/mujoco.yaml](../config/simulation/mujoco.yaml) |
 | 场景路径、机器人初始位姿、相机 | [scene/grasp.yaml](../config/scene/grasp.yaml)、[scene/switch.yaml](../config/scene/switch.yaml) |
 | 桌子、物块、开关的几何与质量 | [assets/scenes/](../src/h1_2_wbc/assets/scenes/) 中的源 XML |
@@ -197,7 +193,7 @@ uv run python -m experiments.newton_grasp run.headless=true run.seconds=1 contro
 
 从对应的 `experiments/` 脚本开始，阅读各阶段的进入条件、使用的观测、动作和退出条件。若只是改变阶段时间或路径偏移，优先检查对应任务配置；若要改变策略，再修改任务脚本或控制器。记录失败阶段和原因，结合腕部图像、接触、物体轨迹与力矩分析，不要为了让结果变绿而放宽判据或直接移动物体。
 
-目前默认固定基座且开启重力。整机抓取已恢复重构前验证过的抓姿、逐关节增益、左右臂重力前馈和子步 PD，并通过真实接触、抬升及保持验收。开关任务仍应分别验证 ON/OFF；基础环境能运行不代表每个具体任务必然完成。
+目前默认固定基座且开启重力与双臂电机重力前馈，抓取使用保存的相对抓姿和物块真值；开关任务曾因腕部视觉无法识别完整面板而失败。基础环境能运行不代表两项任务已完成。应以当前运行记录为准，重新验证后再报告效果。
 
 ### 更换或增加场景
 

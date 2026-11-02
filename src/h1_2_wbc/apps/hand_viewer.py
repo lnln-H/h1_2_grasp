@@ -15,6 +15,7 @@ import pyglet
 import warp as wp
 
 from h1_2_wbc.apps.contact_visualization import MuJoCoContactDisplay
+from h1_2_wbc.envs.hand import migrated_pose_path
 from h1_2_wbc.envs.render_geometry import show_scene_geometry
 from h1_2_wbc.paths import ASSET_DIR
 from h1_2_wbc.transforms import quat_rpy, rpy_quat
@@ -101,10 +102,17 @@ class HandViewer(newton.viewer.ViewerGL):
                 self.editor.save(self.pose_path)
                 self.status = f"Saved: {self.pose_path.name}"
             elif name == "load":
-                self.editor.load(self.pose_path)
+                source = self.pose_path
+                migrated = self.editor.load(source)
+                if migrated:
+                    self.pose_path = migrated_pose_path(source)
                 self._paused = True
                 self.drag = None
-                self.status = f"Loaded: {self.pose_path.name}"
+                self.status = (
+                    f"Object size changed; check contacts. Saving to {self.pose_path.name}"
+                    if migrated
+                    else f"Loaded: {self.pose_path.name}"
+                )
             elif name in ("open", "close"):
                 if self.editor.simulating:
                     raise ValueError("Pause before adjusting the fingers")
@@ -139,6 +147,9 @@ class HandViewer(newton.viewer.ViewerGL):
         imgui.same_line()
         if imgui.button("Close fingers"):
             self._action("close")
+        xyz, quat = self.editor.hand_in_block()
+        imgui.text(f"Hand in object (m): {xyz[0]:.3f}, {xyz[1]:.3f}, {xyz[2]:.3f}")
+        imgui.text(f"Quat wxyz: {quat[0]:.3f}, {quat[1]:.3f}, {quat[2]:.3f}, {quat[3]:.3f}")
         imgui.text(f"Selected: {self.selected}")
         imgui.text_wrapped("Drag palm or finger. Shift + drag rotates hand. Middle drag orbits camera.")
         if not self.editor.simulating:

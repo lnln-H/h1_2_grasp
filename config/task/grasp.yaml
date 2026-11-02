@@ -3,12 +3,16 @@ randomize_object: true
 object_xy_region:
   # Uniform-area ellipse matching the fixed-base right arm's reliable workspace.
   shape: ellipse
-  center: [0.115, -0.22]
-  # Keep samples inside the fixed-base arm's force-closure and camera region.
-  radii: [0.025, 0.045]
+  # Off the robot's centre line so the body does not hide the object from
+  # the overview camera, and free of saved right-hand poses in the old region.
+  center: [0.115, -0.30]
+  radii: [0.04, 0.06]
 initialize_at_target: false
 initial_hold_seconds: 1.0
-safe_transit_clearance: 0.15
+elbow_open_seconds: 1.0
+prepare_arm:
+  right_shoulder_roll_joint: -0.4
+safe_transit_clearance: 0.08
 safe_lift_seconds: 2.0
 above_object_seconds: 3.0
 descent_seconds: 4.0
@@ -16,15 +20,16 @@ observe: [0.05725309, -0.30413342, 1.00683371]
 initial_site: grasp_site
 initial_rotation: [[-0.07316850969412683, 0.9973144657978626, -0.0031977334886869116], [0.9963655748755352, 0.07323835263600917, 0.04349465376466716], [0.04361204411725244, -0.000003672570131549313, -0.9990485421612043]]
 initial_orientation_site: true
-grasp_pose: grasp_poses/right_ftp_table_grasp.json
-# This file supplies only the object-relative wrist/finger geometry. Its world
-# translation always comes from calibrated RGB-D localization.
+grasp_pose: null  # null: use the right-hand editor's default saved pose
+use_saved_pose: true
+symmetry_angle_deg: 180  # 0 or 180 about the object local Z axis
 observe_delay: 3.0
 observe_timeout: 7.0
 pregrasp_height: 0.13
 pregrasp_seconds: 3.0
 motion_timeout: 30.0
 position_tolerance: 0.025
+orientation_tolerance_deg: 30.0
 joint_tolerance_deg: 5.0
 speed_tolerance_deg_s: 8.0
 approach_offset: 0.008
@@ -32,9 +37,9 @@ approach_seconds: 4.0
 close_delta: 0.0
 close_seconds: 4.5
 min_close_fraction_before_lift: 0.90
-grip_preload_rad: 0.04
-max_grip_preload_rad: 0.08
-grip_recovery_step_rad: 0.005
+grip_preload_rad: 0.05
+max_grip_preload_rad: 0.10
+grip_recovery_step_rad: 0.0025
 grip_recovery_interval: 0.5
 close_timeout: 15.0
 contact_confirm_seconds: 0.4

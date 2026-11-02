@@ -3,8 +3,11 @@ enabled: true
 width: 1360
 height: 980
 title: H1-2 manipulation | Newton ViewerGL
-camera_position: [2.0, -2.0, 1.8]
-camera_lookat: [0.25, -0.08, 1.0]
+# Absolute fallback pose. A scene that defines viewer_camera_focus /
+# viewer_camera_direction / viewer_camera_distance is resolved by
+# resolve_camera() when the viewer is created, which then takes precedence.
+camera_position: ${scene.viewer_camera_position}
+camera_lookat: ${scene.viewer_camera_lookat}
 render_hz: ${simulation.render_hz}
 camera_window: ${run.camera_window}
 camera_overlay_width: 360

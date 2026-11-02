@@ -10,9 +10,9 @@ src/h1_2_wbc/
   models.py                机器人装配、精确 XML 导出与资源指纹
   joints.py                身体与手部主动关节分组
   envs/                    XML 场景装配、Newton 物理环境、独立手环境
-  controllers/             整机关节 PD/IK、手部 PD、耦合手指 IK
+  controllers/             环境关节 PD 追踪、独立手 PD 与耦合手指 IK
   perception/              腕部 RGB-D 物块/开关定位
-  tasks/                   独立手闭指抬升状态机
+  tasks/                   任务侧 IK 与目标生成、独立手闭指抬升状态机
   runtime/                 整机仿真循环与独立手调姿运行时
   apps/                    Hydra 应用入口和显示
 scripts/                    独立手交互工具
@@ -34,31 +34,34 @@ experiments/                独立的 grasp/switch 任务控制脚本及验收
 | `transforms.py` | MuJoCo wxyz 四元数、旋转矩阵和欧拉角转换。 |
 | `envs/build_robot.py` | 官方 URDF 到身体/左右手 MJCF 的可复现转换；Hydra `model.yaml` 指定输入输出。 |
 | `envs/build_scene.py` | 读取机器人和独立场景 XML，挂载传感器，应用运行参数，生成并校验场景；不创建程序化几何。对应 `h1-build-scene`。 |
-| `envs/workbench.py` | Gymnasium 环境：分步骤建立求解器、关节映射、执行器和空间；接收身体和手部关节目标，经过速度/加速度限制与自动减速后使用配置的 PD 增益计算力矩，推进 Newton 物理，返回观测和接触；管理相机和重置。 |
+| `envs/workbench.py` | Gymnasium 环境：分步骤建立求解器、关节映射、执行器和空间；接收身体和手部关节目标，使用配置的 PD 增益计算限速后的力矩，推进 Newton 物理，返回观测和接触；管理相机和重置。 |
 | `envs/interaction.py` | 环境状态快照的数据结构；任务不访问仿真器内部状态。 |
 | `envs/hand.py` | 独立左右手模型、mimic、静态调姿、接触及 v3 JSON 保存/加载。 |
 | `envs/render_geometry.py` | 为 ViewerGL 标记任务场景可见几何及可配置地面颜色，不修改碰撞行为。 |
-| `controllers/workbench.py` | 任务侧 IK 和手指目标生成；读取状态快照，输出身体和手的关节目标位置，不计算物理力矩。 |
+| `controllers/joint_pd.py` | 环境内关节目标限速与 PD 追踪，每物理子步计算受限力矩。 |
+| `kinematics/ik.py` | 使用 MuJoCo 雅可比转置从当前状态计算一步右臂关节增量，零空间优化肩部和肘部姿态。 |
+| `tasks/motion.py` | 任务侧关节目标和手型生成；组合独立 IK 求解器并从状态快照生成目标，不计算物理力矩。 |
 | `controllers/hand_pd.py` | 独立手角度目标到限幅 PD 力矩。 |
 | `controllers/finger_ik.py` | 暂停时用耦合雅可比拖拽指节，计入从动关节传动关系。 |
 | `perception/wrist.py` | 从 RGB-D 颜色和深度定位物块、拟合开关平面、识别摇臂状态；不使用目标真实位姿定位。 |
 | `tasks/hand_grasp.py` | 独立手闭指/抬升/保持；检查抬升、相对跟随、承载力及地面支撑。 |
-| `runtime/workbench.py` | 整机任务创建、reset 时的物块初始位置采样、仿真循环、结果和遥测；每轮调用 viewer 的 `render()`。 |
-| `runtime/hand_editor.py` | 组合独立手环境、手指 IK、50 Hz PD 和抓取状态机。 |
+| `runtime/workbench.py` | 整机任务创建、仿真循环、结果和遥测；每轮调用 viewer 的 `render()`。 |
+| `runtime/hand_editor.py` | 组合独立手环境、手指 IK、50 Hz 目标更新、500 Hz PD 和抓取状态机。 |
 | `apps/workbench.py` | 简短的实验入口：创建仿真、初始化任务并执行。 |
 | `apps/workbench_viewer.py` | 从 Hydra 配置创建 ViewerGL，处理按键、面板、相机与接触显示，并通过回调请求任务操作；无窗口模式提供相同接口的空 viewer。 |
+| `apps/workbench_recorder.py` | 按需使用无窗口 ViewerGL 录制视频、保存阶段截图和最终帧；不启用时不创建渲染器。 |
 | `apps/hand_viewer.py` | 手部 ViewerGL、手掌/手指射线拾取、鼠标拖拽和 ImGui 调姿面板；显示状态从独立手 MuJoCo 状态同步。 |
 | `apps/contact_visualization.py` | 原生 MuJoCo CPU 接触点/力显示；MuJoCo-Warp 和其他 Newton 后端可使用 Newton Contacts 与力观测接口。 |
 | `apps/display.py` | 腕部 RGB-D 识别结果叠加。 |
 
-各子包的 `__init__.py` 仅声明 Python 包，无隐藏初始化。整机任务通过 `run_experiment(config, task_factory)` 接入共享运行器；工厂接收任务侧控制器、配置和环境状态快照。任务通过 `act(state)` 返回动作，重置时重新创建。
+各子包的 `__init__.py` 仅声明 Python 包，无隐藏初始化。整机任务通过 `run_experiment(config, task_factory)` 接入共享运行器；工厂接收机器人模型、元数据和配置；任务自行管理运动学、初始化和目标生成，通过 `act(state)` 返回动作，重置时重新创建。
 
 后续开发分别编辑 `experiments/newton_grasp.py` 和 `experiments/newton_switch.py`；使用 `python -m experiments.newton_grasp` 或 `python -m experiments.newton_switch` 运行。
 
 | 包外代码 | 职责 |
 | --- | --- |
 | `scripts/hand_grasp_editor.py` | Hydra `editor.yaml` 入口，负责左右手、位姿加载和无界面运行，并启动 ViewerGL 调姿窗口。 |
-| `experiments/newton_grasp.py` | 抓取任务的主要开发脚本：安全上抬、高处移动到物块上方、垂直下降、闭指、试抬、抬升和保持，以及接触和物块跟随判据。 |
+| `experiments/newton_grasp.py` | 抓取任务的主要开发脚本：根据保存的相对抓姿执行安全上抬、接近、闭指、试抬、抬升和保持，以及接触和物块跟随判据。 |
 | `experiments/newton_switch.py` | 开关任务的主要开发脚本：观察、视觉定位、对准、接近、按压、撤回和视觉复核，以及食指接触判据。 |
 | `experiments/launch.py` | `h1-workbench` 兼容入口，根据配置选择并启动对应实验。 |
 | `experiments/verify_model.py` | 官方 URDF、网格、惯性、关节、mimic、浮动基座和 FK/导出一致性校验。 |
@@ -70,8 +73,8 @@ experiments/                独立的 grasp/switch 任务控制脚本及验收
 `Hydra → build_scene(XML) → Newton ModelBuilder.add_mjcf → SolverMuJoCo`。
 机器人/场景几何只来自 XML；ModelBuilder 不手动创建物体。
 
-每 20 ms：任务读取环境状态并发送关节目标位置；Newton 推进 10 个 2 ms 子步，环境在
-每个子步按当前关节状态重新计算 PD，并叠加左右臂姿态相关的重力前馈。开关的双稳态被动力矩每物理步更新。手指从动关节通过 equality
+每 20 ms：任务读取环境状态并发送关节目标位置；环境在 10 个 2 ms 物理子步中
+分别计算 PD 力矩并叠加每控制周期更新的双臂重力前馈。开关的双稳态被动力矩每物理步更新。手指从动关节通过 equality
 传动，没有独立电机；启用浮动时六自由度基座没有电机或固定约束；关闭浮动时仅移除生成场景的骨盆 freejoint。
 
 Newton 导入后可能改变名称和内部顺序。环境按源关节名建立映射，保留一份源
@@ -109,9 +112,11 @@ Newton 会将极小但有效的传感器框架惯量加上约 1e-6；由于源 X
 ## 资产、输出和安装
 
 身体和双手来自同一官方模型；`assets/scenes/grasp.xml` 与 `switch.xml` 分别定义
-环境，`common.xml` 定义公共地面/灯光，`hand_sensors.xml` 定义附件位置。
-抓取物块为 7.5×16×7 cm、0.05 kg；默认整机抓取加载
-`assets/grasp_poses/right_ftp_table_grasp.json` 的已验证相对 6D 抓姿。
+环境，`common.xml` 定义公共地面/灯光，`hand_sensors.xml` 定义附件位置；
+`grasp_object.xml` 是整机和左右手调姿场景共用的物块定义。
+整机抓取物块为 7.5×16×7 cm、0.1 kg；默认加载右手编辑器保存的相对抓姿并使用仿真真值定位。
+编辑器和整机共用物块 XML；任务按配置选择物块局部 Z 轴 0° 或 180° 对称抓姿，
+转换为世界坐标并逐控制周期追踪末端位姿。
 
 生成场景位于 `outputs/<task>/scene/scene.xml`，每次从 XML 和配置重新生成。
 同目录上级保存 `config.yaml`、`last_run.json`、`telemetry.csv` 和 Hydra 覆盖记录。
@@ -123,13 +128,10 @@ wheel 包含包代码、资产、相同的 Hydra 配置、两个实验任务及�
 ## 控制范围与验证边界
 
 默认 `simulation.robot.floating_base=false`，可设为 `true` 启用浮动骨盆。
-所有环境开启重力 `[0,0,-9.81]`，所有刚体 `gravcomp=0`；固定基座整机通过电机力矩
-对左右臂实施 `g(q)` 重力前馈。当前没有站立/全身平衡控制器。
+所有环境开启重力 `[0,0,-9.81]`，所有刚体 `gravcomp=0`。当前没有站立/全身平衡控制器。
 
-默认整机抓取从模型原始关节姿态启动，保持 1 秒后先安全上抬，再从高处移动到物块正上方并垂直下降，
-并通过真实对向接触、4.5 秒同步平滑闭手、连续试提与 6 秒正式抬升和 1.5 秒保持验收；
-随机位置的 CPU 无界面结果为实际抬升约 77.6 mm，并以 `run.require_success=true`
-成功退出。开关完整 ON/OFF
-结果仍应独立验证；基础环境验收通过不等于具体任务必然成功。
+整机默认对双臂电机添加重力前馈；仍无站立/全身平衡控制器。抓取结果取决于随机初始
+位置，应分别验证多个种子；该保存抓姿路径使用物块真值，不是视觉定位结果。开关任务
+需要在当前控制参数下单独验证，基础环境验收不代表任务成功。
 旧程序化 Newton 环境、重复右臂控制器、旧直接 MuJoCo 工作台构建器及其 JSON
 参数已删除，两项任务共享同一物理入口和 Hydra 配置。

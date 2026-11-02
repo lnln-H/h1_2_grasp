@@ -13,8 +13,8 @@ uv sync --python 3.12 --extra newton --extra vision
 
 # 无界面运行；task 自动选择对应 XML 场景
 uv run python -m experiments.newton_grasp run.headless=true
-uv run python -m experiments.newton_switch run.headless=true
-uv run h1-workbench task=switch task.desired_on=false run.headless=true
+uv run python -m experiments.newton_switch run.headless=true run.render_sensors=true
+uv run h1-workbench task=switch task.desired_on=false run.headless=true run.render_sensors=true
 
 # Newton ViewerGL 窗口（macOS、Linux、Windows 均使用普通 Python）
 uv run python -m experiments.newton_grasp
@@ -42,9 +42,8 @@ cd /home/lnln/sim/newton_h1_2_scene
 重新采样；指定 `run.seed=2` 可复现实验。采样范围由
 [config/task/grasp.yaml](config/task/grasp.yaml) 的 `object_xy_region` 控制；设置
 `task.randomize_object=false` 可恢复 XML 固定位置。随机化只发生在 reset，抓取过程中
-物块始终是受重力和接触作用的动态刚体。默认在中心 `[0.115,-0.22] m`、半径
-`[0.025,0.045] m` 的椭圆内按面积均匀采样，覆盖约 5×9 cm 的固定基座右臂可靠抓取区。
-这不是手臂仅能到达的范围，而是当前固定腕姿无需重新规划即可形成稳定力闭合的范围。
+物块始终是受重力和接触作用的动态刚体。默认在中心 `[0.115,-0.30] m`、半径
+`[0.04,0.06] m` 的椭圆内按面积均匀采样。
 整张物理桌面超过单只固定右臂的可达范围。
 
 若出现 `ModuleNotFoundError`，先用同一个解释器执行
@@ -52,16 +51,13 @@ cd /home/lnln/sim/newton_h1_2_scene
 `pip`。无窗口服务器应追加 `run.headless=true`。
 
 两个整机环境均由 **Newton `SolverMuJoCo(use_mujoco_cpu=True)`** 推进物理，使用
-MuJoCo 自身的碰撞求解。默认 **500 Hz 物理、50 Hz 控制、50 Hz 目标显示频率**；任务每
-20 ms 更新一次关节目标，PD 在每个 2 ms 物理子步按当前状态重新计算。可视化统一使用 Newton ViewerGL：
+MuJoCo 自身的碰撞求解。默认 **500 Hz 物理、50 Hz 控制、50 Hz 目标显示频率**；PD 每
+20 ms 更新一次关节目标，在每个 2 ms 物理子步重新计算力矩。可视化统一使用 Newton ViewerGL：
 空格暂停，R 重置任务，O/C 张手/闭手，中键拖动旋转视角，滚轮缩放。
 腕部 RGB-D 图像由 MuJoCo 离屏传感器生成，按需在 ViewerGL 内显示并用于任务感知。
 窗口渲染跟不上时，实际运行可能慢于实时；仿真内部的物理与控制步长不变。
 窗口尺寸、相机视角和按键可通过 [viewer 配置](config/viewer/default.yaml) 调整，
 例如 `viewer.keys.reset=X`、`viewer.width=1000`；`viewer.enabled=false` 关闭窗口。
-图形模式默认不会因为任务成功、失败或达到 `run.seconds` 而自动关闭；它会继续推进物理
-并保持 Viewer，直到手动关闭窗口。无界面运行仍按时限/完成状态自动退出。设置
-`run.keep_window_open=false` 才会恢复图形模式自动关窗。
 
 也可在 ViewerGL 左侧 **Visualization → Show Contacts** 中启用。原生 MuJoCo CPU
 后端显示黄色接触点、绿色法向和红色接触力；仅有几何接触而无约束力时不显示力箭头。
@@ -85,6 +81,31 @@ uv run python -m experiments.verify_model
 生成场景 XML、结果及遥测；Hydra 保存参数覆盖记录。
 设置 `run.require_success=true` 可将任务未完成/失败作为非零退出状态。
 
+无窗口模式默认不渲染腕部传感器，适合只使用状态的仿真。开关任务依赖 RGB-D，
+需要额外设置 `run.render_sensors=true`；关闭传感器时物理仍会运行，但视觉任务无法识别目标。
+窗口关闭与离屏渲染是两回事：启用传感器、录制或截图仍需要可用的图形上下文。
+
+录制和截帧按需启用，使用无窗口的 Newton ViewerGL，结果保存在对应的 `run.output_dir`：
+
+```bash
+uv run python -m experiments.newton_grasp run.headless=true run.capture.video=true run.capture.final_frame=true run.capture.stage_frames=true
+```
+
+输出 `video.mp4`、`final.png` 和 `frames/` 中的阶段截图。可用 `run.capture.fps`、
+`run.capture.width`、`run.capture.height` 设置帧率与尺寸，`run.capture.camera=overview`
+选择总览视角。`run.snapshot=true` 仍可单独保存腕部相机画面 `wrist.png`。
+
+总览视角在 `config/scene/<task>.yaml` 中按场景定义：`viewer_camera_focus`（注视点）、
+`viewer_camera_direction`（相机相对注视点的方向）和 `viewer_camera_distance`（距离），
+由工作台解析成 `viewer.camera_position` 和 `viewer.camera_lookat` 的绝对值：抓取场景从
+右上方俯视桌面，开关场景站在墙前一侧，使机器人、双手和面板同时入画。`viewer/default.yaml`
+只保留这两项作为兜底，实际取值来自场景配置，修改物体区域或控制模式时只需调整场景的
+取景参数，无需重新标定一组绝对坐标。
+
+Newton ViewerGL 由进程内唯一的 pyglet 事件循环驱动，任何窗口关闭后都会留下全局的退出
+标记，之后再创建的离屏查看器会静默渲染出全黑画面。工作台在创建每个查看器前清除该标记，
+并在读到空帧时报错而不是写出黑色素材，因此同一进程内先后运行窗口和录制都可靠。
+
 ## 强化学习交互接口
 
 `WorkbenchEnvironment` 实现 Gymnasium 的 `reset(seed=..., options=...)` 和
@@ -96,8 +117,7 @@ uv run python -m experiments.verify_model
 
 数组顺序分别由环境的 `robot_joint_names`、`hand_joint_names` 提供，角度单位为弧度。
 PD 增益由 [config/controller/pd.yaml](config/controller/pd.yaml) 按身体、手臂、手腕和手指配置，
-不随动作变化。环境用速度、加速度和按剩余距离自动减速的梯形轨迹平滑目标，随后按
-`Kp * (平滑目标 - 位置) - Kd * 速度` 计算力矩并按电机上限裁剪；
+不随动作变化。环境对目标限速，按 `Kp * (目标 - 位置) - Kd * 速度 + 重力前馈` 计算力矩并按电机上限裁剪；
 从动关节仍由 XML mimic 约束驱动。观测包括关节位置、速度和场景物体状态；`info["state"]`
 还包含时间、接触、力矩和可选相机观测的快照。数组是副本，修改不会改变仿真状态。
 
@@ -135,7 +155,8 @@ src/h1_2_wbc/assets/
     source.json             # 固定官方提交及校验值
   scenes/
     common.xml              # 地面、灯光、材质和显示
-    grasp.xml               # 桌子、7.5×16×7 cm / 0.05 kg 动态物块
+    grasp_object.xml        # 整机和独立手共用的物块定义
+    grasp.xml               # 桌子、7.5×16×7 cm / 0.1 kg 动态物块
     switch.xml              # 墙面、开关面板和活动摇臂
     hand_sensors.xml        # 工具点和指尖 site 的挂载位置
   hand_grasp/               # 独立左右手调姿场景
@@ -144,7 +165,8 @@ src/h1_2_wbc/assets/
 机器人与环境几何全部从 XML 读取。Python 只装配身体/手、挂载传感器、应用 Hydra
 参数并调用 Newton；不再通过 ModelBuilder 手工创建桌子和物块。
 官方关节范围、质量、惯量和 mimic 保持不变：51 个物理关节加自由基座、39 个主动通道、
-12 条 mimic。手部电机上限为官方 **±10 N·m**。
+12 条 mimic。官方手部模型电机上限为 ±10 N·m；整机场景生成时将右手主动电机上限
+覆盖为配置中的 **±15 N·m**，左手仍为 ±10 N·m。
 
 碰撞参数采用独立手编辑器的配置：`condim=4`、`friction=[2.5,0.01,0.001]`、
 `solref=[0.004,1]`、`solimp=[0.95,0.99,0.001,0.5,2]`、`impratio=10`。
@@ -152,9 +174,8 @@ src/h1_2_wbc/assets/
 
 默认 `simulation.robot.floating_base=false`，在生成的任务场景中固定骨盆；
 设为 `true` 可启用六自由度浮动基座，官方源模型保持不变。
-所有环境使用 `simulation.gravity=[0,0,-9.81]`，所有刚体的 MuJoCo `gravcomp=0`。
-整机控制器每个控制周期根据当前姿态计算左右臂 `g(q)` 并作为电机重力前馈叠加到 PD；
-这不会关闭真实重力，也不会直接给刚体施加悬浮补偿。
+所有环境使用 `simulation.gravity=[0,0,-9.81]`，所有刚体 `gravcomp=0`。整机控制默认
+对双臂施加随姿态变化的重力前馈，可通过 `controller.gravity_compensation.enabled=false` 关闭。
 当前没有站立/平衡控制器，浮动机器人不会被人为悬住。
 
 ```bash
@@ -180,32 +201,24 @@ uv run python scripts/hand_grasp_editor.py show_contacts=true
 uv run python scripts/hand_grasp_editor.py headless=true grasp_test=true pose=/tmp/ftp-right.json
 ```
 
-拖动手掌/手指或使用滑块；S 保存，L 加载，空格开始 PD 闭指、抬升和保持；再次暂停
-恢复准备好的位姿。拇指 yaw 保持，屈曲目标从当前角度向内增加 0.1 rad。
+拖动手掌/手指或使用滑块；S 保存相对于物块的手和腕部位姿，L 加载，空格开始 PD 闭指、抬升和保持；再次暂停
+恢复准备好的位姿。右手新姿态可通过 `task.grasp_pose` 传给整机抓取。拇指 yaw 保持，屈曲目标从当前角度向内增加 0.1 rad。
 调姿窗口使用 Newton ViewerGL，独立手物理仍由原生 MuJoCo 推进；它与整机实验共用
-手模型、碰撞配置和 PD 增益。
-[交互与姿态格式](docs/hand_grasp.md)。个人文件不会被覆盖。
+手模型、物块定义和碰撞配置；两者的电机力矩限制与控制方式不同。
+[交互与姿态格式](docs/hand_grasp.md)。旧尺寸物块的 FTP v3 姿态会自动迁移到新文件，原文件保留；请重新检查接触。
 
 ## 当前验证结果
 
-新后端的时序、XML 参数导入、浮动基座、mimic、物块桌面支撑和重置验收通过。
-整机抓取已迁回重构前验证过的 6D 抓姿、左右臂重力前馈、逐关节增益和 500 Hz 子步
-PD。机器人先以模型原始关节姿态启动并保持 1 秒，再先向上抬到安全高度、在物块上方
-完成横向移动，最后垂直下降到抓取位；不会
-把 IK 解写入初始 `qpos`。加入平滑加减速后，多个随机初始位置的 CPU 无界面验收均进入 DONE：
-真实对向接触成立；六个主动手指按 4.5 秒同步 smoothstep 闭合，轨迹达到 90% 且夹持稳定后
-开始试抬，剩余闭合量由底层限速柔和完成；随后用连续末端轨迹完成
-2.5 秒试提和 6 秒正式抬升，两段之间不停车，最终到达 100 mm 末端目标。随机位置测试中
-0.05 kg 物块实际抬升约 75--77 mm，并连续保持 3 秒；
-`run.require_success=true`
-返回 0。程序只在 reset 设置初始位置，抓取过程中没有改写物块位姿或
-放宽成功判据。开关环境及短时入口回归通过；完整 ON/OFF 结果仍需分别运行验收。
-
-稳定接触后，手指不再继续追踪完全闭合姿态，而是以实际接触角度加 `0.04 rad` 小预紧
-保持物块。检测到实际抬升落后或稳定接触丢失时，每 0.5 秒仅增加 `0.005 rad`，上限
-`0.08 rad`。右手采用 `Kp=180`、`Kd=28` 和 `15 N·m` 力矩上限，避免一步跳到大夹紧力
-而激发接触振动。抓取建立与试抬阶段要求拇指和至少两个不同手指具有受力接触；保持阶段
-则要求物块持续离桌并保有真实对向接触，避免因接触力在相邻指节间切换而产生误判。
+默认整机抓取读取右手编辑器保存的相对抓姿和仿真物块位姿，物块在椭圆区域内随机初始化；
+物块局部 Z 轴对称角由 `task.symmetry_angle_deg` 指定，默认 180°，也可设为 0°。
+需要先在编辑器保存兼容当前物块的右手抓姿，或通过 `task.grasp_pose` 指定文件。
+通过 `run.seed=1` 可复现，`task.randomize_object=false` 可使用 XML 固定位置。
+手指闭合及末端升降采用线性插值；闭合后通过接触与持续抬升判断成功。图形模式默认
+在任务结束或超过运行时限后继续运行，直到关闭窗口；可设置 `run.keep_window_open=false`。
+保存抓姿的抓取路径使用仿真真值，不代表视觉定位抓取；开关任务仍需独立验证。
+接近时手指伸开、拇指 yaw 保持保存的角度，到位后再向保存的闭合目标运动。
+雅可比转置逐步控制仍在调试：使用当前编辑器抓姿时，测试在接近阶段未达到朝向容差，
+尚未完成抓取。达到超时后会明确报告失败，不会把位置接近视为抓取成功。
 
 ## 代码与发行
 

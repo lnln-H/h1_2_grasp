@@ -1,6 +1,7 @@
 <?xml version='1.0' encoding='utf-8'?>
 <mujoco model="h1_2_grasp">
   <include file="common.xml" />
+  <include file="grasp_object.xml" />
   <worldbody>
     <body name="table">
       <geom name="tabletop" type="box" pos=".45 0 .89" size=".50 .40 .03" rgba=".55 .41 .29 1" contype="2" conaffinity="3" />
@@ -9,9 +10,9 @@
       <geom type="box" pos=".86 -.31 .43" size=".035 .035 .43" rgba=".25 .28 .32 1" contype="2" conaffinity="3" />
       <geom type="box" pos=".86 .31 .43" size=".035 .035 .43" rgba=".25 .28 .32 1" contype="2" conaffinity="3" />
     </body>
-    <body name="object" pos=".118 -.279 .955" quat=".32391741819814956 0 0 .9460853588275453">
+    <body name="object" pos=".118 -.359 .955" quat=".32391741819814956 0 0 .9460853588275453">
       <freejoint name="object_free" />
-      <geom name="object_geom" type="box" size=".0375 .08 .035" mass=".05" rgba=".92 .12 .06 1" contype="2" conaffinity="3" />
+      <geom name="object_geom" class="grasp_object" contype="2" conaffinity="3" />
     </body>
   </worldbody>
 </mujoco>

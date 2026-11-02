@@ -1,9 +1,8 @@
-hand: {kp: 180.0, kd: 28.0, speed: 0.40, acceleration: 1.0, effort_limit: 15.0}
+hand: {kp: 10.0, kd: 0.2, speed: 0.40, effort_limit: 15.0}
 wrist: {kp: 14.0, kd: 1.0}
 arm: {kp: 35.0, kd: 2.5}
 body: {kp: 55.0, kd: 4.0}
 joint_speed: 0.45
-joint_acceleration: 0.8
 joint_gains:
   right_shoulder_pitch_joint: {kp: 100.0, kd: 12.0}
   right_shoulder_roll_joint: {kp: 90.0, kd: 10.0}
@@ -48,10 +47,15 @@ hand_profile:
 ik:
   joint_margin: 0.005
   orientation_weight: 0.10
-  regularization: 0.003
-  max_nfev: 100
-  tolerance: 1.0e-6
-  max_position_error: 0.025
+  transpose_gain: 30.0  # bound on adaptive Jacobian-transpose step size
+  max_step: 0.08  # maximum per-joint target increment per control step, rad
+  singular_tolerance: 1.0e-5
+  clearance_backtracks: 8
+  elbow_clearance: 0.03  # desired distance between elbow and torso collision geometry, m
+  min_elbow_clearance: 0.005  # minimum target elbow clearance per step, m
+  elbow_clearance_weight: 2.0  # null-space clearance gradient gain
+  shoulder_roll_target: -0.4  # right shoulder roll: negative opens the elbow outwards
+  shoulder_roll_weight: 0.3  # null-space gain for the shoulder opening preference
 grasp_rotation: [[0.0, -0.8253356149096782, 0.5646424733950353], [-1.0, 0.0, 0.0], [0.0, -0.5646424733950353, -0.8253356149096782]]
 wall_rotation: [[0.0, 0.0, 1.0], [-1.0, 0.0, 0.0], [0.0, -1.0, 0.0]]
 tool_to_hand_rotation: [[0.0, -1.0, 0.0], [0.0, 0.0, -1.0], [1.0, 0.0, 0.0]]

@@ -2,21 +2,23 @@
 
 import mujoco
 import numpy as np
-from scipy.optimize import least_squares
-from scipy.spatial.transform import Rotation
+from h1_2_wbc.kinematics.ik import ArmIK
 
 from h1_2_wbc.joints import actuator_groups
 
 
-class WorkbenchController:
+class TaskMotion:
     def __init__(self, model, metadata, settings):
         self.model, self.config = model, metadata
         self.data = mujoco.MjData(model)
         self.settings = settings.controller
         self.task_settings = settings.task
+        if (not np.isfinite(self.settings.ik.elbow_clearance) or self.settings.ik.elbow_clearance < 0
+                or not np.isfinite(self.settings.ik.elbow_clearance_weight)
+                or self.settings.ik.elbow_clearance_weight < 0):
+            raise ValueError("IK elbow clearance and its weight must be finite and non-negative")
         self.grasp_rotation = np.array(self.settings.grasp_rotation)
         self.wall_rotation = np.array(self.settings.wall_rotation)
-        self.ik_data = mujoco.MjData(self.model)
         self.names = [a["joint"] for a in self.config["actuators"]]
         self.jids = np.array([self.model.joint(n).id for n in self.names])
         self.qadr = self.model.jnt_qposadr[self.jids]
@@ -31,7 +33,9 @@ class WorkbenchController:
         self.hand = np.array([i for i in self.all_hand if self.names[i].startswith("right_")], dtype=int)
         self.target = np.zeros(len(self.names))
         self._grasp_hold_origin = None
-        self.hand_body = self.model.body("right_base_link").id
+        self.arm_goal = None
+        self.arm_joint_goal = None
+        self.ik = ArmIK(self.model, self.jids[self.arm], self.settings.ik)
 
     def update(self, state):
         """Update the controller's private kinematics from a detached observation."""
@@ -49,69 +53,53 @@ class WorkbenchController:
         for name, value in self.settings.initial_left_arm.items():
             self.target[self.names.index(name)] = value
         self.set_hand(0)
-        task = self.task_settings
-        self.target = self.solve_ik(
-            np.array(task.observe),
-            rotation=np.array(task.initial_rotation),
-            site_name=task.initial_site,
-            orientation_site=bool(task.get("initial_orientation_site", False)),
-        )
-        if bool(self.task_settings.get("initialize_at_target", True)):
-            return self.target.copy()
+        self.arm_goal = None
+        self.arm_joint_goal = None
         return measured
 
     def hold_current(self):
         """Use the measured posture as target without changing simulator state."""
         self.target[:] = self.data.qpos[self.qadr]
+        self.arm_goal = None
+        self.arm_joint_goal = None
 
     def action(self):
         """Publish joint targets in the environment's named joint order."""
+        if self.arm_goal is not None:
+            position, rotation, site_name, orientation_site = self.arm_goal
+            self.target[self.arm] = self.ik.step(self.data.qpos, position, rotation, site_name, orientation_site)
+        elif self.arm_joint_goal is not None:
+            for index, goal in self.arm_joint_goal.items():
+                current = self.data.qpos[self.qadr[index]]
+                self.target[index] = current + np.clip(goal - current, -self.settings.ik.max_step, self.settings.ik.max_step)
         return {
             "joint_position": self.target[self.robot].copy(),
             "hand_position": self.target[self.all_hand].copy(),
         }
 
-    def solve_ik(self, position, rotation=None, site_name="grasp_site", orientation_site=False):
-        """Only joint targets are returned; live robot qpos is never teleported."""
-        rotation = self.grasp_rotation if rotation is None else rotation
-        m, d = self.model, self.ik_data
-        d.qpos[:] = self.data.qpos
-        d.qpos[self.qadr] = self.target
-        qa = self.qadr[self.arm]
-        jids = self.jids[self.arm]
-        cfg = self.settings.ik
-        bounds = (m.jnt_range[jids, 0] + cfg.joint_margin, m.jnt_range[jids, 1] - cfg.joint_margin)
-        seed = np.clip(self.target[self.arm], *bounds)
-        sid = m.site(site_name).id
-
-        def residual(q):
-            d.qpos[qa] = q
-            mujoco.mj_forward(m, d)
-            dp = d.site_xpos[sid] - position
-            current = d.site_xmat[sid].reshape(3, 3) if orientation_site else d.xmat[self.hand_body].reshape(3, 3)
-            dr = Rotation.from_matrix(rotation @ current.T).as_rotvec()
-            return np.r_[dp, cfg.orientation_weight * dr, cfg.regularization * (q - seed)]
-
-        result = least_squares(
-            residual,
-            seed,
-            bounds=bounds,
-            max_nfev=cfg.max_nfev,
-            ftol=cfg.tolerance,
-            xtol=cfg.tolerance,
-            gtol=cfg.tolerance,
-        )
-        target = self.target.copy()
-        target[self.arm] = result.x
-        error = np.linalg.norm(residual(result.x)[:3])
-        if error > cfg.max_position_error:
-            raise RuntimeError(f"IK target unreachable: residual {error:.3f} m")
-        return target
+    def elbow_clearance(self, data):
+        return self.ik.elbow_clearance(data)
 
     def move(self, position, site_name="grasp_site", rotation=None, orientation_site=False):
-        self.target = self.solve_ik(
-            np.asarray(position), rotation=rotation, site_name=site_name, orientation_site=orientation_site
+        """Set a Cartesian goal; each action computes one observed-state increment."""
+        self.arm_joint_goal = None
+        self.arm_goal = (
+            np.asarray(position, dtype=float).copy(),
+            np.asarray(self.grasp_rotation if rotation is None else rotation, dtype=float).copy(),
+            site_name,
+            orientation_site,
         )
+
+    def move_arm_joints(self, positions):
+        """Incrementally move selected arm joints from their measured positions."""
+        goals = {}
+        for name, position in positions.items():
+            index = self.names.index(name)
+            if index not in self.arm:
+                raise ValueError(f"{name} is not a right arm joint")
+            goals[index] = float(np.clip(position, *self.model.jnt_range[self.jids[index]]))
+        self.arm_goal = None
+        self.arm_joint_goal = goals
 
     def set_hand_targets(self, values, default=0.0):
         """Set the six active right-hand motors from a named saved pose."""
@@ -126,6 +114,9 @@ class WorkbenchController:
             self._grasp_hold_origin = self.data.qpos[self.qadr[self.hand]].copy()
         for local_index, i in enumerate(self.hand):
             name = self.names[i]
+            if "thumb_1_joint" in name:
+                self.target[i] = np.clip(float(opened.get(name, self.target[i])), *self.model.jnt_range[self.jids[i]])
+                continue
             current = float(self._grasp_hold_origin[local_index])
             direction = np.sign(float(closed.get(name, current)) - float(opened.get(name, current)))
             self.target[i] = np.clip(current + direction * preload, *self.model.jnt_range[self.jids[i]])

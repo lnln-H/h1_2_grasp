@@ -15,11 +15,21 @@ run:
   camera_window: true
   show_contacts: false
   snapshot: false
+  # null: render task sensors in windowed mode only; set true for headless vision.
+  render_sensors: null
   stop_on_completion: true
   keep_window_open: true
   require_success: false
   output_dir: outputs/${task.name}
   log_hz: 20
+  capture:
+    video: false
+    final_frame: false
+    stage_frames: false
+    fps: 25
+    width: 640
+    height: 480
+    camera: overview  # Newton ViewerGL overview
 
 hydra:
   job:
