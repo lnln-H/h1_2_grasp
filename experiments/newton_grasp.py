@@ -138,9 +138,12 @@ class GraspTask:
         except (OSError, ValueError, KeyError, TypeError):
             pass
         candidate = latest_migrated_pose(source, compatible)
-        if candidate is None:
-            raise FileNotFoundError("No compatible right-hand editor pose found; save one with scripts/hand_grasp_editor.py or set task.grasp_pose explicitly")
-        return candidate
+        if candidate is not None:
+            return candidate
+        # A fresh checkout has no user-created grasp_poses/ directory. Keep
+        # the default command runnable by falling back to the validated pose
+        # shipped with the package; an editor pose still takes precedence.
+        return asset_path("grasp_poses/right_ftp_table_grasp.json")
 
     def _choose_grasp(self, state, pose):
         """Transform the configured object-local symmetry into a world pose."""

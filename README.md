@@ -209,9 +209,10 @@ uv run python scripts/hand_grasp_editor.py headless=true grasp_test=true pose=/t
 
 ## 当前验证结果
 
-默认整机抓取读取右手编辑器保存的相对抓姿和仿真物块位姿，物块在椭圆区域内随机初始化；
+默认整机抓取优先读取右手编辑器保存的相对抓姿；全新检出尚无个人姿态时，自动使用
+仓库内置的右手抓姿，因此默认启动命令可以直接运行。抓取路径使用仿真物块位姿，物块在椭圆区域内随机初始化；
 物块局部 Z 轴对称角由 `task.symmetry_angle_deg` 指定，默认 180°，也可设为 0°。
-需要先在编辑器保存兼容当前物块的右手抓姿，或通过 `task.grasp_pose` 指定文件。
+也可以在编辑器保存兼容当前物块的右手抓姿，或通过 `task.grasp_pose` 指定文件。
 通过 `run.seed=1` 可复现，`task.randomize_object=false` 可使用 XML 固定位置。
 手指闭合及末端升降采用线性插值；闭合后通过接触与持续抬升判断成功。图形模式默认
 在任务结束或超过运行时限后继续运行，直到关闭窗口；可设置 `run.keep_window_open=false`。
