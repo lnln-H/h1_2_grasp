@@ -56,7 +56,7 @@ flowchart LR
 - **场景**描述地面、桌子、物体、灯光、开关和传感器等。机器人和场景一起构成可加载的仿真世界。
 - **环境**持有仿真状态。它接收动作，把动作转换为驱动力，推进物理，再返回新状态。
 - **任务**决定机器人要做什么。例如先观察物块，再接近、闭指、试抬，并在满足条件时报告成功。
-- **控制器**把任务的运动目标转换成关节目标。当前右臂用逆运动学（IK）生成目标，环境中的 PD 将关节目标转换成力矩。
+- **任务侧运动学**使用逆运动学（IK）生成关节目标；环境中的 PD 追踪控制器将目标转换成力矩。
 - **观测与感知**告诉任务发生了什么。观测可能是关节角、速度、相机或接触；感知可以进一步从图像估计物体位置。
 - **Viewer 与记录**帮助我们观察和分析仿真，它们显示或保存状态，不决定物理定律。
 
@@ -69,7 +69,7 @@ flowchart LR
 1. [experiments/newton_grasp.py](../experiments/newton_grasp.py)：`main()` 读取 Hydra 配置，`run()` 选择抓取任务，`GraspTask` 写任务策略。
 2. [apps/workbench.py](../src/h1_2_wbc/apps/workbench.py)：`run_experiment()` 创建 `WorkbenchSimulation`，调用 `make_task()` 和 `simulate()`。
 3. [runtime/workbench.py](../src/h1_2_wbc/runtime/workbench.py)：`make_task()` 初始化机器人姿态和任务；`simulate()` 处理交互、执行控制循环并调用 viewer 的 `render()`。
-4. [controllers/workbench.py](../src/h1_2_wbc/controllers/workbench.py)：`move()`、`solve_ik()`、`set_hand()` 和 `action()` 生成关节目标。
+4. [tasks/motion.py](../src/h1_2_wbc/tasks/motion.py)：`move()` 设置末端目标，`action()` 每周期根据观测生成关节增量；[kinematics/ik.py](../src/h1_2_wbc/kinematics/ik.py) 独立实现雅可比转置控制。
 5. [envs/workbench.py](../src/h1_2_wbc/envs/workbench.py)：`reset()` 创建初始状态；`step(action)` 转换目标、计算力矩并推进物理；`observe()` 读取接触和可选视觉结果。
 6. [apps/workbench_viewer.py](../src/h1_2_wbc/apps/workbench_viewer.py)：窗口创建、按键、接触和相机显示；无窗口时使用相同接口的空 viewer。
 
@@ -137,7 +137,7 @@ action = {
 | --- | --- | --- |
 | 完成抓取任务 | [experiments/newton_grasp.py](../experiments/newton_grasp.py)、[task/grasp.yaml](../config/task/grasp.yaml) | 抓取阶段、观测与接近路径、闭指、试抬和成功/失败判据。 |
 | 完成开关任务 | [experiments/newton_switch.py](../experiments/newton_switch.py)、[task/switch.yaml](../config/task/switch.yaml) | 视觉定位、对准、按压、撤回和视觉复核。 |
-| 调整手型、手臂 IK 或 PD | [controller/pd.yaml](../config/controller/pd.yaml)、[controllers/workbench.py](../src/h1_2_wbc/controllers/workbench.py) | 先试配置中的姿态、速度及增益；改变求解或动作生成方式时再改代码。 |
+| 调整手型、手臂 IK 或 PD | [controller/pd.yaml](../config/controller/pd.yaml)、[tasks/motion.py](../src/h1_2_wbc/tasks/motion.py) | 先试配置中的姿态、速度及增益；改变求解或动作生成方式时再改代码。 |
 | 调整视觉 | [perception/rgbd.yaml](../config/perception/rgbd.yaml)、[perception/wrist.py](../src/h1_2_wbc/perception/wrist.py) | 颜色/深度阈值、相机几何、目标识别与失败处理。 |
 | 移动桌子、物块或开关 | [scenes/grasp.xml](../src/h1_2_wbc/assets/scenes/grasp.xml)、[scenes/switch.xml](../src/h1_2_wbc/assets/scenes/switch.xml) | 位置、尺寸、质量、关节、几何和碰撞掩码。 |
 | 改机器人或手模型 | [assets/h1_2/](../src/h1_2_wbc/assets/h1_2/)、[models.py](../src/h1_2_wbc/models.py) | 身体与左右手 XML、关节/电机和 mimic；注意原始官方资产与生成文件的关系。 |
@@ -147,24 +147,37 @@ action = {
 
 完成现有任务时，优先阅读和修改 `experiments/newton_grasp.py` 或 `experiments/newton_switch.py`。它们是后续实验策略的主要开发脚本；不需要为了改一条抓取路径而修改求解器和 Viewer。
 
-默认保存抓姿路径的主要阶段为 `INITIAL → SAFE_LIFT → ABOVE_OBJECT → DESCEND → CLOSE → TEST_LIFT → LIFT → HOLD → DONE`，也可能进入 `FAILED`。读 `tick()` 时要同时看阶段进入条件、使用的观测、下一目标和超时/失败分支。`act(state)` 调用任务逻辑并返回动作；`camera_request(state)` 向运行器请求图像识别；`result_details(state)` 提供任务专属结果。开关任务使用相同接口，但维护自己的阶段和判据。
+默认保存抓姿路径的主要阶段为 `INITIAL → ELBOW_OPEN → SAFE_LIFT → ABOVE_OBJECT → DESCEND → CLOSE → TEST_LIFT → LIFT → HOLD → DONE`，也可能进入 `FAILED`。读 `tick()` 时要同时看阶段进入条件、使用的观测、下一目标和超时/失败分支。`act(state)` 调用任务逻辑并返回动作；`camera_request(state)` 向运行器请求图像识别；`result_details(state)` 提供任务专属结果。开关任务使用相同接口，但维护自己的阶段和判据。
 
 抓取阶段尤其要区分：看到物块、手碰到物块、拇指和其他手指对向接触、物块跟随抬升、持续保持，这些是不同事件。不要只根据一次接触或物块短暂升高判成功，也不要通过直接改物块位置制造成功。
 
 ## 6. 动手：写一个最小任务
 
-下面的例子让机器人保持当前控制目标一秒，然后结束。它复用抓取场景、配置和 `WorkbenchController`，目的是熟悉任务接口，**不是抓取策略**。在仓库中新建 `experiments/hold_pose.py`：
+下面的例子让机器人保持当前控制目标一秒，然后结束。它复用抓取场景、配置和任务侧 `TaskMotion`，目的是熟悉任务接口，**不是抓取策略**。在仓库中新建 `experiments/hold_pose.py`：
 
 ```python
 import hydra
 
 from h1_2_wbc.apps.workbench import run_experiment
 from h1_2_wbc.configuration import CONFIG_DIR
+from h1_2_wbc.tasks.motion import TaskMotion
 
 
 class HoldPoseTask:
-    def __init__(self, controller, config, state):
-        self.controller = controller
+    def __init__(self, model, metadata, config):
+        self.motion = TaskMotion(model, metadata, config)
+
+    def reset_options(self, rng):
+        return {}
+
+    def initial_joint_positions(self, state):
+        return self.motion.reset(state)
+
+    def set_hand(self, closure):
+        self.motion.set_hand(closure)
+
+    def reset(self, state):
+        self.motion.update(state)
         self.start = state.time
         self.stage = "HOLD"
         self.finished = False
@@ -176,12 +189,12 @@ class HoldPoseTask:
         return None, False  # 本任务不请求图像
 
     def act(self, state):
-        self.controller.update(state)
+        self.motion.update(state)
         if state.time - self.start >= 1.0:
             self.stage = "DONE"
             self.finished = self.success = True
             self.events.append({"time": round(state.time, 3), "stage": self.stage})
-        return self.controller.action()
+        return self.motion.action()
 
     def result_details(self, state):
         return {"hold_time_s": state.time - self.start}
@@ -205,7 +218,7 @@ cat outputs/hold_pose/last_run.json
 
 应看到 `stage` 为 `DONE`、`success` 为 `true`，仿真时间约为 1 秒。由于该示例将“运行够一秒”定义为成功，它**不代表**机器人完成了抓取或维持了指定误差。真实任务需要根据目标、测量状态、接触和超时设计判据。
 
-接下来可尝试只改任务侧：在不改变环境的情况下，让手从张开变为闭合，记录状态阶段，再尝试使用 `controller.move(...)` 移动右手。IK 目标不可达时会抛出错误；先检查工作空间、目标姿态和关节限制。新建完整场景任务时，还需要提供适合该场景的 `config/task/`、`config/scene/` 和 XML；`experiments/launch.py` 当前只分发 grasp/switch，新任务可先通过 `python -m experiments.<模块名>` 直接运行。
+接下来可尝试只改任务侧：在不改变环境的情况下，让手从张开变为闭合，记录状态阶段，再尝试使用 `task.motion.move(...)` 移动右手。IK 目标不可达时会抛出错误；先检查工作空间、目标姿态和关节限制。新建完整场景任务时，还需要提供适合该场景的 `config/task/`、`config/scene/` 和 XML；`experiments/launch.py` 当前只分发 grasp/switch，新任务可先通过 `python -m experiments.<模块名>` 直接运行。
 
 ## 7. 动手：修改场景和物理仿真
 

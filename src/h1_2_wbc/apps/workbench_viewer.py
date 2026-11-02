@@ -3,6 +3,8 @@
 import time
 from collections import deque
 
+from .workbench_recorder import reset_viewer_exit_state, resolve_camera
+
 
 def create_workbench_viewer(config, environment, get_task, on_reset, on_hand):
     """Construct a viewer with the same interface for windowed and headless runs."""
@@ -61,7 +63,9 @@ class WorkbenchViewer:
             if symbol in self._keys:
                 raise ValueError(f"Duplicate viewer key: {name}")
             self._keys[symbol] = action
+        reset_viewer_exit_state()
         self.viewer = newton.viewer.ViewerGL(width=self.config.width, height=self.config.height)
+        camera_position, camera_lookat = resolve_camera(config)
         try:
             viewer = self.viewer
             viewer.renderer.set_title(self.config.title)
@@ -70,8 +74,8 @@ class WorkbenchViewer:
             self.contact_display = solver_contact_display(
                 viewer, environment.solver, config.simulation.contact_visualization
             )
-            viewer.set_camera(wp.vec3(*self.config.camera_position))
-            viewer.camera.look_at(tuple(self.config.camera_lookat))
+            viewer.set_camera(wp.vec3(*camera_position))
+            viewer.camera.look_at(tuple(camera_lookat))
             environment.apply_external_forces = viewer.apply_forces
             viewer.renderer.register_key_press(self._on_key)
             viewer.set_reset_callback(lambda: self._actions.append("reset"))

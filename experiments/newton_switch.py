@@ -5,6 +5,7 @@ import numpy as np
 
 from h1_2_wbc.apps.workbench import run_experiment
 from h1_2_wbc.configuration import CONFIG_DIR
+from h1_2_wbc.tasks.motion import TaskMotion
 
 
 class SwitchTask:
@@ -14,12 +15,25 @@ class SwitchTask:
     position supplies contact-stage feedback only; it is not a localization input.
     """
 
-    def __init__(self, controller, config, state, on=True):
-        self.controller = controller
+    def __init__(self, model, metadata, config):
+        self.motion = TaskMotion(model, metadata, config)
         self.config = config
-        self.state = state
         self.cfg = config.task
-        self.on = on
+        self.on = config.task.desired_on
+
+    def reset_options(self, rng):
+        return {}
+
+    def initial_joint_positions(self, state):
+        return self.motion.reset(state)
+
+    def set_hand(self, closure):
+        self.motion.set_hand(closure)
+
+    def reset(self, state):
+        self.motion.update(state)
+        motion = self.motion
+        self.state = state
         self.stage = "OBSERVE_SWITCH"
         self.start = state.time
         self.finished = self.success = False
@@ -34,9 +48,9 @@ class SwitchTask:
         self.detected_center = None
         self.visual_verified = False
         self.last_observation_attempt = -1.0
-        controller.set_hand(self.cfg.pointing_closure, pointing=True)
+        motion.set_hand(self.cfg.pointing_closure, pointing=True)
         # This is a generic viewing posture, not the fixture's position.
-        controller.move(np.array(self.cfg.observe), site_name="index_tip", rotation=controller.wall_rotation)
+        motion.move(np.array(self.cfg.observe), site_name="index_tip", rotation=motion.wall_rotation)
 
     def transition(self, stage):
         self.stage, self.start = stage, self.state.time
@@ -69,7 +83,7 @@ class SwitchTask:
         return True
 
     def move_offset(self, offset):
-        self.controller.move(self.position + self.normal * offset, site_name="index_tip", rotation=self.rotation)
+        self.motion.move(self.position + self.normal * offset, site_name="index_tip", rotation=self.rotation)
 
     def camera_request(self, state):
         elapsed = state.time - self.start
@@ -84,7 +98,7 @@ class SwitchTask:
 
     def tick(self, state):
         self.state = state
-        self.controller.update(state)
+        self.motion.update(state)
         elapsed = state.time - self.start
         cfg = self.cfg
         for first, second, force in state.contacts:
@@ -155,7 +169,7 @@ class SwitchTask:
     def act(self, state):
         """Read one observation and return joint position targets."""
         self.tick(state)
-        return self.controller.action()
+        return self.motion.action()
 
     def result_details(self, state):
         """Report switch-specific metrics without coupling the runner to this task."""
@@ -174,9 +188,7 @@ def run(config):
     if angle is None:
         angle = -config.scene.switch.detent_angle if config.task.desired_on else config.scene.switch.detent_angle
     config.scene.switch.initial_angle = angle
-    return run_experiment(
-        config, lambda controller, cfg, state: SwitchTask(controller, cfg, state, on=cfg.task.desired_on)
-    )
+    return run_experiment(config, SwitchTask)
 
 
 @hydra.main(version_base="1.3", config_path=str(CONFIG_DIR), config_name="switch")

@@ -14,7 +14,7 @@ uv run python scripts/hand_grasp_editor.py hand=left
 编辑器使用 Newton ViewerGL，在 macOS、Linux 和 Windows 均使用普通 Python。
 暂停时左键拖动手掌平移，Shift+左键旋转；拖动指节用耦合点 IK。
 中键拖动旋转相机，Shift+中键平移，滚轮缩放；左侧面板的 Example Options 中提供
-手掌位姿、六个主动关节滑块以及保存、加载和张闭手按钮。空格或 Pause 控制仿真。
+手掌位姿、六个主动关节滑块以及保存、加载和张闭手按钮，并显示手根相对物块的位置与 wxyz 四元数。空格或 Pause 控制仿真。
 
 在 ViewerGL 的 **Visualization → Show Contacts** 打开接触显示，也可在启动时设置
 `show_contacts=true`。黄色点表示 MuJoCo 接触位置，绿色箭头表示法向，红色箭头
@@ -38,15 +38,16 @@ uv run python scripts/hand_grasp_editor.py hand=left
 
 ## 物理抓取与暂停恢复
 
-编辑场景包含独立动态手、地面和 **10×5×5 cm、0.1 kg** 物块。手根是官方
+编辑场景包含独立动态手、地面和 **7.5×16×7 cm、0.1 kg** 物块，与整机抓取共用 [grasp_object.xml](../src/h1_2_wbc/assets/scenes/grasp_object.xml) 的几何、质量和颜色。手根是官方
 `left_base_link` / `right_base_link` 的局部原点；动态腕部通过 weld 跟踪 mocap。
 运行时只移动目标，不直接改写动态手和物块位姿。
 重力为 `[0,0,-9.81]`，手和物块均不使用重力补偿；腕部由 weld 支撑和带动。
 
 空格记录当前状态，屈曲主动目标向内增加 0.1 rad 并裁剪到限位，拇指
-`thumb_1_joint` 目标保持不变。闭合 1.5 秒，两秒 smoothstep 上移 10 cm，再保持一秒。
-角度目标独立于电机 ctrl，PD Kp=10、Kd=0.05，受官方 **±10 N·m** 限幅。
-物理 500 Hz、PD 控制 50 Hz、ViewerGL 目标显示频率为 50 Hz，界面随显示器 DPI 缩放；渲染负载较高时实际帧率可能下降。
+`thumb_1_joint` 目标保持不变。屈曲目标在 1.5 秒内线性闭合，两秒 smoothstep 上移 10 cm，再保持一秒。
+独立手与整机的手部 PD 增益共用 `controller/pd.yaml` 的 `controller.hand` 配置，默认 Kp=10、Kd=0.2；
+独立手模型的电机受官方 **±10 N·m** 限幅，整机右手使用配置的 ±15 N·m。
+目标更新 50 Hz，PD 力矩每个 500 Hz 物理子步重新计算；ViewerGL 目标显示频率为 50 Hz。
 
 成功要求最终持续至少 0.5 秒满足：物块抬升 5 cm、相对跟随误差小于 3 cm、
 有手部承载接触且没有地面支撑。再次暂停恢复准备好的手、关节和物块，速度及时间
@@ -62,15 +63,44 @@ uv run python scripts/hand_grasp_editor.py pose=grasp_poses/my_ftp.json
 uv run python scripts/hand_grasp_editor.py headless=true grasp_test=true load=grasp_poses/my_ftp.json pose=/tmp/replay.json
 ```
 
-v3 格式记录 `model=unitree_h1_2_inspire_ftp`、side、米/弧度、wxyz 四元数、实际手根
-和物块位姿、六个主动角、十二个实测角及结果。旧普通 Inspire 的 v1/v2 和 `R_/L_`
-抓姿不能直接作为 FTP 抓姿，程序明确拒绝；个人旧文件不被覆盖。
+v3 格式以 `hand_in_block` 保存手根在物块坐标系中的位置和 wxyz 四元数，并以
+`wrist_in_object` 保存掌部力传感器（整机 `grasp_site`）相对于物块的位姿。保存时还
+根据当前主动关节角和 `task.close_delta`（默认 0.1 rad）生成 `finger_targets.open/closed`；
+拇指 yaw 保持不变。从编辑器读取时，以保存的相对变换和 `block_world` 恢复世界姿态；
+`hand_world` 是方便检查的快照，不是相对姿态的计算依据。
 
-## 与整机实验的姿态格式
+旧普通 Inspire 的 v1/v2 和 `R_/L_` 抓姿不能直接作为 FTP 抓姿。旧 10×5×5 cm
+物块的 FTP v3 姿态会自动迁移：保留手相对于物块的位姿和关节角，调整物块高度以保持
+原来的离地间隙。为保护原文件，后续保存会使用同目录下新的 `_migrated.json` 文件名；
+如果该名称已存在，会自动选择不冲突的名称。下次使用默认路径启动时，如果已有迁移后的姿态，
+会优先加载最近保存的版本。物块尺寸变化后接触关系可能改变，请重新检查并调姿。
 
-独立手编辑器是唯一调姿入口，使用上述 v3 格式。包内历史示教采用相对物体的
-`wrist_in_object/finger_targets` 格式，其中 wrist_body 指
-`right_palm_force_sensor`，不等同于腕关节 frame。整机抓取默认加载该相对抓姿并使用仿真物块位置，而不是视觉定位；不能直接加载编辑器的 v3 文件。
+## 在整机任务中使用
+
+整机默认读取右手编辑器的默认保存文件；如果默认文件是旧尺寸，则读取最近保存的兼容迁移文件。
+也可以为自定义文件显式指定路径：
+
+```bash
+uv run python scripts/hand_grasp_editor.py pose=grasp_poses/my_ftp.json
+uv run python -m experiments.newton_grasp task.grasp_pose="$(pwd)/grasp_poses/my_ftp.json" run.seed=2
+```
+
+编辑器按 S 或退出窗口时保存。整机任务使用当前物块的位置和朝向，把保存的物块坐标系
+下的腕部位姿转换到世界坐标，公式为 `p_world = p_object + R_object @ p_relative`，
+`q_world = q_object ⊗ q_relative`；因此相同相对抓姿可以用于不同的物块位置和朝向。
+通过 `task.symmetry_angle_deg` 选择物块局部 Z 轴 0° 或 180° 抓姿，默认 180°；
+角度和文件写入运行结果。任务侧每个控制周期读取当前状态，用 MuJoCo 雅可比转置计算一步
+关节目标，并以零空间投影优化右肩 roll 和手肘与躯干的距离。右肩偏好、增益和间距可在
+`controller/pd.yaml` 中调整。手肘距离约束只检查当前与下一步的运动学几何，实际 PD 轨迹可能不同，
+并不等同于连续碰撞检测。当前抓姿在接近阶段可能陷入局部停滞，尚未通过抓取验证。
+静态可达并不保证运动轨迹无碰撞或抓取成功。当前
+整机任务只控制右手；左手 v3 文件不能用于此入口。接近和下降时，整机将各屈曲关节
+伸展至关节下限，拇指 yaw 保持编辑器保存的角度；到位后，屈曲关节从张开位置线性运动至
+文件中的 `finger_targets.closed`。编辑器保存该目标时在调整的手型上增加 `task.close_delta`。
+能读取姿态不保证物理抓取成功，仍需用仿真检查。
+
+已有同尺寸但缺少 `wrist_in_object` 或 `finger_targets` 的旧 v3 文件，可以先在更新后的
+编辑器中加载、重新保存；历史整机相对抓姿格式仍可读取。
 
 启动选项、频率和控制参数使用 [Hydra 配置](../config/README.md)，可以通过
 `--cfg job --resolve` 查看。编辑器的物理模拟使用原生 MuJoCo，显示使用 Newton

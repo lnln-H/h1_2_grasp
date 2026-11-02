@@ -27,9 +27,14 @@ class WorkbenchSimulation:
         self.output = PROJECT_DIR / config.run.output_dir
         self.output.mkdir(parents=True, exist_ok=True)
         OmegaConf.save(config, self.output / "config.yaml", resolve=True)
-        self.env = self.viewer = None
-        self.controller = self.task = self.state = None
+        self.env = self.viewer = self.recorder = None
+        self.render_sensors = (
+            not (config.run.headless or not config.viewer.enabled)
+            if config.run.render_sensors is None else bool(config.run.render_sensors)
+        )
+        self.task = self.state = None
         self.rows, self.last_log = [], -1.0
+        self._sensor_warning_shown = False
         self.start_wall = None
         self.rng = np.random.default_rng(config.run.seed)
 
@@ -42,56 +47,35 @@ class WorkbenchSimulation:
 
     def __exit__(self, exc_type, exc_value, traceback):
         try:
-            if self.viewer is not None:
-                self.viewer.close()
+            try:
+                if self.recorder is not None:
+                    self.recorder.close()
+            finally:
+                if self.viewer is not None:
+                    self.viewer.close()
         finally:
             if self.env is not None:
                 self.env.close()
 
     def make_task(self):
-        """Reset the physical state and recreate the task and its controller."""
-        from h1_2_wbc.controllers.workbench import WorkbenchController
-
-        reset_options = self._task_reset_options()
+        """Reset the physical state and recreate the task."""
+        self.task = self.task_factory(self.env.model, self.env.config, self.config)
+        reset_options = self.task.reset_options(self.rng)
         _, info = self.env.reset(options=reset_options)
-        self.controller = WorkbenchController(self.env.model, self.env.config, self.config)
-        positions = self.controller.reset(WorkbenchState(**info["state"]))
+        positions = self.task.initial_joint_positions(WorkbenchState(**info["state"]))
         _, info = self.env.reset(options={"joint_position": positions, **reset_options})
         self.state = WorkbenchState(**info["state"])
-        self.controller.update(self.state)
-        self.task = self.task_factory(self.controller, self.config, self.state)
+        self.task.reset(self.state)
         self.last_log = -1.0
-
-    def _task_reset_options(self):
-        """Sample one task pose and reuse it across the two-stage robot reset."""
-        task = self.config.task
-        if not bool(task.get("randomize_object", False)):
-            return {}
-        if self.env.object_q is None:
-            raise ValueError("Object randomization requires an object_free joint")
-        default_position = self.env.model.qpos0[self.env.object_q : self.env.object_q + 3]
-        position = default_position.copy()
-        region = task.object_xy_region
-        if region.shape != "ellipse":
-            raise ValueError("task.object_xy_region.shape must be ellipse")
-        center = np.asarray(region.center, dtype=float)
-        radii = np.asarray(region.radii, dtype=float)
-        if center.shape != (2,) or radii.shape != (2,) or not np.isfinite(np.r_[center, radii]).all():
-            raise ValueError("task.object_xy_region center/radii must contain two finite values")
-        if np.any(radii <= 0):
-            raise ValueError("task.object_xy_region radii must be positive")
-        # sqrt gives uniform area density instead of clustering at the center.
-        radius = np.sqrt(self.rng.random())
-        angle = self.rng.uniform(0.0, 2.0 * np.pi)
-        position[:2] = center + radius * radii * np.array([np.cos(angle), np.sin(angle)])
-        print(f"random object position: {np.array2string(position, precision=4)}", flush=True)
-        return {"object_position": position}
 
     def _advance(self):
         if not self.task.finished:
             detect, force = self.task.camera_request(self.state)
-            if detect is not None:
+            if detect is not None and self.render_sensors:
                 self.state = self.env.observe(detect=detect, force_camera=force)
+            elif detect is not None and not self._sensor_warning_shown:
+                print("Task requested camera data, but sensor rendering is disabled; set run.render_sensors=true to enable it.", flush=True)
+                self._sensor_warning_shown = True
         # Keep calling the task after DONE/FAILED so long-running interactive
         # sessions can maintain grasps and update their controller state.
         action = self.task.act(self.state)
@@ -118,9 +102,14 @@ class WorkbenchSimulation:
         if self.task is None:
             raise RuntimeError("Call make_task() before simulate()")
         self.viewer = create_workbench_viewer(
-            self.config, self.env, lambda: self.task, self.make_task, lambda closure: self.controller.set_hand(closure)
+            self.config, self.env, lambda: self.task, self.make_task, lambda closure: self.task.set_hand(closure)
         )
         run = self.config.run
+        if run.capture.video or run.capture.final_frame or run.capture.stage_frames:
+            from h1_2_wbc.apps.workbench_recorder import WorkbenchRecorder
+
+            self.recorder = WorkbenchRecorder(self.config, self.env, self.output)
+            self.recorder.capture(self.task.stage)
         while self.viewer.is_running():
             within_time_limit = self.env.data.time + self.env.control_dt * 0.5 < run.seconds
             keep_window_open = self.viewer.interactive and run.keep_window_open
@@ -130,6 +119,8 @@ class WorkbenchSimulation:
             self.viewer.process_actions()
             if self.viewer.should_step():
                 self._advance()
+                if self.recorder is not None:
+                    self.recorder.capture(self.task.stage, advance_dt=self.env.control_dt)
             self.viewer.render()
             if self.task.finished and run.stop_on_completion and not keep_window_open:
                 break
@@ -139,6 +130,10 @@ class WorkbenchSimulation:
                     time.sleep(delay)
         if run.snapshot:
             self._save_snapshot()
+        if self.recorder is not None:
+            self.recorder.capture(self.task.stage, final=True)
+            # Flush the video before the result is reported or success checked.
+            self.recorder.close()
         result = self._result()
         self._save_results(result)
         print(json.dumps(result, indent=2))
@@ -163,6 +158,7 @@ class WorkbenchSimulation:
             simulated_seconds=float(env.data.time),
             physics_hz=cfg.simulation.physics_hz,
             control_hz=cfg.simulation.control_hz,
+            render_sensors=self.render_sensors,
             physics_steps=env.physics_steps,
             control_steps=env.control_steps,
             wall_seconds=time.monotonic() - self.start_wall,

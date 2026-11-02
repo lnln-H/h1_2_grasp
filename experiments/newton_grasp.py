@@ -2,19 +2,58 @@
 
 import hydra
 import numpy as np
+from scipy.spatial.transform import Rotation
+from pathlib import Path
 
 from h1_2_wbc.apps.workbench import run_experiment
 from h1_2_wbc.configuration import CONFIG_DIR, asset_path
 from h1_2_wbc.envs.interaction import hand_object_contacts
-from h1_2_wbc.poses import load_grasp_pose, quaternion_multiply, yaw_quaternion, yaw_rotation
+from h1_2_wbc.paths import PROJECT_DIR
+from h1_2_wbc.poses import latest_migrated_pose, load_grasp_pose, quaternion_multiply, yaw_quaternion
+from h1_2_wbc.tasks.motion import TaskMotion
 from h1_2_wbc.transforms import quat_matrix
 
 
 class GraspTask:
-    def __init__(self, controller, config, state):
-        self.controller = controller
-        self.cfg = config.task
+    def __init__(self, model, metadata, config):
+        self.motion = TaskMotion(model, metadata, config)
         self.config = config
+        self.cfg = config.task
+
+    def reset_options(self, rng):
+        """Sample one object position for both stages of the environment reset."""
+        if not self.cfg.randomize_object:
+            return {}
+        try:
+            joint = self.motion.model.joint("object_free")
+        except KeyError as error:
+            raise ValueError("Object randomization requires an object_free joint") from error
+        address = self.motion.model.jnt_qposadr[joint.id]
+        position = self.motion.model.qpos0[address : address + 3].copy()
+        region = self.cfg.object_xy_region
+        if region.shape != "ellipse":
+            raise ValueError("task.object_xy_region.shape must be ellipse")
+        center = np.asarray(region.center, dtype=float)
+        radii = np.asarray(region.radii, dtype=float)
+        if center.shape != (2,) or radii.shape != (2,) or not np.isfinite(np.r_[center, radii]).all():
+            raise ValueError("task.object_xy_region center/radii must contain two finite values")
+        if np.any(radii <= 0):
+            raise ValueError("task.object_xy_region radii must be positive")
+        radius = np.sqrt(rng.random())  # Uniform density over the ellipse area.
+        angle = rng.uniform(0.0, 2.0 * np.pi)
+        position[:2] = center + radius * radii * np.array([np.cos(angle), np.sin(angle)])
+        print(f"random object position: {np.array2string(position, precision=4)}", flush=True)
+        return {"object_position": position}
+
+    def initial_joint_positions(self, state):
+        return self.motion.reset(state)
+
+    def set_hand(self, closure):
+        self.motion.set_hand(closure)
+
+    def reset(self, state):
+        self.motion.update(state)
+        motion = self.motion
         self.state = state
         self.initial_object_position = state.object_position.copy()
         self.initial_object_z = float(state.object_position[2])
@@ -30,36 +69,86 @@ class GraspTask:
         self.grip_preload = float(self.cfg.grip_preload_rad)
         self.last_grip_recovery = state.time
         self.events = []
-        self.saved_pose = load_grasp_pose(asset_path(self.cfg.grasp_pose)) if self.cfg.use_saved_pose else None
+        self.pose_path = self._pose_path() if self.cfg.use_saved_pose else None
+        self.saved_pose = load_grasp_pose(self.pose_path) if self.pose_path is not None else None
         if self.saved_pose is None:
-            controller.set_grasp_hand(0)
-            controller.move(np.array(self.cfg.observe))
+            motion.set_grasp_hand(0)
+            motion.move(np.array(self.cfg.observe))
         else:
             # Preserve the validated legacy grasp geometry while using the new
             # environment/controller/runtime separation.
             pose = self.saved_pose
-            object_rotation = yaw_rotation(pose.recommended_block_yaw_rad)
-            object_quaternion = yaw_quaternion(pose.recommended_block_yaw_rad)
-            self.grasp_rotation = quat_matrix(quaternion_multiply(object_quaternion, pose.wrist_quaternion_in_object))
-            self.grasp = state.object_position + object_rotation @ pose.wrist_position_in_object
-            safe_z = self.grasp[2] + self.cfg.safe_transit_clearance
-            self.safe_lift = controller.data.site("grasp_site").xpos.copy()
-            self.safe_lift[2] = max(self.safe_lift[2], safe_z)
+            expected_joints = {motion.names[i] for i in motion.hand}
+            if pose.editor_pose and set(pose.open_fingers) != expected_joints:
+                raise ValueError("Editor pose must contain the six active right-hand joints")
+            actual_size = 2 * motion.model.geom("object_geom").size
+            if not np.allclose(pose.object_size, actual_size, atol=1e-8, rtol=0):
+                raise ValueError("Saved grasp object size does not match the scene object")
+            # The editor's "open" pose is the prepared grasp shape, which can
+            # already be partially closed. Approach with flexion joints open.
+            self.approach_fingers = {
+                motion.names[i]: (
+                    pose.open_fingers[motion.names[i]]
+                    if "thumb_1_joint" in motion.names[i]
+                    else float(motion.model.jnt_range[motion.jids[i], 0])
+                )
+                for i in motion.hand
+            }
+            self.closed_fingers = dict(pose.closed_fingers)
+            for name in self.approach_fingers:
+                if "thumb_1_joint" in name:
+                    self.closed_fingers[name] = self.approach_fingers[name]
+            self.grasp, self.grasp_rotation, self.symmetry_angle = self._choose_grasp(state, pose)
             self.above_object = self.grasp + np.array([0.0, 0.0, self.cfg.safe_transit_clearance])
+            self.safe_lift = self.above_object.copy()
             self.test_lift = self.grasp + np.array([0.0, 0.0, self.cfg.test_lift_height])
             self.lift = self.grasp + np.array([0.0, 0.0, self.cfg.lift_height])
             # Start from the model's real initial posture. After a short visible
-            # hold, lift vertically, traverse above the object, then descend.
+            # hold, open the elbow, move above the object, then descend.
             # No qpos is initialized to an IK solution.
-            controller.hold_current()
+            motion.hold_current()
+            motion.set_hand_targets(self.approach_fingers)
             self.stage = "INITIAL"
             print(
                 "saved-pose grasp: "
+                f"file={self.pose_path}, object Z symmetry={self.symmetry_angle:g} deg, "
                 f"safe_lift={np.array2string(self.safe_lift, precision=4)}, "
                 f"above_object={np.array2string(self.above_object, precision=4)}, "
                 f"grasp={np.array2string(self.grasp, precision=4)}",
                 flush=True,
             )
+
+    def _pose_path(self):
+        if self.cfg.grasp_pose is not None:
+            requested = Path(self.cfg.grasp_pose).expanduser()
+            project = PROJECT_DIR / requested
+            return requested.resolve() if requested.is_absolute() else (project.resolve() if project.is_file() else asset_path(requested))
+        source = PROJECT_DIR / "grasp_poses/ftp_right.json"
+        size = 2 * self.motion.model.geom("object_geom").size
+
+        def compatible(path):
+            pose = load_grasp_pose(path)
+            return pose.editor_pose and np.allclose(pose.object_size, size, atol=1e-8, rtol=0)
+
+        try:
+            if source.is_file() and compatible(source):
+                return source
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
+        candidate = latest_migrated_pose(source, compatible)
+        if candidate is None:
+            raise FileNotFoundError("No compatible right-hand editor pose found; save one with scripts/hand_grasp_editor.py or set task.grasp_pose explicitly")
+        return candidate
+
+    def _choose_grasp(self, state, pose):
+        """Transform the configured object-local symmetry into a world pose."""
+        angle = float(self.cfg.symmetry_angle_deg)
+        if angle % 180.0 != 0.0:
+            raise ValueError("Grasp symmetry angle must be 0 or 180 degrees")
+        object_q = quaternion_multiply(state.object_quaternion, yaw_quaternion(np.deg2rad(angle)))
+        position = state.object_position + quat_matrix(object_q) @ pose.wrist_position_in_object
+        rotation = quat_matrix(quaternion_multiply(object_q, pose.wrist_quaternion_in_object))
+        return position, rotation, angle
 
     def transition(self, stage):
         self.stage, self.start = stage, self.state.time
@@ -84,7 +173,7 @@ class GraspTask:
 
     def tick(self, state):
         self.state = state
-        w = self.controller
+        w = self.motion
         w.update(state)
         elapsed = state.time - self.start
         cfg = self.cfg
@@ -145,7 +234,7 @@ class GraspTask:
             self.fail(str(e))
 
     def _move_saved(self, position):
-        self.controller.move(position, rotation=self.grasp_rotation, orientation_site=True)
+        self.motion.move(position, rotation=self.grasp_rotation, orientation_site=True)
 
     def _ramp_move_saved(self, start, end, elapsed, duration):
         """Publish a linear Cartesian ramp."""
@@ -156,29 +245,32 @@ class GraspTask:
         """Linearly interpolate all active fingers from open to closed."""
         phase = np.clip(elapsed / self.cfg.close_seconds, 0.0, 1.0)
         blend = phase
-        opened = self.saved_pose.open_fingers
-        closed = self.saved_pose.closed_fingers
+        opened = self.approach_fingers
+        closed = self.closed_fingers
         targets = {
             name: float(opened.get(name, 0.0) + blend * (closed.get(name, 0.0) - opened.get(name, 0.0)))
             for name in set(opened) | set(closed)
         }
-        self.controller.set_hand_targets(targets)
+        self.motion.set_hand_targets(targets)
 
     def _motion_ready(self, target):
-        w, cfg = self.controller, self.cfg
+        w, cfg = self.motion, self.cfg
         site_error = float(np.linalg.norm(w.data.site("grasp_site").xpos - target))
+        site_rotation = w.data.site("grasp_site").xmat.reshape(3, 3)
+        orientation_error = Rotation.from_matrix(self.grasp_rotation @ site_rotation.T).magnitude()
         measured = w.data.qpos[w.qadr[w.arm]]
         joint_error = float(np.max(np.abs(measured - w.target[w.arm])))
         dof = w.model.jnt_dofadr[w.jids[w.arm]]
         speed = float(np.max(np.abs(w.data.qvel[dof])))
         return (
             site_error <= cfg.position_tolerance
+            and orientation_error <= np.deg2rad(cfg.orientation_tolerance_deg)
             and joint_error <= np.deg2rad(cfg.joint_tolerance_deg)
             and speed <= np.deg2rad(cfg.speed_tolerance_deg_s)
         )
 
     def _close_diagnostics(self):
-        w, state = self.controller, self.state
+        w, state = self.motion, self.state
         site = w.data.site("grasp_site").xpos.copy()
         hand_contacts = [
             c for c in state.contacts if "object" in c[:2] and any(name.startswith("right_") for name in c[:2])
@@ -218,27 +310,40 @@ class GraspTask:
         if new_preload <= self.grip_preload:
             return
         self.grip_preload = new_preload
-        self.controller.hold_grasp_from_current(
-            self.saved_pose.open_fingers,
-            self.saved_pose.closed_fingers,
+        self.motion.hold_grasp_from_current(
+            self.approach_fingers,
+            self.closed_fingers,
             self.grip_preload,
         )
         print(f"[{self.state.time:5.2f}s] grasp: preload -> {self.grip_preload:.4f} rad", flush=True)
 
     def _tick_saved(self, elapsed):
         """Run the previously validated pose-based grasp in the new runtime."""
-        cfg, w, state = self.cfg, self.controller, self.state
+        cfg, w, state = self.cfg, self.motion, self.state
         if self.stage == "INITIAL":
             if elapsed > cfg.initial_hold_seconds:
-                w.set_hand_targets(self.saved_pose.open_fingers)
+                w.set_hand_targets(self.approach_fingers)
+                w.move_arm_joints(cfg.prepare_arm)
+                self.transition("ELBOW_OPEN")
+        elif self.stage == "ELBOW_OPEN":
+            indices = [w.names.index(name) for name in cfg.prepare_arm]
+            angle_error = max(abs(w.data.qpos[w.qadr[i]] - cfg.prepare_arm[w.names[i]]) for i in indices)
+            speed = max(abs(w.data.qvel[w.model.jnt_dofadr[w.jids[i]]]) for i in indices)
+            if (elapsed > cfg.elbow_open_seconds and angle_error < np.deg2rad(cfg.joint_tolerance_deg)
+                    and speed < np.deg2rad(cfg.speed_tolerance_deg_s)):
                 self._move_saved(self.safe_lift)
                 self.transition("SAFE_LIFT")
+            elif elapsed > cfg.motion_timeout:
+                self.fail("Elbow opening did not converge")
         elif self.stage == "SAFE_LIFT":
             if elapsed > cfg.safe_lift_seconds and self._motion_ready(self.safe_lift):
                 self._move_saved(self.above_object)
                 self.transition("ABOVE_OBJECT")
             elif elapsed > cfg.motion_timeout:
-                self.fail("Safe lift pose did not converge")
+                site = w.data.site("grasp_site")
+                pos_error = np.linalg.norm(site.xpos - self.safe_lift)
+                rot_error = Rotation.from_matrix(self.grasp_rotation @ site.xmat.reshape(3, 3).T).magnitude()
+                self.fail(f"Safe lift pose did not converge: {pos_error:.3f} m, {np.degrees(rot_error):.1f} deg")
         elif self.stage == "ABOVE_OBJECT":
             if elapsed > cfg.above_object_seconds and self._motion_ready(self.above_object):
                 self._move_saved(self.grasp)
@@ -258,8 +363,8 @@ class GraspTask:
             earliest_lift = cfg.close_seconds * cfg.min_close_fraction_before_lift
             if elapsed >= earliest_lift and self.contact_frames >= required:
                 w.hold_grasp_from_current(
-                    self.saved_pose.open_fingers,
-                    self.saved_pose.closed_fingers,
+                    self.approach_fingers,
+                    self.closed_fingers,
                     self.grip_preload,
                 )
                 self.last_grip_recovery = state.time
@@ -308,7 +413,7 @@ class GraspTask:
     def act(self, state):
         """Read one observation and return joint position targets."""
         self.tick(state)
-        return self.controller.action()
+        return self.motion.action()
 
     def result_details(self, state):
         """Report grasp-specific metrics without coupling the runner to this task."""
@@ -316,6 +421,8 @@ class GraspTask:
             "initial_object_position": self.initial_object_position.tolist(),
             "object_position": state.object_position.tolist(),
             "lift_height_m": float(state.object_position[2] - self.initial_object_z),
+            "grasp_pose": str(self.pose_path) if self.pose_path else None,
+            "object_z_symmetry_degrees": self.symmetry_angle if self.saved_pose is not None else None,
         }
 
 

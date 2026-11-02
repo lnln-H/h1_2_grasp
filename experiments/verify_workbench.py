@@ -7,16 +7,16 @@ import mujoco
 import numpy as np
 
 from h1_2_wbc.configuration import CONFIG_DIR
-from h1_2_wbc.controllers.workbench import WorkbenchController
 from h1_2_wbc.envs.workbench import WorkbenchEnvironment
+from h1_2_wbc.tasks.motion import TaskMotion
 from h1_2_wbc.transforms import quat_matrix
 
 
 @hydra.main(version_base="1.3", config_path=str(CONFIG_DIR), config_name="verify")
 def main(config):
     w = WorkbenchEnvironment(config=config)
-    controller = WorkbenchController(w.model, w.config, config)
-    initial_target = controller.reset(w.observe())
+    motion = TaskMotion(w.model, w.config, config)
+    initial_target = motion.reset(w.observe())
     w.reset(options={"joint_position": initial_target})
     try:
         source, backend = w.model, w.solver.mj_model
@@ -53,7 +53,7 @@ def main(config):
         )
         commands = []
         for _ in range(config.verify.control_steps):
-            observation, reward, terminated, truncated, info = w.step(controller.action())
+            observation, reward, terminated, truncated, info = w.step(motion.action())
             assert w.observation_space.contains(observation)
             assert reward == 0 and not terminated and not truncated
             commands.append(info["torque"])

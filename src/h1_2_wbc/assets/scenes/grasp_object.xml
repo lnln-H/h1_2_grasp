@@ -1,0 +1,8 @@
+<mujocoinclude>
+  <!-- Shared by the full robot and both standalone hand scenes. -->
+  <default>
+    <default class="grasp_object">
+      <geom type="box" size=".0375 .08 .035" mass=".1" rgba=".92 .12 .06 1" />
+    </default>
+  </default>
+</mujocoinclude>

@@ -10,7 +10,19 @@ import numpy as np
 
 from h1_2_wbc.models import MODEL_ID
 from h1_2_wbc.paths import ASSET_DIR
+from h1_2_wbc.poses import quaternion_multiply
 from h1_2_wbc.transforms import quat_matrix
+
+
+def migrated_pose_path(path):
+    """Find a new filename without overwriting an existing pose or symlink."""
+    path = Path(path)
+    candidate = path.with_name(f"{path.stem}_migrated{path.suffix}")
+    counter = 2
+    while candidate.exists() or candidate.is_symlink():
+        candidate = path.with_name(f"{path.stem}_migrated_{counter}{path.suffix}")
+        counter += 1
+    return candidate
 
 
 class HandEnvironment:
@@ -26,6 +38,7 @@ class HandEnvironment:
         self.mocap_id = int(self.model.body_mocapid[self.model.body("hand_target").id])
         self.base_adr = int(self.model.jnt_qposadr[self.model.joint("hand_root_free").id])
         self.block_id = self.model.body("block").id
+        self.block_size = 2 * self.model.geom("block_collision").size.copy()
         self.block_adr = int(self.model.jnt_qposadr[self.model.joint("block_free").id])
         self.joint_ids = self.model.actuator_trnid[:, 0].copy()
         self.qadr = self.model.jnt_qposadr[self.joint_ids]
@@ -129,14 +142,33 @@ class HandEnvironment:
             if other == self.hand_id or self.finger_chain(other)
         ]
 
+    def hand_in_block(self):
+        """Hand base transform in the current block frame, in meters and wxyz."""
+        hand_pos = self.data.xpos[self.hand_id]
+        hand_quat = self.data.xquat[self.hand_id]
+        block_pos = self.data.xpos[self.block_id]
+        block_quat = self.data.xquat[self.block_id]
+        inverse = block_quat * [1, -1, -1, -1]
+        return (
+            quat_matrix(block_quat).T @ (hand_pos - block_pos),
+            quaternion_multiply(inverse, hand_quat),
+        )
+
     def pose(self):
         hand_pos = self.data.xpos[self.hand_id]
         hand_quat = self.data.xquat[self.hand_id]
         block_pos = self.data.xpos[self.block_id]
         block_quat = self.data.xquat[self.block_id]
         inverse = block_quat * [1, -1, -1, -1]
-        relative_quat = np.empty(4)
-        mujoco.mju_mulQuat(relative_quat, inverse, hand_quat)
+        relative_pos, relative_quat = self.hand_in_block()
+        sensor = self.model.body(f"{self.prefix}_palm_force_sensor").id
+        wrist_pos = self.data.xpos[sensor]
+        wrist_quat = self.data.xquat[sensor]
+        wrist_relative_quat = quaternion_multiply(inverse, wrist_quat)
+        current = self.data.qpos[self.qadr].copy()
+        close_delta = float(self.settings.task.close_delta) if hasattr(self, "settings") else 0.1
+        closed = np.clip(current + close_delta, self.limits[:, 0], self.limits[:, 1])
+        closed[self.thumb_yaw] = current[self.thumb_yaw]
         return {
             "version": 3,
             "model": MODEL_ID,
@@ -146,11 +178,19 @@ class HandEnvironment:
             "hand_frame": f"{self.prefix}_base_link",
             "hand_world": {"position": hand_pos.tolist(), "quaternion": hand_quat.tolist()},
             "hand_in_block": {
-                "position": (quat_matrix(block_quat).T @ (hand_pos - block_pos)).tolist(),
+                "position": relative_pos.tolist(),
                 "quaternion": relative_quat.tolist(),
             },
+            "wrist_in_object": {
+                "position_m": (quat_matrix(block_quat).T @ (wrist_pos - block_pos)).tolist(),
+                "quaternion_wxyz": wrist_relative_quat.tolist(),
+            },
+            "finger_targets": {
+                "open": dict(zip(self.joint_names, current.tolist())),
+                "closed": dict(zip(self.joint_names, closed.tolist())),
+            },
             "block_world": {"position": block_pos.tolist(), "quaternion": block_quat.tolist()},
-            "block_size_m": [0.1, 0.05, 0.05],
+            "block_size_m": self.block_size.tolist(),
             "joints": dict(zip(self.joint_names, self.data.qpos[self.qadr].tolist())),
             "all_joints": dict(zip(self.all_joint_names, self.data.qpos[self.all_qadr].tolist())),
             "joint_targets": dict(zip(self.joint_names, self.targets.tolist())),
@@ -166,7 +206,8 @@ class HandEnvironment:
         path.write_text(json.dumps(self.prepared_pose, indent=2) + "\n")
 
     def load(self, path):
-        self._restore_pose(json.loads(Path(path).read_text()))
+        """Load a pose and return whether its object dimensions were migrated."""
+        return self._restore_pose(json.loads(Path(path).read_text()))
 
     def _restore_pose(self, pose):
         if pose.get("version") != 3 or pose.get("model") != MODEL_ID or pose.get("side") != self.side:
@@ -175,6 +216,10 @@ class HandEnvironment:
             )
         if pose.get("quaternion_order") != "wxyz" or pose.get("units") != "m,rad":
             raise ValueError("Expected meters, radians, and wxyz quaternions")
+        size = np.asarray(pose.get("block_size_m", []), dtype=float)
+        if size.shape != (3,) or not np.isfinite(size).all() or np.any(size <= 0):
+            raise ValueError("Pose must contain three finite positive object dimensions")
+        migrated = not np.allclose(size, self.block_size, atol=1e-8, rtol=0)
         expected_names = self.joint_names
         if set(pose["joints"]) != set(expected_names):
             raise ValueError(f"Pose must contain {len(expected_names)} joint angles for version {pose['version']}")
@@ -188,8 +233,14 @@ class HandEnvironment:
                 raise ValueError(f"Zero quaternion: {key}")
             return p, q / np.linalg.norm(q)
 
-        hand_pos, hand_quat = transform("hand_world")
         block_pos, block_quat = transform("block_world")
+        if migrated:
+            # Preserve the old box's clearance above the horizontal support plane.
+            vertical_axis = np.abs(quat_matrix(block_quat)[2])
+            block_pos[2] += float(vertical_axis @ (self.block_size - size) / 2)
+        relative_pos, relative_quat = transform("hand_in_block")
+        hand_pos = block_pos + quat_matrix(block_quat) @ relative_pos
+        hand_quat = quaternion_multiply(block_quat, relative_quat)
         joints = np.array([pose["joints"][name] for name in self.joint_names], dtype=float)
         if not np.all(np.isfinite(joints)):
             raise ValueError("Joint angles must be finite")
@@ -200,3 +251,4 @@ class HandEnvironment:
         self.targets[:] = np.clip(joints, self.limits[:, 0], self.limits[:, 1])
         self.refresh()
         self.prepared_pose = self.pose()
+        return migrated

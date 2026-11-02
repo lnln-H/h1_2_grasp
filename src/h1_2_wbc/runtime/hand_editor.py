@@ -33,18 +33,15 @@ class GraspEditor(HandEnvironment):
     def reset(self):
         self.task = None
         self._next_control_time = 0.0
-        self._held_torque = None
         super().reset()
 
     def set_simulating(self, enabled):
         super().set_simulating(enabled)
         self._next_control_time = self.data.time
-        self._held_torque = None
 
     def start_grasp_test(self):
         self.task = HandGraspTask(self)
         self._next_control_time = self.data.time
-        self._held_torque = None
 
     def grasp_measurements(self):
         if self.task is None:
@@ -61,12 +58,12 @@ class GraspEditor(HandEnvironment):
             self._step_remainder -= steps * self.model.opt.timestep
             for _ in range(steps):
                 testing = self.grasp_phase in ("closing", "lifting", "holding")
-                if self._held_torque is None or self.data.time + 1e-12 >= self._next_control_time:
-                    if testing:
-                        self.task.drive()
-                    self._held_torque = self.pd.compute(self.data, self.targets)
+                if testing and self.data.time + 1e-12 >= self._next_control_time:
+                    self.task.drive()
                     self._next_control_time = self.data.time + self.control_dt
-                self.step_physics(self._held_torque)
+                # Track the 50 Hz target using fresh state at every physics step.
+                torque = self.pd.compute(self.data, self.targets)
+                self.step_physics(torque)
                 if testing:
                     self.refresh()
                     self.task.check()

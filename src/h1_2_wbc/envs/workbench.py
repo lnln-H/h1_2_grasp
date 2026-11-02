@@ -13,6 +13,7 @@ import newton
 import numpy as np
 
 from h1_2_wbc.configuration import load_config, timing
+from h1_2_wbc.controllers.joint_pd import JointPDTracker
 from h1_2_wbc.joints import actuator_groups
 from h1_2_wbc.paths import PROJECT_DIR
 
@@ -171,20 +172,20 @@ class WorkbenchEnvironment(gym.Env):
         self._robot, self._hand = actuator_groups(self.actuator_names)
         self.robot_joint_names = tuple(self.actuator_names[i] for i in self._robot)
         self.hand_joint_names = tuple(self.actuator_names[i] for i in self._hand)
-        self._command = np.zeros(self.model.nu)
-        self._kp = np.array([a["kp"] for a in self.config["actuators"]], dtype=float)
-        self._kd = np.array([a["kd"] for a in self.config["actuators"]], dtype=float)
+        kp = np.array([a["kp"] for a in self.config["actuators"]], dtype=float)
+        kd = np.array([a["kd"] for a in self.config["actuators"]], dtype=float)
         for name, gains in cfg.controller.get("joint_gains", {}).items():
             if name not in self.actuator_names:
                 raise ValueError(f"Configured joint gain refers to an unknown actuator: {name}")
+            if name in self.hand_joint_names and (
+                float(gains.kp) != float(cfg.controller.hand.kp) or float(gains.kd) != float(cfg.controller.hand.kd)
+            ):
+                raise ValueError(f"Hand joint {name} must use the shared controller.hand gains")
             index = self.actuator_names.index(name)
-            self._kp[index], self._kd[index] = float(gains.kp), float(gains.kd)
-        if any(not np.isfinite(g).all() or np.any(g < 0) for g in (self._kp, self._kd)):
-            raise ValueError("Configured PD gains must be finite and non-negative")
-        self._joint_speed = np.full(self.model.nu, cfg.controller.joint_speed, dtype=float)
-        self._joint_speed[self._hand] = cfg.controller.hand.speed
-        if not np.isfinite(self._joint_speed).all() or np.any(self._joint_speed <= 0):
-            raise ValueError("Configured joint speeds must be finite and positive")
+            kp[index], kd[index] = float(gains.kp), float(gains.kd)
+        speed = np.full(self.model.nu, cfg.controller.joint_speed, dtype=float)
+        speed[self._hand] = cfg.controller.hand.speed
+        self.tracker = JointPDTracker(kp, kd, speed, self.model.actuator_ctrlrange, self.control_dt)
         gravity = cfg.controller.gravity_compensation
         unknown = sorted(set(gravity.joints) - set(self.actuator_names))
         if unknown:
@@ -249,7 +250,7 @@ class WorkbenchEnvironment(gym.Env):
         self.last_rgb = self.last_depth = None
         self.observation = self.switch_observation = None
         self.reset_physics()
-        self._command = self.data.qpos[self._qadr].copy()
+        self.tracker.reset(self.data.qpos[self._qadr])
         state = self.observe()
         return self._observation_dict(state), self._info(state)
 
@@ -269,6 +270,7 @@ class WorkbenchEnvironment(gym.Env):
             robot_joint_names=self.robot_joint_names,
             hand_joint_names=self.hand_joint_names,
             object_position=None if self.object_body is None else self.data.xpos[self.object_body].copy(),
+            object_quaternion=None if self.object_body is None else self.data.xquat[self.object_body].copy(),
             switch_angle=None if self.switch_q is None else float(self.data.qpos[self.switch_q]),
             switch_on=None if self.switch_q is None else self.switch_state,
             contacts=contacts,
@@ -333,11 +335,7 @@ class WorkbenchEnvironment(gym.Env):
             if position.shape != (len(indices),) or not np.isfinite(position).all():
                 raise ValueError(f"{name} must match its joint order and contain finite values")
             target[indices] = position
-        # Move linearly toward each target at the configured maximum speed.
-        delta = np.clip(
-            target - self._command, -self._joint_speed * self.control_dt, self._joint_speed * self.control_dt
-        )
-        self._command += delta
+        self.tracker.set_target(target)
         if self._gravity_mask.any():
             # qfrc_bias at zero velocity is the generalized gravity force g(q).
             # It is evaluated on the same assembled MuJoCo model used by the
@@ -425,14 +423,11 @@ class WorkbenchEnvironment(gym.Env):
         """Track the 50 Hz position command with PD evaluated at every 500 Hz substep."""
         for _ in range(self.substeps):
             backend = self.solver.mj_data
-            torques = (
-                self._kp * (self._command - backend.qpos[self._backend_actuator_qadr])
-                - self._kd * backend.qvel[self._backend_actuator_vadr]
-                + self._gravity_torque
+            torques = self.tracker.torque(
+                backend.qpos[self._backend_actuator_qadr],
+                backend.qvel[self._backend_actuator_vadr],
+                self._gravity_torque,
             )
-            if not np.isfinite(torques).all():
-                raise ValueError("Controller generated non-finite actuator torque")
-            torques = np.clip(torques, self.model.actuator_ctrlrange[:, 0], self.model.actuator_ctrlrange[:, 1])
             self.data.ctrl[:] = torques
             self.control.mujoco.ctrl.assign(torques.astype(np.float32))
             self.state_0.clear_forces()

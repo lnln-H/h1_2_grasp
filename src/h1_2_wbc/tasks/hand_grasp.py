@@ -19,15 +19,17 @@ class HandGraspTask:
         self._lift_block_offset = None
         self._stable_hold = 0.0
         current = self.env.data.qpos[self.env.qadr].copy()
+        self._grasp_start = current
         self._grasp_target = np.clip(current + self.cfg.close_delta, self.env.limits[:, 0], self.env.limits[:, 1])
         self._grasp_target[self.env.thumb_yaw] = current[self.env.thumb_yaw]
-        self.env.targets[:] = self._grasp_target
+        self.env.targets[:] = self._grasp_start
         self.env.grasp_phase = "closing"
         self.env.grasp_result = None
 
     def drive(self):
         elapsed = float(self.env.data.time) - self._grasp_start_time
-        self.env.targets[:] = self._grasp_target
+        close_fraction = np.clip(elapsed / self.cfg.close_seconds, 0.0, 1.0)
+        self.env.targets[:] = self._grasp_start + close_fraction * (self._grasp_target - self._grasp_start)
         self.env.quaternion[:] = self._grasp_start_quat
         self.env.position[:] = self._grasp_start_pos
         if elapsed < self.cfg.close_seconds:

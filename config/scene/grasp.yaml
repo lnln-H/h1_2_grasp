@@ -3,4 +3,12 @@ sensors_xml: scenes/hand_sensors.xml
 robot_position: [-0.35, 0.0, 1.005]
 robot_quaternion: [1.0, 0.0, 0.0, 0.0]
 camera: {height: 480, width: 640}
+# Overview camera rig, resolved to an absolute position by the workbench so that
+# changing the object region or the control mode does not break framing: the
+# camera looks at viewer_camera_focus, offset along viewer_camera_direction.
+viewer_camera_focus: [0.17, -0.22, 0.97]
+viewer_camera_direction: [1.0, -0.25, 1.15]
+viewer_camera_distance: 1.9
+viewer_camera_position: [1.4, -0.53, 2.38]
+viewer_camera_lookat: [0.17, -0.22, 0.97]
 viewer_ground_color: [0.19, 0.225, 0.265]

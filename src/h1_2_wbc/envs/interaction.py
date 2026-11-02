@@ -17,6 +17,7 @@ class WorkbenchState:
     robot_joint_names: tuple[str, ...]
     hand_joint_names: tuple[str, ...]
     object_position: np.ndarray | None
+    object_quaternion: np.ndarray | None
     switch_angle: float | None
     switch_on: bool | None
     contacts: tuple

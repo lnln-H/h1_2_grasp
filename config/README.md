@@ -15,7 +15,7 @@
 | `task/switch.yaml` | ON/OFF 目标、按压路径、阶段时长和视觉确认 |
 | `scene/grasp.yaml`、`scene/switch.yaml` | 场景 XML、传感器附件 XML、机器人初始位姿、相机分辨率、ViewerGL 地面颜色；switch 场景还配置双稳态机构 |
 | `perception/rgbd.yaml` | 颜色、深度、平面拟合和开关状态识别参数 |
-| `editor.yaml`、`task/hand.yaml` | 独立手编辑器启动选项及闭指/抬升测试 |
+| `editor.yaml`、`task/hand.yaml` | 独立手编辑器启动选项、引用共享手部 PD 增益及闭指/抬升测试 |
 | `model.yaml`、`export.yaml` | 官方 URDF 转换和整机 XML 导出的输入输出路径 |
 | `verify.yaml` | 环境导入、接触、时序和重置的验收参数 |
 
@@ -25,7 +25,8 @@ Hydra。场景生成器只装配 XML、挂载相机和应用配置，不在 Pyth
 
 默认物理 500 Hz、控制 50 Hz、界面 50 Hz，相机采样上限 20 Hz。任务每 20 ms 更新
 关节目标，PD 力矩每个 2 ms 物理子步重新计算。整机的身体、手臂、手腕和手部 PD 增益从 `controller/pd.yaml` 读取，
-每次环境步进固定使用这些增益；动作只包含身体和手部关节目标位置。修改频率时，物理频率必须是控制频率的整数倍。
+每次环境步进固定使用这些增益；动作只包含身体和手部关节目标位置。编辑器和整机直接
+共用 `controller.hand.kp/kd`；不能用逐关节增益覆盖成不同的手部值。修改频率时，物理频率必须是控制频率的整数倍。
 
 `simulation.robot.floating_base=false` 为默认值，在生成场景中移除骨盆 freejoint；
 设为 `true` 可启用浮动基座。不修改官方源模型，也不影响物块的自由关节。
@@ -35,7 +36,7 @@ Hydra。场景生成器只装配 XML、挂载相机和应用配置，不在 Pyth
 
 ```bash
 uv run --extra newton --extra vision h1-workbench task=grasp run.headless=true run.seconds=1
-uv run --extra newton --extra vision h1-workbench task=switch task.desired_on=false run.headless=true
+uv run --extra newton --extra vision h1-workbench task=switch task.desired_on=false run.headless=true run.render_sensors=true
 uv run h1-build-scene task=switch
 uv run h1-workbench task=grasp simulation.robot.floating_base=true
 uv run h1-workbench task=switch --cfg job --resolve
@@ -64,6 +65,18 @@ ViewerGL 内。相机图像仍由 MuJoCo 离屏传感器生成，用于 RGB-D �
 `run.camera_window`、`run.show_contacts`，也可直接覆盖 viewer 配置。
 `viewer.keys.reset`、`viewer.keys.open_hand`、`viewer.keys.close_hand` 使用 pyglet
 键名；空格和 Escape 保留给暂停和关闭，不能重复绑定。
+
+`run.render_sensors=null` 根据是否显示窗口自动决定：窗口模式启用传感器，无窗口模式关闭。
+依赖视觉的无窗口任务应显式设置 `run.render_sensors=true`，需要可用的离屏图形上下文。
+`run.capture.video=true` 保存 `video.mp4`，`run.capture.final_frame=true` 保存 `final.png`，
+`run.capture.stage_frames=true` 在 `frames/` 保存任务阶段变化时的截图；这些功能按需启用
+Newton ViewerGL 无窗口渲染。`run.capture.fps` 不得超过控制频率；宽高须为正偶数。
+总览视角由场景配置 `config/scene/<task>.yaml` 的 `viewer_camera_focus`、
+`viewer_camera_direction` 和 `viewer_camera_distance` 描述，并由工作台解析成
+`viewer.camera_position`、`viewer.camera_lookat` 的绝对值，窗口、录制和截帧共用该视角；
+它反映的是启动时的取景，不是交互窗口实时调整后的视角。`config/viewer/default.yaml`
+仅保留这两个绝对坐标作为兜底，实际值来自场景。
+`run.snapshot=true` 单独保存 MuJoCo 腕部 RGB-D 相机的 `wrist.png`。
 
 ```bash
 uv run python -m experiments.newton_grasp viewer.width=1000 viewer.height=800

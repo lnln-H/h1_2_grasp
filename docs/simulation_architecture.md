@@ -14,8 +14,8 @@ flowchart LR
     P[Hydra 配置] --> B
     B --> E[仿真环境]
     E -->|状态和传感器观测| T[任务逻辑]
-    T --> C[运动控制器]
-    C -->|关节目标| E
+    T --> I[任务侧运动学与逆解]
+    I -->|关节目标| E
     E -->|目标限速和 PD 力矩| S[Newton 物理求解]
     S -->|下一状态和接触| E
     E --> V[Viewer 和结果记录]
@@ -26,7 +26,8 @@ flowchart LR
 - **模型与场景**定义物理世界：机器人、桌子、物体、质量、关节、碰撞几何、相机等。
 - **环境**管理世界状态并提供交互接口：接收动作、推进仿真、返回观测。
 - **任务**决定要完成什么，何时切换阶段、成功或失败。
-- **控制器**根据任务目标生成可执行的关节目标，例如用逆运动学得到手臂姿态。
+- **任务侧运动学**根据观测和任务目标求解逆运动学，生成关节目标。
+- **追踪控制器**属于环境，依据关节目标与当前状态计算 PD 力矩。
 - **求解器**根据力、约束和接触计算物理状态如何变化。
 - **Viewer 与日志**帮助我们观察和复现实验。
 - **配置**组织模型路径、频率、控制参数、场景和任务参数。
@@ -135,15 +136,15 @@ Newton 导入 XML 后，内部对象名称和顺序可能与源模型不同。�
 | `stage`、`finished`、`success`、`reason`、`events` | 描述阶段和执行结果。 |
 | `result_details(state)` | 返回任务特有的结果字段。 |
 
-任务构造函数接收控制器、配置和初始状态，重置时重新创建。若添加新任务，可以参考现有实验中的类实现这些约定，再通过 `run_experiment(config, task_factory)` 接入共享运行循环。当前 [experiments/launch.py](../experiments/launch.py) 只分发 grasp 和 switch；新实验可以先使用自己的 `python -m experiments.<模块名>` 入口。
+任务构造函数接收机器人模型、元数据和配置；`reset_options(rng)` 指定场景初始条件，`initial_joint_positions(state)` 计算初始关节位置，`reset(state)` 初始化任务，重置时重新创建。若添加新任务，可以参考现有实验中的类实现这些约定，再通过 `run_experiment(config, task_factory)` 接入共享运行循环。当前 [experiments/launch.py](../experiments/launch.py) 只分发 grasp 和 switch；新实验可以先使用自己的 `python -m experiments.<模块名>` 入口。
 
 设计判据时应写清信息来源。默认保存抓姿路径使用 `object_position` 仿真真值定位；备用视觉路径通过腕部 RGB-D 估计目标，真值也用于评价抬升。若策略直接使用真值，应在实验报告中说明，不能将其描述为纯视觉策略。
 
-### 控制器负责目标生成
+### 任务求解目标，环境追踪目标
 
-[WorkbenchController](../src/h1_2_wbc/controllers/workbench.py) 将任务请求转成关节目标：`move()` 用右臂 IK 求解指定工具点位置，`set_hand()` 设置手型，`close_from_current()` 从测量关节角增加屈曲目标并保持拇指 yaw，`action()` 返回身体和手部目标数组。
+任务持有的 [TaskMotion](../src/h1_2_wbc/tasks/motion.py) 将任务请求转成关节目标：`move()` 用右臂 IK 求解指定工具点位置，`set_hand()` 设置手型，`close_from_current()` 从测量关节角增加屈曲目标并保持拇指 yaw，`action()` 返回身体和手部目标数组。
 
-这里的控制器和环境中的 PD 分属不同层次：前者决定**希望关节到哪里**，后者根据目标与当前状态计算**施加多大力矩**。将它们区分，可以分别调试路径、IK、关节跟踪和接触，而不是把所有问题都归因于“控制器不好”。
+任务侧运动学与环境中的 [JointPDTracker](../src/h1_2_wbc/controllers/joint_pd.py) 分属不同层次：前者决定**希望关节到哪里**，后者根据目标与当前状态计算**施加多大力矩**。将它们区分，可以分别调试路径、IK、关节跟踪和接触，而不是把所有问题都归因于“控制器不好”。
 
 ## 6. 运行循环、时间与 Viewer
 
@@ -170,7 +171,7 @@ Hydra 配置把可调参数从执行逻辑中分离。学生应能在不改求�
 | --- | --- |
 | 抓取路径、阶段时间、成功判据 | [task/grasp.yaml](../config/task/grasp.yaml) 与 [newton_grasp.py](../experiments/newton_grasp.py) |
 | 开关路径、目标状态和阶段 | [task/switch.yaml](../config/task/switch.yaml) 与 [newton_switch.py](../experiments/newton_switch.py) |
-| PD 增益、关节限速、IK 与手型 | [controller/pd.yaml](../config/controller/pd.yaml)、[controllers/workbench.py](../src/h1_2_wbc/controllers/workbench.py) |
+| PD 增益、关节限速、IK 与手型 | [controller/pd.yaml](../config/controller/pd.yaml)、[tasks/motion.py](../src/h1_2_wbc/tasks/motion.py) |
 | 重力、频率、碰撞和求解器 | [simulation/mujoco.yaml](../config/simulation/mujoco.yaml) |
 | 场景路径、机器人初始位姿、相机 | [scene/grasp.yaml](../config/scene/grasp.yaml)、[scene/switch.yaml](../config/scene/switch.yaml) |
 | 桌子、物块、开关的几何与质量 | [assets/scenes/](../src/h1_2_wbc/assets/scenes/) 中的源 XML |

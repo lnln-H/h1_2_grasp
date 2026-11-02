@@ -9,7 +9,9 @@ import hydra
 import numpy as np
 
 from h1_2_wbc.configuration import CONFIG_DIR
+from h1_2_wbc.envs.hand import migrated_pose_path
 from h1_2_wbc.paths import PROJECT_DIR as ROOT
+from h1_2_wbc.poses import latest_migrated_pose
 from h1_2_wbc.runtime.hand_editor import GraspEditor
 
 
@@ -22,8 +24,33 @@ def main(args):
     editor = GraspEditor(args.hand, config=args)
     frame_dt = 1 / args.simulation.render_hz
     pose = Path(args.pose or args.load or ROOT / f"grasp_poses/ftp_{args.hand}.json")
+    if args.pose is None and args.load is None and not pose.is_file():
+        candidate = latest_migrated_pose(pose, lambda path: not editor.load(path))
+        if candidate is not None:
+            pose = candidate
+            print(f"已加载上次迁移后的抓姿: {pose}", flush=True)
     if args.load or pose.is_file():
-        editor.load(args.load or pose)
+        source = Path(args.load or pose)
+        if editor.load(source):
+            # The default path may still contain the old object, while a previous
+            # session already saved the user's adjusted migrated pose.
+            resumed = False
+            if args.pose is None and args.load is None:
+                candidate = latest_migrated_pose(source, lambda path: not editor.load(path))
+                if candidate is not None:
+                    pose = candidate
+                    resumed = True
+                    print(f"已加载上次迁移后的抓姿: {pose}", flush=True)
+            if not resumed:
+                # A rejected candidate may have changed the in-memory pose.
+                editor.load(source)
+                if pose.resolve() == source.resolve():
+                    pose = migrated_pose_path(pose)
+                print(
+                    f"旧抓姿使用不同尺寸的物块，已保留手相对物块的位姿并调整物块高度；"
+                    f"请重新检查接触。原文件保留，新姿态将保存到 {pose}",
+                    flush=True,
+                )
     if args.grasp_test:
         editor.save(pose)
         editor.start_grasp_test()
@@ -36,7 +63,7 @@ def main(args):
             raise RuntimeError("Physics validation failed: non-finite state or MuJoCo warning")
         print(
             f"OK: {args.hand} hand, {editor.model.nu} active / {len(editor.all_joint_names)} total joints, "
-            f"block 0.10 x 0.05 x 0.05 m, "
+            f"block {editor.block_size[0]:.3f} x {editor.block_size[1]:.3f} x {editor.block_size[2]:.3f} m, "
             f"simulation time {editor.data.time:.3f}s, block z={editor.data.xpos[editor.block_id, 2]:.5f}m"
         )
         if args.grasp_test:

@@ -13,8 +13,8 @@ uv sync --python 3.12 --extra newton --extra vision
 
 # 无界面运行；task 自动选择对应 XML 场景
 uv run python -m experiments.newton_grasp run.headless=true
-uv run python -m experiments.newton_switch run.headless=true
-uv run h1-workbench task=switch task.desired_on=false run.headless=true
+uv run python -m experiments.newton_switch run.headless=true run.render_sensors=true
+uv run h1-workbench task=switch task.desired_on=false run.headless=true run.render_sensors=true
 
 # Newton ViewerGL 窗口（macOS、Linux、Windows 均使用普通 Python）
 uv run python -m experiments.newton_grasp
@@ -55,6 +55,31 @@ uv run python -m experiments.verify_model
 界面和日志。每次运行在 `outputs/grasp/` 或 `outputs/switch/` 保存解析配置、
 生成场景 XML、结果及遥测；Hydra 保存参数覆盖记录。
 设置 `run.require_success=true` 可将任务未完成/失败作为非零退出状态。
+
+无窗口模式默认不渲染腕部传感器，适合只使用状态的仿真。开关任务依赖 RGB-D，
+需要额外设置 `run.render_sensors=true`；关闭传感器时物理仍会运行，但视觉任务无法识别目标。
+窗口关闭与离屏渲染是两回事：启用传感器、录制或截图仍需要可用的图形上下文。
+
+录制和截帧按需启用，使用无窗口的 Newton ViewerGL，结果保存在对应的 `run.output_dir`：
+
+```bash
+uv run python -m experiments.newton_grasp run.headless=true run.capture.video=true run.capture.final_frame=true run.capture.stage_frames=true
+```
+
+输出 `video.mp4`、`final.png` 和 `frames/` 中的阶段截图。可用 `run.capture.fps`、
+`run.capture.width`、`run.capture.height` 设置帧率与尺寸，`run.capture.camera=overview`
+选择总览视角。`run.snapshot=true` 仍可单独保存腕部相机画面 `wrist.png`。
+
+总览视角在 `config/scene/<task>.yaml` 中按场景定义：`viewer_camera_focus`（注视点）、
+`viewer_camera_direction`（相机相对注视点的方向）和 `viewer_camera_distance`（距离），
+由工作台解析成 `viewer.camera_position` 和 `viewer.camera_lookat` 的绝对值：抓取场景从
+右上方俯视桌面，开关场景站在墙前一侧，使机器人、双手和面板同时入画。`viewer/default.yaml`
+只保留这两项作为兜底，实际取值来自场景配置，修改物体区域或控制模式时只需调整场景的
+取景参数，无需重新标定一组绝对坐标。
+
+Newton ViewerGL 由进程内唯一的 pyglet 事件循环驱动，任何窗口关闭后都会留下全局的退出
+标记，之后再创建的离屏查看器会静默渲染出全黑画面。工作台在创建每个查看器前清除该标记，
+并在读到空帧时报错而不是写出黑色素材，因此同一进程内先后运行窗口和录制都可靠。
 
 ## 强化学习交互接口
 
@@ -105,6 +130,7 @@ src/h1_2_wbc/assets/
     source.json             # 固定官方提交及校验值
   scenes/
     common.xml              # 地面、灯光、材质和显示
+    grasp_object.xml        # 整机和独立手共用的物块定义
     grasp.xml               # 桌子、7.5×16×7 cm / 0.1 kg 动态物块
     switch.xml              # 墙面、开关面板和活动摇臂
     hand_sensors.xml        # 相机和工具点的挂载位置
@@ -150,21 +176,24 @@ uv run python scripts/hand_grasp_editor.py show_contacts=true
 uv run python scripts/hand_grasp_editor.py headless=true grasp_test=true pose=/tmp/ftp-right.json
 ```
 
-拖动手掌/手指或使用滑块；S 保存，L 加载，空格开始 PD 闭指、抬升和保持；再次暂停
-恢复准备好的位姿。拇指 yaw 保持，屈曲目标从当前角度向内增加 0.1 rad。
+拖动手掌/手指或使用滑块；S 保存相对于物块的手和腕部位姿，L 加载，空格开始 PD 闭指、抬升和保持；再次暂停
+恢复准备好的位姿。右手新姿态可通过 `task.grasp_pose` 传给整机抓取。拇指 yaw 保持，屈曲目标从当前角度向内增加 0.1 rad。
 调姿窗口使用 Newton ViewerGL，独立手物理仍由原生 MuJoCo 推进；它与整机实验共用
-手模型和碰撞配置；独立手与整机使用各自配置的 PD 增益。
-[交互与姿态格式](docs/hand_grasp.md)。个人文件不会被覆盖。
+手模型、物块定义和碰撞配置；两者的电机力矩限制与控制方式不同。
+[交互与姿态格式](docs/hand_grasp.md)。旧尺寸物块的 FTP v3 姿态会自动迁移到新文件，原文件保留；请重新检查接触。
 
 ## 当前验证结果
 
-默认整机抓取使用包内保存的相对抓姿和仿真物块位置，物块在椭圆区域内随机初始化；
+默认整机抓取读取右手编辑器保存的相对抓姿和仿真物块位姿，物块在椭圆区域内随机初始化；
+物块局部 Z 轴对称角由 `task.symmetry_angle_deg` 指定，默认 180°，也可设为 0°。
+需要先在编辑器保存兼容当前物块的右手抓姿，或通过 `task.grasp_pose` 指定文件。
 通过 `run.seed=1` 可复现，`task.randomize_object=false` 可使用 XML 固定位置。
 手指闭合及末端升降采用线性插值；闭合后通过接触与持续抬升判断成功。图形模式默认
 在任务结束或超过运行时限后继续运行，直到关闭窗口；可设置 `run.keep_window_open=false`。
 保存抓姿的抓取路径使用仿真真值，不代表视觉定位抓取；开关任务仍需独立验证。
-在当前 0.1 kg、线性插值配置下，CPU 无界面种子 1–5 均进入 DONE，实际抬升约
-74–79 mm；这只是有限样本，不代表整个随机区域均可靠。
+接近时手指伸开、拇指 yaw 保持保存的角度，到位后再向保存的闭合目标运动。
+雅可比转置逐步控制仍在调试：使用当前编辑器抓姿时，测试在接近阶段未达到朝向容差，
+尚未完成抓取。达到超时后会明确报告失败，不会把位置接近视为抓取成功。
 
 ## 代码与发行
 

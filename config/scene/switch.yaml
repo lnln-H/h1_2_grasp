@@ -3,6 +3,14 @@ sensors_xml: scenes/hand_sensors.xml
 robot_position: [0.0, 0.0, 1.03]
 robot_quaternion: [1.0, 0.0, 0.0, 0.0]
 camera: {height: 480, width: 640}
+# The overview camera stands in front of the wall (x < 0.66) and off to the
+# robot's side, so the robot, both hands and the switch panel stay in frame
+# without the wall between them and the lens.
+viewer_camera_focus: [0.56, -0.30, 1.24]
+viewer_camera_direction: [-0.10, -1.0, 0.25]
+viewer_camera_distance: 1.1
+viewer_camera_position: [0.454, -1.362, 1.506]
+viewer_camera_lookat: [0.56, -0.30, 1.24]
 viewer_ground_color: [0.19, 0.225, 0.265]
 
 switch: {initial_angle: -0.28, detent_angle: 0.28, detent_stiffness: 1.2, state_threshold: 0.16}
