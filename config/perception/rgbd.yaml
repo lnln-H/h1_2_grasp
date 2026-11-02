@@ -1,0 +1,32 @@
+# Appearance/geometric priors of the RGB-D baseline; no target world pose.
+switch:
+  hsv_lower: [98, 110, 45]
+  hsv_upper: [125, 255, 255]
+  depth_range: [0.035, 1.5]
+  min_pixels: 80
+  plane_inlier_distance: 0.003
+  min_plane_points: 60
+  min_up_projection: 0.7
+  percentiles: [1, 99]
+  frame_size_range: [0.075, 0.15]
+  image_border: 3
+  frame_half_size: 0.0505
+  fit_bound: 0.04
+  fit_loss_scale: 0.002
+  fit_max_nfev: 60
+  max_frame_rms: 0.005
+  neutral_max_saturation: 70
+  neutral_min_value: 100
+  rocker_half_width: 0.018
+  rocker_max_depth: 0.05
+  rocker_up_range: [0.013, 0.028]
+  min_rocker_points: 12
+  state_depth_threshold: 0.005
+object:
+  hue_low: 12
+  hue_high: 170
+  min_saturation: 125
+  min_value: 70
+  depth_range: [0.025, 1.2]
+  min_pixels: 35
+  percentiles: [3, 97]

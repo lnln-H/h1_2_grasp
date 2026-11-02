@@ -1,0 +1,55 @@
+name: grasp
+randomize_object: true
+object_xy_region:
+  # Uniform-area ellipse matching the fixed-base right arm's reliable workspace.
+  shape: ellipse
+  center: [0.115, -0.22]
+  radii: [0.04, 0.06]
+initialize_at_target: false
+initial_hold_seconds: 1.0
+safe_transit_clearance: 0.15
+safe_lift_seconds: 2.0
+above_object_seconds: 3.0
+descent_seconds: 4.0
+observe: [0.05725309, -0.30413342, 1.00683371]
+initial_site: grasp_site
+initial_rotation: [[-0.07316850969412683, 0.9973144657978626, -0.0031977334886869116], [0.9963655748755352, 0.07323835263600917, 0.04349465376466716], [0.04361204411725244, -0.000003672570131549313, -0.9990485421612043]]
+initial_orientation_site: true
+grasp_pose: grasp_poses/right_ftp_table_grasp.json
+use_saved_pose: true
+observe_delay: 3.0
+observe_timeout: 7.0
+pregrasp_height: 0.13
+pregrasp_seconds: 3.0
+motion_timeout: 30.0
+position_tolerance: 0.025
+joint_tolerance_deg: 5.0
+speed_tolerance_deg_s: 8.0
+approach_offset: 0.008
+approach_seconds: 4.0
+close_delta: 0.0
+close_seconds: 4.5
+min_close_fraction_before_lift: 0.90
+grip_preload_rad: 0.025
+max_grip_preload_rad: 0.04
+grip_recovery_step_rad: 0.0025
+grip_recovery_interval: 0.5
+close_timeout: 15.0
+contact_confirm_seconds: 0.4
+grasp_contact_force: 0.05
+min_finger_contacts: 2
+test_lift_height: 0.03
+test_lift_seconds: 2.5
+test_lift_timeout: 6.0
+test_lift_confirm_seconds: 0.3
+min_test_lift: 0.01
+lift_height: 0.10
+lift_seconds: 6.0
+hold_seconds: 3.0
+hold_timeout: 10.0
+min_lift: 0.06
+maintenance_lift: 0.07
+lower_offset: 0.015
+lower_seconds: 4.0
+release_seconds: 3.0
+retreat_height: 0.15

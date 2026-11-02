@@ -1,0 +1,17 @@
+<?xml version='1.0' encoding='utf-8'?>
+<mujoco>
+  <asset>
+    <texture name="ground_tex" type="2d" builtin="checker" rgb1=".16 .19 .23" rgb2=".22 .26 .30" width="512" height="512" />
+    <material name="ground_mat" texture="ground_tex" texrepeat="6 6" reflectance=".1" />
+  </asset>
+  <worldbody>
+    <light pos="0 -1 2.5" dir=".2 .3 -1" directional="true" castshadow="true" />
+    <light pos="-1 -2 2.5" dir="1 1 -.4" diffuse=".8 .8 .8" />
+    <geom name="floor" type="plane" size="3 3 .1" material="ground_mat" contype="2" conaffinity="3" friction=".8 .008 .0002" condim="4" />
+  </worldbody>
+  <visual>
+    <global offwidth="960" offheight="720" />
+    <headlight ambient=".35 .35 .35" diffuse=".7 .7 .7" />
+  </visual>
+  <statistic center=".25 0 1.0" extent="2.0" />
+</mujoco>

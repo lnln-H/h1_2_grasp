@@ -1,0 +1,28 @@
+<?xml version='1.0' encoding='utf-8'?>
+<mujoco model="h1_2_switch">
+  <include file="common.xml" />
+  <worldbody>
+    <body name="wall" pos=".70 0 1.1">
+      <geom name="wall_surface" type="box" size=".04 1.0 1.1" rgba=".78 .80 .77 1" contype="2" conaffinity="3" />
+    </body>
+    <body name="switch_panel" pos=".64 -.18 1.27" quat=".707106781 0 -.707106781 0">
+      <geom name="switch_base" type="box" pos="0 0 -.01" size=".055 .055 .015" rgba=".06 .28 .80 1" contype="2" conaffinity="3" />
+      <geom name="switch_face" type="box" pos="0 0 .006" size=".046 .046 .001" rgba=".92 .93 .90 1" contype="2" conaffinity="3" />
+      <geom type="cylinder" pos="-0.039 0 .0075" size=".002 .0005" rgba=".3 .32 .34 1" contype="0" conaffinity="0" />
+      <geom type="cylinder" pos="0.039 0 .0075" size=".002 .0005" rgba=".3 .32 .34 1" contype="0" conaffinity="0" />
+      <body name="rocker" pos="0 0 .012">
+        <inertial pos="0 0 0" mass=".025" diaginertia=".00001 .00001 .00001" />
+        <joint name="switch_hinge" type="hinge" axis="0 1 0" range="-.32 .32" damping=".006" armature=".00001" solreflimit=".004 1" solimplimit=".99 .99 .001" />
+        <geom name="switch_rocker" type="box" size=".033 .025 .007" mass=".025" rgba=".97 .97 .94 1" contype="2" conaffinity="3" />
+        <geom type="box" pos=".022 0 .0073" size=".005 .001 .0003" rgba=".13 .15 .17 1" contype="0" conaffinity="0" />
+        <geom type="cylinder" pos="-.022 0 .0073" size=".003 .0003" rgba=".13 .15 .17 1" contype="0" conaffinity="0" />
+        <site name="switch_on_target" pos=".023 0 .009" size=".003" group="4" />
+        <site name="switch_off_target" pos="-.023 0 .009" size=".003" group="4" />
+      </body>
+      <geom name="switch_led" type="sphere" pos="0 .039 .008" size=".003" rgba=".1 .9 .4 1" contype="0" conaffinity="0" />
+    </body>
+  </worldbody>
+  <contact>
+    <exclude body1="switch_panel" body2="rocker" />
+  </contact>
+</mujoco>

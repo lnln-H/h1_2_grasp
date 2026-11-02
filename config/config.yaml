@@ -1,0 +1,28 @@
+defaults:
+  - simulation: mujoco
+  - controller: pd
+  - perception: rgbd
+  - viewer: default
+  - task: grasp
+  - scene: ${task}
+  - _self_
+
+run:
+  seed: null
+  headless: false
+  seconds: 35.0
+  realtime: true
+  camera_window: false
+  show_contacts: false
+  snapshot: false
+  stop_on_completion: true
+  keep_window_open: true
+  require_success: false
+  output_dir: outputs/${task.name}
+  log_hz: 20
+
+hydra:
+  job:
+    chdir: false
+  run:
+    dir: ${run.output_dir}/hydra/${now:%Y-%m-%d_%H-%M-%S}

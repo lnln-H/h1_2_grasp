@@ -1,0 +1,6 @@
+- run.headless=True
+- run.realtime=False
+- run.seconds=45
+- run.require_success=True
+- run.seed=3
+- run.output_dir=outputs/grasp_batch_$\{hydra.job.num\}

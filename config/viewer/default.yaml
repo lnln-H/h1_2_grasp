@@ -1,0 +1,14 @@
+# Set enabled=false or run.headless=true to run without a window.
+enabled: true
+width: 1360
+height: 980
+title: H1-2 manipulation | Newton ViewerGL
+camera_position: [2.0, -2.0, 1.8]
+camera_lookat: [0.25, -0.08, 1.0]
+render_hz: ${simulation.render_hz}
+camera_window: ${run.camera_window}
+show_contacts: ${run.show_contacts}
+keys:
+  reset: R
+  open_hand: O
+  close_hand: C

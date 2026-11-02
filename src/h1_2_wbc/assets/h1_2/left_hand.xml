@@ -1,0 +1,219 @@
+<?xml version='1.0' encoding='utf-8'?>
+<mujoco model="left_hand">
+  <include file="defaults.xml" />
+  <compiler angle="radian" meshdir="meshes" autolimits="true" fusestatic="false" inertiafromgeom="false" />
+  <option timestep="0.002" integrator="implicitfast" cone="elliptic" impratio="10" iterations="100" />
+  <size nuser_jnt="1" />
+  <asset>
+    <mesh name="left_base_link" file="left_base_link.STL" />
+    <mesh name="left_palm_force_sensor" file="left_palm_force_sensor.STL" />
+    <mesh name="left_thumb_1" file="left_thumb_1.STL" />
+    <mesh name="left_thumb_2" file="left_thumb_2.STL" />
+    <mesh name="left_thumb_force_sensor_1" file="left_thumb_force_sensor_1.STL" />
+    <mesh name="left_thumb_3" file="left_thumb_3.STL" />
+    <mesh name="left_thumb_force_sensor_2" file="left_thumb_force_sensor_2.STL" />
+    <mesh name="left_thumb_4" file="left_thumb_4.STL" />
+    <mesh name="left_thumb_force_sensor_3" file="left_thumb_force_sensor_3.STL" />
+    <mesh name="left_thumb_force_sensor_4" file="left_thumb_force_sensor_4.STL" />
+    <mesh name="left_index_1" file="left_index_1.STL" />
+    <mesh name="left_index_force_sensor_1" file="left_index_force_sensor_1.STL" />
+    <mesh name="left_index_2" file="left_index_2.STL" />
+    <mesh name="left_index_force_sensor_2" file="left_index_force_sensor_2.STL" />
+    <mesh name="left_index_force_sensor_3" file="left_index_force_sensor_3.STL" />
+    <mesh name="left_middle_1" file="left_middle_1.STL" />
+    <mesh name="left_middle_force_sensor_1" file="left_middle_force_sensor_1.STL" />
+    <mesh name="left_middle_2" file="left_middle_2.STL" />
+    <mesh name="left_middle_force_sensor_2" file="left_middle_force_sensor_2.STL" />
+    <mesh name="left_middle_force_sensor_3" file="left_middle_force_sensor_3.STL" />
+    <mesh name="left_ring_1" file="left_ring_1.STL" />
+    <mesh name="left_ring_force_sensor_1" file="left_ring_force_sensor_1.STL" />
+    <mesh name="left_ring_2" file="left_ring_2.STL" />
+    <mesh name="left_ring_force_sensor_2" file="left_ring_force_sensor_2.STL" />
+    <mesh name="left_ring_force_sensor_3" file="left_ring_force_sensor_3.STL" />
+    <mesh name="left_little_1" file="left_little_1.STL" />
+    <mesh name="left_little_force_sensor_1" file="left_little_force_sensor_1.STL" />
+    <mesh name="left_little_2" file="left_little_2.STL" />
+    <mesh name="left_little_force_sensor_2" file="left_little_force_sensor_2.STL" />
+    <mesh name="left_little_force_sensor_3" file="left_little_force_sensor_3.STL" />
+  </asset>
+  <worldbody>
+    <body name="left_base_link">
+      <inertial pos="-0.000129826516506615 -0.0037320982039010901 0.082686045389052401" mass="3.02266" fullinertia="0.00022130782368669899 0.00026513454780434999 0.000132311385681939 1.16490748163886e-06 -5.8032530620501096e-07 1.5518752096168699e-05" />
+      <geom name="left_base_link_visual_0" pos="0 0 0" quat="1 0 0 0" class="robot_visual" type="mesh" mesh="left_base_link" rgba="0.792156862745098 0.819607843137255 0.933333333333333 1" />
+      <geom name="left_base_link_collision_0" pos="0 0 0" quat="1 0 0 0" class="robot_collision" type="mesh" mesh="left_base_link" rgba="0.9 0.9 0.9 1" />
+      <body name="left_palm_force_sensor" pos="0.00036819000000000001 0.012296 0.1196" quat="-2.5973434669646147e-06 -2.5973530075574148e-06 0.70710807985470325 0.70710548250646599">
+        <inertial pos="-0.000120093335198468 0.00071729741364736299 -0.00069288906996511901" mass="0.001" fullinertia="1.79237847416137e-07 5.0188732484355798e-07 6.8001723774853297e-07 -3.6233525099828101e-10 2.0683882966863699e-10 -4.2353705762496702e-10" />
+        <geom name="left_palm_force_sensor_visual_0" pos="0 0 0" quat="1 0 0 0" class="robot_visual" type="mesh" mesh="left_palm_force_sensor" rgba="0.411764705882353 0.411764705882353 0.411764705882353 1" />
+        <geom name="left_palm_force_sensor_collision_0" pos="0 0 0" quat="1 0 0 0" class="robot_collision" type="mesh" mesh="left_palm_force_sensor" rgba="0.9 0.9 0.9 1" />
+      </body>
+      <body name="left_thumb_1" pos="0.0269 0.021010000000000001 0.068900000000000003" quat="1 0 0 0">
+        <inertial pos="0.00089258700892799704 0.000344904925262568 0.0015999442152105901" mass="0.00746" fullinertia="1.2983519872666001e-07 1.11222049064813e-07 7.0340059972642503e-08 5.7116020931941803e-09 -1.48758983716317e-08 -2.1052089782025502e-09" />
+        <joint name="left_thumb_1_joint" type="hinge" axis="0 0 1" range="0 1.1641" actuatorfrcrange="-10.0 10.0" user="1" class="hand_joint" />
+        <geom name="left_thumb_1_visual_0" pos="0 0 0" quat="1 0 0 0" class="robot_visual" type="mesh" mesh="left_thumb_1" rgba="0.792156862745098 0.819607843137255 0.933333333333333 1" />
+        <geom name="left_thumb_1_collision_0" pos="0 0 0" quat="1 0 0 0" class="robot_collision" type="mesh" mesh="left_thumb_1" rgba="0.9 0.9 0.9 1" />
+        <body name="left_thumb_2" pos="0.0073431 0.011232000000000001 0.0051999999999999998" quat="0.09229342560032669 0.092293764613631243 -0.70105898297931768 -0.70105640785061318">
+          <inertial pos="-0.013833855733070201 0.011906425348468299 -0.0088456868280755094" mass="0.04264" fullinertia="1.06992620749386e-06 9.9417989550865405e-07 1.3509537005286001e-06 7.7389528158750904e-08 -1.8230007840944301e-09 -2.1476859515675102e-09" />
+          <joint name="left_thumb_2_joint" type="hinge" axis="0 0 -1" range="0 0.5864" actuatorfrcrange="-10.0 10.0" user="1" class="hand_joint" />
+          <geom name="left_thumb_2_visual_0" pos="0 0 0" quat="1 0 0 0" class="robot_visual" type="mesh" mesh="left_thumb_2" rgba="0.792156862745098 0.819607843137255 0.933333333333333 1" />
+          <geom name="left_thumb_2_collision_0" pos="0 0 0" quat="1 0 0 0" class="robot_collision" type="mesh" mesh="left_thumb_2" rgba="0.9 0.9 0.9 1" />
+          <body name="left_thumb_force_sensor_1" pos="-0.0087121000000000004 0.026304999999999999 -0.0089604999999999997" quat="0.40591704575620713 -0.57899325433443138 -0.40591555813145219 -0.57899112520539497">
+            <inertial pos="1.66858232989106e-05 -1.15630711571557e-05 -0.0010712464764614899" mass="0.001" fullinertia="9.0112206571507105e-09 4.9455796440278901e-09 1.35651342806704e-08 2.0667340131621601e-14 -2.3119847292229601e-12 -1.1789230357668e-11" />
+            <geom name="left_thumb_force_sensor_1_visual_0" pos="0 0 0" quat="1 0 0 0" class="robot_visual" type="mesh" mesh="left_thumb_force_sensor_1" rgba="0.411764705882353 0.411764705882353 0.411764705882353 1" />
+            <geom name="left_thumb_force_sensor_1_collision_0" pos="0 0 0" quat="1 0 0 0" class="robot_collision" type="mesh" mesh="left_thumb_force_sensor_1" rgba="0.9 0.9 0.9 1" />
+          </body>
+          <body name="left_thumb_3" pos="-0.031403 0.021069000000000001 -0.001299" quat="1 0 0 0">
+            <inertial pos="-0.010880019178318601 0.0042595283101094202 -0.0076501712330703997" mass="0.01501" fullinertia="5.1955314841474296e-07 5.0338672549871599e-07 5.3362433274931703e-07 1.00409055606659e-07 -1.22260512341586e-10 2.6252719193488702e-11" />
+            <joint name="left_thumb_3_joint" type="hinge" axis="0 0 -1" range="0 0.5" actuatorfrcrange="-10.0 10.0" user="1" class="hand_joint" />
+            <geom name="left_thumb_3_visual_0" pos="0 0 0" quat="1 0 0 0" class="robot_visual" type="mesh" mesh="left_thumb_3" rgba="0.792156862745098 0.819607843137255 0.933333333333333 1" />
+            <geom name="left_thumb_3_collision_0" pos="0 0 0" quat="1 0 0 0" class="robot_collision" type="mesh" mesh="left_thumb_3" rgba="0.9 0.9 0.9 1" />
+            <body name="left_thumb_force_sensor_2" pos="-0.011771 0.016990000000000002 -0.0077514000000000003" quat="0.42830232835879778 -0.56276574071074414 -0.42817542970339584 -0.56259900284575026">
+              <inertial pos="2.43332410831479e-05 -5.4499247282430197e-05 -0.00109137310434532" mass="0.001" fullinertia="3.34748296277895e-10 3.35821649138781e-10 5.8857847028688604e-10 3.7735873611202402e-14 -3.52273723202259e-13 -1.0896493941737501e-12" />
+              <geom name="left_thumb_force_sensor_2_visual_0" pos="0 0 0" quat="1 0 0 0" class="robot_visual" type="mesh" mesh="left_thumb_force_sensor_2" rgba="0.411764705882353 0.411764705882353 0.411764705882353 1" />
+              <geom name="left_thumb_force_sensor_2_collision_0" pos="0 0 0" quat="1 0 0 0" class="robot_collision" type="mesh" mesh="left_thumb_force_sensor_2" rgba="0.9 0.9 0.9 1" />
+            </body>
+            <body name="left_thumb_4" pos="-0.021902999999999999 0.012815999999999999 -0.00029999999999999997" quat="1 0 0 0">
+              <inertial pos="-0.016321356339419401 0.0052192864198703504 -0.0073510443610670601" mass="0.00972" fullinertia="5.9489720640128402e-07 7.79202349429445e-07 8.9982419008883504e-07 2.5425136188725399e-07 5.5408599216247099e-11 8.8965111980748896e-11" />
+              <joint name="left_thumb_4_joint" type="hinge" axis="0 0 -1" range="0 3.14" actuatorfrcrange="-10.0 10.0" user="1" class="hand_joint" />
+              <geom name="left_thumb_4_visual_0" pos="0 0 0" quat="1 0 0 0" class="robot_visual" type="mesh" mesh="left_thumb_4" rgba="0.792156862745098 0.819607843137255 0.933333333333333 1" />
+              <geom name="left_thumb_4_collision_0" pos="0 0 0" quat="1 0 0 0" class="robot_collision" type="mesh" mesh="left_thumb_4" rgba="0.9 0.9 0.9 1" />
+              <body name="left_thumb_force_sensor_3" pos="-0.014598 0.014721 -0.0073102999999999996" quat="0.34843204130944211 -0.61530182211358675 -0.34843288108528664 -0.61529936427014242">
+                <inertial pos="-1.2318969692344499e-05 0.000195538975680837 -0.00079200536513690501" mass="0.001" fullinertia="5.4117349029149396e-09 2.55896079923591e-09 7.8276462481466501e-09 -4.8770044790719295e-13 6.3002467942463802e-13 -3.8235146830895498e-11" />
+                <geom name="left_thumb_force_sensor_3_visual_0" pos="0 0 0" quat="1 0 0 0" class="robot_visual" type="mesh" mesh="left_thumb_force_sensor_3" rgba="0.411764705882353 0.411764705882353 0.411764705882353 1" />
+                <geom name="left_thumb_force_sensor_3_collision_0" pos="0 0 0" quat="1 0 0 0" class="robot_collision" type="mesh" mesh="left_thumb_force_sensor_3" rgba="0.9 0.9 0.9 1" />
+              </body>
+              <body name="left_thumb_force_sensor_4" pos="-0.028986999999999999 0.017301 -0.0073512999999999998" quat="-0.35621814721058032 0.61082697248845164 -0.35621555044875364 -0.61082691729895533">
+                <inertial pos="-8.7877757944804204e-07 -0.00027013062964519101 -0.0010044828517621199" mass="0.001" fullinertia="8.1357889880967599e-11 1.7077853122623301e-10 2.1164426232366499e-10 -2.5551631994433001e-14 -2.01520896001797e-14 3.7722427293705898e-12" />
+                <geom name="left_thumb_force_sensor_4_visual_0" pos="0 0 0" quat="1 0 0 0" class="robot_visual" type="mesh" mesh="left_thumb_force_sensor_4" rgba="0.411764705882353 0.411764705882353 0.411764705882353 1" />
+                <geom name="left_thumb_force_sensor_4_collision_0" pos="0 0 0" quat="1 0 0 0" class="robot_collision" type="mesh" mesh="left_thumb_force_sensor_4" rgba="0.9 0.9 0.9 1" />
+              </body>
+            </body>
+          </body>
+        </body>
+      </body>
+      <body name="left_index_1" pos="0.038678999999999998 0.00056466999999999997 0.15640000000000001" quat="0.50864659719304761 0.49119935114104329 -0.49120115542032045 -0.50864846555975562">
+        <inertial pos="-0.0021946498165967298 0.0127400599495518 0.0066496043262511701" mass="0.02841" fullinertia="1.1315295854811801e-06 5.5027410136483797e-07 1.1747443024096799e-06 7.3432081462876104e-08 -7.01592854910693e-12 -5.1753786777865103e-11" />
+        <joint name="left_index_1_joint" type="hinge" axis="0 0 1" range="0 1.4381" actuatorfrcrange="-10.0 10.0" user="1" class="hand_joint" />
+        <geom name="left_index_1_visual_0" pos="0 0 0" quat="1 0 0 0" class="robot_visual" type="mesh" mesh="left_index_1" rgba="0.792156862745098 0.819607843137255 0.933333333333333 1" />
+        <geom name="left_index_1_collision_0" pos="0 0 0" quat="1 0 0 0" class="robot_collision" type="mesh" mesh="left_index_1" rgba="0.9 0.9 0.9 1" />
+        <body name="left_index_force_sensor_1" pos="-0.012045999999999999 0.019649 0.0066509999999999998" quat="0.70168636287658548 -0.062287287005181158 -0.70435811873192522 -0.087385253944735675">
+          <inertial pos="-4.3998086296237496e-06 0.000116492429592427 -0.00056742624760117199" mass="0.001" fullinertia="3.3806249889925399e-09 1.96425205496783e-09 5.2812959414409896e-09 5.06878020530947e-11 2.1889597351402701e-13 -5.52626408641062e-12" />
+          <geom name="left_index_force_sensor_1_visual_0" pos="0 0 0" quat="1 0 0 0" class="robot_visual" type="mesh" mesh="left_index_force_sensor_1" rgba="0.411764705882353 0.411764705882353 0.411764705882353 1" />
+          <geom name="left_index_force_sensor_1_collision_0" pos="0 0 0" quat="1 0 0 0" class="robot_collision" type="mesh" mesh="left_index_force_sensor_1" rgba="0.9 0.9 0.9 1" />
+        </body>
+        <body name="left_index_2" pos="-0.0034259 0.032596 0.00055000000000000003" quat="1 0 0 0">
+          <inertial pos="0.00053323396014953695 0.025340835461048199 0.0060926519443051099" mass="0.01218" fullinertia="2.1115223082201401e-06 3.7046767920351301e-07 2.1435697171726298e-06 3.7837859033055498e-07 4.1804398262395099e-10 -2.7870579266955402e-09" />
+          <joint name="left_index_2_joint" type="hinge" axis="0 0 1" range="0 3.14" actuatorfrcrange="-10.0 10.0" user="1" class="hand_joint" />
+          <geom name="left_index_2_visual_0" pos="0 0 0" quat="1 0 0 0" class="robot_visual" type="mesh" mesh="left_index_2" rgba="0.792156862745098 0.819607843137255 0.933333333333333 1" />
+          <geom name="left_index_2_collision_0" pos="0 0 0" quat="1 0 0 0" class="robot_collision" type="mesh" mesh="left_index_2" rgba="0.9 0.9 0.9 1" />
+          <body name="left_index_force_sensor_2" pos="-0.0081654999999999991 0.037446 0.0060794999999999998" quat="0.69853636317563894 0.13558998152679419 -0.69398517637277157 0.10975828536273996">
+            <inertial pos="-3.9238375110772797e-06 0.00020646973030802299 -0.00072288860166264102" mass="0.001" fullinertia="4.7987768166368997e-09 2.4395795388680199e-09 7.1256846370497496e-09 8.6418958516965694e-11 1.5042180282211999e-12 -3.0516440484878601e-11" />
+            <geom name="left_index_force_sensor_2_visual_0" pos="0 0 0" quat="1 0 0 0" class="robot_visual" type="mesh" mesh="left_index_force_sensor_2" rgba="0.411764705882353 0.411764705882353 0.411764705882353 1" />
+            <geom name="left_index_force_sensor_2_collision_0" pos="0 0 0" quat="1 0 0 0" class="robot_collision" type="mesh" mesh="left_index_force_sensor_2" rgba="0.9 0.9 0.9 1" />
+          </body>
+          <body name="left_index_force_sensor_3" pos="-0.0086236999999999998 0.052572000000000001 0.0060954" quat="0.65874268515085133 -0.22672456291838233 -0.66977313792267346 -0.25701749171394972">
+            <inertial pos="2.48712002496876e-05 -0.00034528417696369501 -0.0013379886788612301" mass="0.001" fullinertia="1.3197608170636401e-10 2.5343447071300801e-10 2.80536896961268e-10 -5.6509798961031899e-12 -7.8010991473012603e-13 9.1217462512957395e-12" />
+            <geom name="left_index_force_sensor_3_visual_0" pos="0 0 0" quat="1 0 0 0" class="robot_visual" type="mesh" mesh="left_index_force_sensor_3" rgba="0.411764705882353 0.411764705882353 0.411764705882353 1" />
+            <geom name="left_index_force_sensor_3_collision_0" pos="0 0 0" quat="1 0 0 0" class="robot_collision" type="mesh" mesh="left_index_force_sensor_3" rgba="0.9 0.9 0.9 1" />
+          </body>
+        </body>
+      </body>
+      <body name="left_middle_1" pos="0.017100000000000001 0.00056466999999999997 0.157" quat="0.49999816339744829 0.49999999999662686 -0.5000018366025516 -0.49999999999662686">
+        <inertial pos="-0.00219464961590674 0.0127400600036114 0.0066496042841246196" mass="0.02841" fullinertia="1.13152961123076e-06 5.5027410682446898e-07 1.1747443348598399e-06 7.34320803088484e-08 -7.0090073243994102e-12 -5.1746667485507002e-11" />
+        <joint name="left_middle_1_joint" type="hinge" axis="0 0 1" range="0 1.4381" actuatorfrcrange="-10.0 10.0" user="1" class="hand_joint" />
+        <geom name="left_middle_1_visual_0" pos="0 0 0" quat="1 0 0 0" class="robot_visual" type="mesh" mesh="left_middle_1" rgba="0.792156862745098 0.819607843137255 0.933333333333333 1" />
+        <geom name="left_middle_1_collision_0" pos="0 0 0" quat="1 0 0 0" class="robot_collision" type="mesh" mesh="left_middle_1" rgba="0.9 0.9 0.9 1" />
+        <body name="left_middle_force_sensor_1" pos="-0.012045999999999999 0.019649 0.0066509999999999998" quat="0.70313374013875451 -0.074845643911858967 -0.70313547227270268 -0.074843708471379">
+          <inertial pos="-2.3880523342123501e-07 0.00011657525419927999 -0.00056742615707274001" mass="0.001" fullinertia="3.3824362190208e-09 1.9624412790641101e-09 5.2812963659889798e-09 2.8461471122246101e-14 2.1558166315301299e-14 -5.5303596662583198e-12" />
+          <geom name="left_middle_force_sensor_1_visual_0" pos="0 0 0" quat="1 0 0 0" class="robot_visual" type="mesh" mesh="left_middle_force_sensor_1" rgba="0.411764705882353 0.411764705882353 0.411764705882353 1" />
+          <geom name="left_middle_force_sensor_1_collision_0" pos="0 0 0" quat="1 0 0 0" class="robot_collision" type="mesh" mesh="left_middle_force_sensor_1" rgba="0.9 0.9 0.9 1" />
+        </body>
+        <body name="left_middle_2" pos="-0.0034259 0.032596 0.00055000000000000003" quat="1 0 0 0">
+          <inertial pos="-9.2413536465510399e-05 0.027034515281655801 0.0061005904932149597" mass="0.01561" fullinertia="2.5865804550134601e-06 4.1032734727885299e-07 2.6295429001362899e-06 4.5326271023031599e-07 5.5510750622374301e-12 -8.43741266162475e-12" />
+          <joint name="left_middle_2_joint" type="hinge" axis="0 0 1" range="0 3.14" actuatorfrcrange="-10.0 10.0" user="1" class="hand_joint" />
+          <geom name="left_middle_2_visual_0" pos="0 0 0" quat="1 0 0 0" class="robot_visual" type="mesh" mesh="left_middle_2" rgba="0.792156862745098 0.819607843137255 0.933333333333333 1" />
+          <geom name="left_middle_2_collision_0" pos="0 0 0" quat="1 0 0 0" class="robot_collision" type="mesh" mesh="left_middle_2" rgba="0.9 0.9 0.9 1" />
+          <body name="left_middle_force_sensor_2" pos="-0.0090860000000000003 0.040961999999999998 0.0061003000000000003" quat="0.69485828680238737 0.13104148418542921 -0.69485793206830015 0.13104405719564932">
+            <inertial pos="6.7735160133586301e-07 2.9431322878373201e-05 -0.00072242577684689102" mass="0.001" fullinertia="5.0414876593693799e-09 2.5677798786069698e-09 7.4945783734836302e-09 1.87053180733141e-13 -1.9219839991433601e-14 3.4715059958657199e-12" />
+            <geom name="left_middle_force_sensor_2_visual_0" pos="0 0 0" quat="1 0 0 0" class="robot_visual" type="mesh" mesh="left_middle_force_sensor_2" rgba="0.411764705882353 0.411764705882353 0.411764705882353 1" />
+            <geom name="left_middle_force_sensor_2_collision_0" pos="0 0 0" quat="1 0 0 0" class="robot_collision" type="mesh" mesh="left_middle_force_sensor_2" rgba="0.9 0.9 0.9 1" />
+          </body>
+          <body name="left_middle_force_sensor_3" pos="-0.0098294000000000003 0.056050999999999997 0.0061006000000000003" quat="0.66728772298452244 -0.23393803311104103 -0.66728870322197897 -0.23393562783509128">
+            <inertial pos="-8.0694079862553294e-08 -0.00036544469880744901 -0.0012768401530424999" mass="0.001" fullinertia="1.2722771620063401e-10 2.4369102087223901e-10 2.75875028961867e-10 -8.9664367585226099e-15 -8.7710479893137202e-15 7.6127654148973793e-12" />
+            <geom name="left_middle_force_sensor_3_visual_0" pos="0 0 0" quat="1 0 0 0" class="robot_visual" type="mesh" mesh="left_middle_force_sensor_3" rgba="0.411764705882353 0.411764705882353 0.411764705882353 1" />
+            <geom name="left_middle_force_sensor_3_collision_0" pos="0 0 0" quat="1 0 0 0" class="robot_collision" type="mesh" mesh="left_middle_force_sensor_3" rgba="0.9 0.9 0.9 1" />
+          </body>
+        </body>
+      </body>
+      <body name="left_ring_1" pos="-0.0045301999999999999 0.00056466999999999997 0.15683" quat="0.48672806252019357 0.51292685302369068 -0.51292873711268516 -0.48672985037548039">
+        <inertial pos="-0.0021946507104971999 0.0127400598730178 0.0066496048860009097" mass="0.02841" fullinertia="1.13152930818392e-06 5.5027409300136996e-07 1.17474396570232e-06 7.3432039390288206e-08 -7.0983039842666702e-12 -5.1811200174064102e-11" />
+        <joint name="left_ring_1_joint" type="hinge" axis="0 0 1" range="0 1.4381" actuatorfrcrange="-10.0 10.0" user="1" class="hand_joint" />
+        <geom name="left_ring_1_visual_0" pos="0 0 0" quat="1 0 0 0" class="robot_visual" type="mesh" mesh="left_ring_1" rgba="0.792156862745098 0.819607843137255 0.933333333333333 1" />
+        <geom name="left_ring_1_collision_0" pos="0 0 0" quat="1 0 0 0" class="robot_collision" type="mesh" mesh="left_ring_1" rgba="0.9 0.9 0.9 1" />
+        <body name="left_ring_force_sensor_1" pos="-0.012045999999999999 0.019649 0.0066509999999999998" quat="0.70488725693146281 -0.093661775871570929 -0.70087628732081808 -0.05598085947542597">
+          <inertial pos="6.0020352256329196e-06 0.000116421389792051 -0.00056742634618772703" mass="0.001" fullinertia="3.37837011170993e-09 1.9665061826483399e-09 5.2812952191966097e-09 -7.5878752969131802e-11 -2.7458042456992098e-13 -5.5239313808050997e-12" />
+          <geom name="left_ring_force_sensor_1_visual_0" pos="0 0 0" quat="1 0 0 0" class="robot_visual" type="mesh" mesh="left_ring_force_sensor_1" rgba="0.411764705882353 0.411764705882353 0.411764705882353 1" />
+          <geom name="left_ring_force_sensor_1_collision_0" pos="0 0 0" quat="1 0 0 0" class="robot_collision" type="mesh" mesh="left_ring_force_sensor_1" rgba="0.9 0.9 0.9 1" />
+        </body>
+        <body name="left_ring_2" pos="-0.0034259 0.032596 0.00055000000000000003" quat="1 0 0 0">
+          <inertial pos="0.00053322989990206603 0.025340820815209299 0.0060926603456505904" mass="0.01281" fullinertia="2.1115233491356002e-06 3.7046794646624301e-07 2.1435708493175799e-06 3.7837877288526502e-07 4.1764610151407398e-10 -2.7892823841810601e-09" />
+          <joint name="left_ring_2_joint" type="hinge" axis="0 0 1" range="0 3.14" actuatorfrcrange="-10.0 10.0" user="1" class="hand_joint" />
+          <geom name="left_ring_2_visual_0" pos="0 0 0" quat="1 0 0 0" class="robot_visual" type="mesh" mesh="left_ring_2" rgba="0.792156862745098 0.819607843137255 0.933333333333333 1" />
+          <geom name="left_ring_2_collision_0" pos="0 0 0" quat="1 0 0 0" class="robot_collision" type="mesh" mesh="left_ring_2" rgba="0.9 0.9 0.9 1" />
+          <body name="left_ring_force_sensor_2" pos="-0.0081654999999999991 0.037446 0.0060794999999999998" quat="0.6926940779612758 0.10325726483388648 -0.69952701127130346 0.14203806573675998">
+            <inertial pos="1.52347834254662e-05 0.00020594419616121201 -0.00072288836633677101" mass="0.001" fullinertia="4.7944524703203602e-09 2.4439035683216999e-09 7.1256841969174501e-09 -1.3285644247951e-10 -1.3313809291519899e-12 -3.0524509794767799e-11" />
+            <geom name="left_ring_force_sensor_2_visual_0" pos="0 0 0" quat="1 0 0 0" class="robot_visual" type="mesh" mesh="left_ring_force_sensor_2" rgba="0.411764705882353 0.411764705882353 0.411764705882353 1" />
+            <geom name="left_ring_force_sensor_2_collision_0" pos="0 0 0" quat="1 0 0 0" class="robot_collision" type="mesh" mesh="left_ring_force_sensor_2" rgba="0.9 0.9 0.9 1" />
+          </body>
+          <body name="left_ring_force_sensor_3" pos="-0.0086236999999999998 0.052572000000000001 0.0060954" quat="0.67229984011409549 -0.26448739397172127 -0.65577934075858679 -0.21911823211874051">
+            <inertial pos="-1.45503931299751e-05 -0.00034586663404426198 -0.0013379846829744699" mass="0.001" fullinertia="1.3226955354893199e-10 2.5314422694697297e-10 2.8053979171011898e-10 8.2100975514665506e-12 2.6288172196687902e-13 9.1509694836667996e-12" />
+            <geom name="left_ring_force_sensor_3_visual_0" pos="0 0 0" quat="1 0 0 0" class="robot_visual" type="mesh" mesh="left_ring_force_sensor_3" rgba="0.411764705882353 0.411764705882353 0.411764705882353 1" />
+            <geom name="left_ring_force_sensor_3_collision_0" pos="0 0 0" quat="1 0 0 0" class="robot_collision" type="mesh" mesh="left_ring_force_sensor_3" rgba="0.9 0.9 0.9 1" />
+          </body>
+        </body>
+      </body>
+      <body name="left_little_1" pos="-0.025916000000000002 0.00056466999999999997 0.15365000000000001" quat="0.47315014563366709 0.52547797583180211 -0.52547990602372963 -0.47315188361438865">
+        <inertial pos="-0.0021946521595485199 0.0127400596467728 0.00664960556534563" mass="0.02841" fullinertia="1.1315289611282899e-06 5.5027406915546602e-07 1.17474354144948e-06 7.3432000884613105e-08 -7.1996331028690904e-12 -5.18880133640373e-11" />
+        <joint name="left_little_1_joint" type="hinge" axis="0 0 1" range="0 1.4381" actuatorfrcrange="-10.0 10.0" user="1" class="hand_joint" />
+        <geom name="left_little_1_visual_0" pos="0 0 0" quat="1 0 0 0" class="robot_visual" type="mesh" mesh="left_little_1" rgba="0.792156862745098 0.819607843137255 0.933333333333333 1" />
+        <geom name="left_little_1_collision_0" pos="0 0 0" quat="1 0 0 0" class="robot_collision" type="mesh" mesh="left_little_1" rgba="0.9 0.9 0.9 1" />
+        <body name="left_little_force_sensor_1" pos="-0.012045999999999999 0.019649 0.0066509999999999998" quat="0.70613231707332713 -0.11237447776128712 -0.69812045741797368 -0.037107337105366511">
+          <inertial pos="1.2224268852112401e-05 0.00011593285335415 -0.00056742620820944599" mass="0.001" fullinertia="3.36621610386636e-09 1.9786615636957898e-09 5.2812965531346602e-09 -1.5089608243917799e-10 -5.6977368817913297e-13 -5.5010575238067396e-12" />
+          <geom name="left_little_force_sensor_1_visual_0" pos="0 0 0" quat="1 0 0 0" class="robot_visual" type="mesh" mesh="left_little_force_sensor_1" rgba="0.411764705882353 0.411764705882353 0.411764705882353 1" />
+          <geom name="left_little_force_sensor_1_collision_0" pos="0 0 0" quat="1 0 0 0" class="robot_collision" type="mesh" mesh="left_little_force_sensor_1" rgba="0.9 0.9 0.9 1" />
+        </body>
+        <body name="left_little_2" pos="-0.0034259 0.032596 0.00055000000000000003" quat="1 0 0 0">
+          <inertial pos="0.00142964313557047 0.0206393899153543 0.00609979950240341" mass="0.00957" fullinertia="1.1469142771898201e-06 2.6617112692096899e-07 1.1505423294337399e-06 2.2223632996283099e-07 -2.3298790309908899e-11 2.7789342011694599e-11" />
+          <joint name="left_little_2_joint" type="hinge" axis="0 0 1" range="0 3.14" actuatorfrcrange="-10.0 10.0" user="1" class="hand_joint" />
+          <geom name="left_little_2_visual_0" pos="0 0 0" quat="1 0 0 0" class="robot_visual" type="mesh" mesh="left_little_2" rgba="0.792156862745098 0.819607843137255 0.933333333333333 1" />
+          <geom name="left_little_2_collision_0" pos="0 0 0" quat="1 0 0 0" class="robot_collision" type="mesh" mesh="left_little_2" rgba="0.9 0.9 0.9 1" />
+          <body name="left_little_force_sensor_2" pos="-0.0064514000000000004 0.027682999999999999 0.0061171999999999997" quat="0.6890462575198304 0.081420444026911454 -0.70240366949126454 0.15879247897045567">
+            <inertial pos="-1.80617029852947e-05 -0.000118388090627967 -0.00077372286523985602" mass="0.001" fullinertia="5.3604473912051899e-09 2.7888084336344598e-09 8.0095747396353404e-09 -2.9038376721461402e-10 4.21250470372021e-12 3.6055968386361299e-11" />
+            <geom name="left_little_force_sensor_2_visual_0" pos="0 0 0" quat="1 0 0 0" class="robot_visual" type="mesh" mesh="left_little_force_sensor_2" rgba="0.411764705882353 0.411764705882353 0.411764705882353 1" />
+            <geom name="left_little_force_sensor_2_collision_0" pos="0 0 0" quat="1 0 0 0" class="robot_collision" type="mesh" mesh="left_little_force_sensor_2" rgba="0.9 0.9 0.9 1" />
+          </body>
+          <body name="left_little_force_sensor_3" pos="-0.0063972999999999999 0.042707000000000002 0.0061154" quat="0.67877228371187082 -0.28913267010489591 -0.64529260825101664 -0.19816138796240035">
+            <inertial pos="-6.3703792938296603e-05 -0.00043721053208656301 -0.0011281611734103301" mass="0.001" fullinertia="1.11591596284104e-10 2.1720653467288501e-10 2.5205230520408702e-10 1.4892328691307999e-11 1.18294492342107e-12 8.0788357087695001e-12" />
+            <geom name="left_little_force_sensor_3_visual_0" pos="0 0 0" quat="1 0 0 0" class="robot_visual" type="mesh" mesh="left_little_force_sensor_3" rgba="0.411764705882353 0.411764705882353 0.411764705882353 1" />
+            <geom name="left_little_force_sensor_3_collision_0" pos="0 0 0" quat="1 0 0 0" class="robot_collision" type="mesh" mesh="left_little_force_sensor_3" rgba="0.9 0.9 0.9 1" />
+          </body>
+        </body>
+      </body>
+    </body>
+  </worldbody>
+  <actuator>
+    <motor name="left_thumb_1_joint" joint="left_thumb_1_joint" ctrllimited="true" forcelimited="true" ctrlrange="-10.0 10.0" forcerange="-10.0 10.0" />
+    <motor name="left_thumb_2_joint" joint="left_thumb_2_joint" ctrllimited="true" forcelimited="true" ctrlrange="-10.0 10.0" forcerange="-10.0 10.0" />
+    <motor name="left_index_1_joint" joint="left_index_1_joint" ctrllimited="true" forcelimited="true" ctrlrange="-10.0 10.0" forcerange="-10.0 10.0" />
+    <motor name="left_middle_1_joint" joint="left_middle_1_joint" ctrllimited="true" forcelimited="true" ctrlrange="-10.0 10.0" forcerange="-10.0 10.0" />
+    <motor name="left_ring_1_joint" joint="left_ring_1_joint" ctrllimited="true" forcelimited="true" ctrlrange="-10.0 10.0" forcerange="-10.0 10.0" />
+    <motor name="left_little_1_joint" joint="left_little_1_joint" ctrllimited="true" forcelimited="true" ctrlrange="-10.0 10.0" forcerange="-10.0 10.0" />
+  </actuator>
+  <equality>
+    <joint name="left_thumb_3_joint_mimic" joint1="left_thumb_3_joint" joint2="left_thumb_2_joint" polycoef="0 0.8024 0 0 0" class="hand_transmission" />
+    <joint name="left_thumb_4_joint_mimic" joint1="left_thumb_4_joint" joint2="left_thumb_3_joint" polycoef="0 0.9487 0 0 0" class="hand_transmission" />
+    <joint name="left_index_2_joint_mimic" joint1="left_index_2_joint" joint2="left_index_1_joint" polycoef="0 1.0843 0 0 0" class="hand_transmission" />
+    <joint name="left_middle_2_joint_mimic" joint1="left_middle_2_joint" joint2="left_middle_1_joint" polycoef="0 1.0843 0 0 0" class="hand_transmission" />
+    <joint name="left_ring_2_joint_mimic" joint1="left_ring_2_joint" joint2="left_ring_1_joint" polycoef="0 1.0843 0 0 0" class="hand_transmission" />
+    <joint name="left_little_2_joint_mimic" joint1="left_little_2_joint" joint2="left_little_1_joint" polycoef="0 1.0843 0 0 0" class="hand_transmission" />
+  </equality>
+</mujoco>

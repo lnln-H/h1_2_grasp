@@ -1,0 +1,9 @@
+close_delta: 0.1
+close_seconds: 1.5
+lift_seconds: 2.0
+hold_seconds: 1.0
+lift_height: 0.10
+min_lift: 0.05
+max_follow_error: 0.03
+required_hold: 0.5
+min_normal_force: 0.05

@@ -1,0 +1,6 @@
+output_dir: outputs/models
+hydra:
+  job:
+    chdir: false
+  run:
+    dir: outputs/model/hydra/${now:%Y-%m-%d_%H-%M-%S}

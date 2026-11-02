@@ -1,0 +1,135 @@
+# 结构与代码职责
+
+```text
+config/                     Hydra 运行配置与分组
+src/h1_2_wbc/
+  assets/h1_2/              唯一官方机器人，身体/双手分体 XML
+  assets/scenes/            独立的 grasp/switch 场景 XML、公共环境、手部传感器
+  assets/hand_grasp/        独立手调姿场景
+  configuration.py         配置组合、路径解析和时序校验
+  models.py                机器人装配、精确 XML 导出与资源指纹
+  joints.py                身体与手部主动关节分组
+  envs/                    XML 场景装配、Newton 物理环境、独立手环境
+  controllers/             整机关节 PD/IK、手部 PD、耦合手指 IK
+  perception/              腕部 RGB-D 物块/开关定位
+  tasks/                   独立手闭指抬升状态机
+  runtime/                 整机仿真循环与独立手调姿运行时
+  apps/                    Hydra 应用入口和显示
+scripts/                    独立手交互工具
+experiments/                独立的 grasp/switch 任务控制脚本及验收
+```
+
+## 每个代码文件
+
+包内路径相对于 `src/h1_2_wbc/`。
+
+| 文件 | 职责 |
+| --- | --- |
+| `__init__.py` | 包版本；不启动窗口或导入可选后端。 |
+| `configuration.py` | 从源码 `config/` 或 wheel 内相同配置组合 Hydra；解析资产路径，校验物理/控制频率整除关系。 |
+| `joints.py` | 按 XML 顺序统一划分身体和手部主动关节，供环境、控制器和场景构建共享。 |
+| `models.py` | 装配身体和双手；精确保留源 XML 数字，生成整机缓存；提供模型加载与指纹。 |
+| `paths.py` | 只读资产、源码目录和可写工作目录/输出目录。 |
+| `poses.py` | 保留历史相对物体示教 JSON 的读取与四元数工具；新场景不默认加载历史示教。 |
+| `transforms.py` | MuJoCo wxyz 四元数、旋转矩阵和欧拉角转换。 |
+| `envs/build_robot.py` | 官方 URDF 到身体/左右手 MJCF 的可复现转换；Hydra `model.yaml` 指定输入输出。 |
+| `envs/build_scene.py` | 读取机器人和独立场景 XML，挂载传感器，应用运行参数，生成并校验场景；不创建程序化几何。对应 `h1-build-scene`。 |
+| `envs/workbench.py` | Gymnasium 环境：分步骤建立求解器、关节映射、执行器和空间；接收身体和手部关节目标，经过速度/加速度限制与自动减速后使用配置的 PD 增益计算力矩，推进 Newton 物理，返回观测和接触；管理相机和重置。 |
+| `envs/interaction.py` | 环境状态快照的数据结构；任务不访问仿真器内部状态。 |
+| `envs/hand.py` | 独立左右手模型、mimic、静态调姿、接触及 v3 JSON 保存/加载。 |
+| `envs/render_geometry.py` | 为 ViewerGL 标记任务场景可见几何及可配置地面颜色，不修改碰撞行为。 |
+| `controllers/workbench.py` | 任务侧 IK 和手指目标生成；读取状态快照，输出身体和手的关节目标位置，不计算物理力矩。 |
+| `controllers/hand_pd.py` | 独立手角度目标到限幅 PD 力矩。 |
+| `controllers/finger_ik.py` | 暂停时用耦合雅可比拖拽指节，计入从动关节传动关系。 |
+| `perception/wrist.py` | 从 RGB-D 颜色和深度定位物块、拟合开关平面、识别摇臂状态；不使用目标真实位姿定位。 |
+| `tasks/hand_grasp.py` | 独立手闭指/抬升/保持；检查抬升、相对跟随、承载力及地面支撑。 |
+| `runtime/workbench.py` | 整机任务创建、reset 时的物块初始位置采样、仿真循环、结果和遥测；每轮调用 viewer 的 `render()`。 |
+| `runtime/hand_editor.py` | 组合独立手环境、手指 IK、50 Hz PD 和抓取状态机。 |
+| `apps/workbench.py` | 简短的实验入口：创建仿真、初始化任务并执行。 |
+| `apps/workbench_viewer.py` | 从 Hydra 配置创建 ViewerGL，处理按键、面板、相机与接触显示，并通过回调请求任务操作；无窗口模式提供相同接口的空 viewer。 |
+| `apps/hand_viewer.py` | 手部 ViewerGL、手掌/手指射线拾取、鼠标拖拽和 ImGui 调姿面板；显示状态从独立手 MuJoCo 状态同步。 |
+| `apps/contact_visualization.py` | 原生 MuJoCo CPU 接触点/力显示；MuJoCo-Warp 和其他 Newton 后端可使用 Newton Contacts 与力观测接口。 |
+| `apps/display.py` | 腕部 RGB-D 识别结果叠加。 |
+
+各子包的 `__init__.py` 仅声明 Python 包，无隐藏初始化。整机任务通过 `run_experiment(config, task_factory)` 接入共享运行器；工厂接收任务侧控制器、配置和环境状态快照。任务通过 `act(state)` 返回动作，重置时重新创建。
+
+后续开发分别编辑 `experiments/newton_grasp.py` 和 `experiments/newton_switch.py`；使用 `python -m experiments.newton_grasp` 或 `python -m experiments.newton_switch` 运行。
+
+| 包外代码 | 职责 |
+| --- | --- |
+| `scripts/hand_grasp_editor.py` | Hydra `editor.yaml` 入口，负责左右手、位姿加载和无界面运行，并启动 ViewerGL 调姿窗口。 |
+| `experiments/newton_grasp.py` | 抓取任务的主要开发脚本：安全上抬、高处移动到物块上方、垂直下降、闭指、试抬、抬升和保持，以及接触和物块跟随判据。 |
+| `experiments/newton_switch.py` | 开关任务的主要开发脚本：观察、视觉定位、对准、接近、按压、撤回和视觉复核，以及食指接触判据。 |
+| `experiments/launch.py` | `h1-workbench` 兼容入口，根据配置选择并启动对应实验。 |
+| `experiments/verify_model.py` | 官方 URDF、网格、惯性、关节、mimic、浮动基座和 FK/导出一致性校验。 |
+| `experiments/verify_workbench.py` | Newton 实际参数、官方电机/mimic、自由基座、物块支撑、控制/物理步数、有限状态和重置校验；支持 `task=grasp/switch`。 |
+| `experiments/__init__.py` | 允许以 `python -m experiments...` 启动。 |
+
+## 物理、控制与观测
+
+`Hydra → build_scene(XML) → Newton ModelBuilder.add_mjcf → SolverMuJoCo`。
+机器人/场景几何只来自 XML；ModelBuilder 不手动创建物体。
+
+每 20 ms：任务读取环境状态并发送关节目标位置；Newton 推进 10 个 2 ms 子步，环境在
+每个子步按当前关节状态重新计算 PD，并叠加左右臂姿态相关的重力前馈。开关的双稳态被动力矩每物理步更新。手指从动关节通过 equality
+传动，没有独立电机；启用浮动时六自由度基座没有电机或固定约束；关闭浮动时仅移除生成场景的骨盆 freejoint。
+
+Newton 导入后可能改变名称和内部顺序。环境按源关节名建立映射，保留一份源
+`MjModel/MjData` 用于 IK、FK 和相机。该镜像只做 `mj_forward`，从不 `mj_step`。
+真正动力学只由 Newton 的 `SolverMuJoCo.step` 推进，控制通过
+`control.mujoco.ctrl` 按 XML 电机顺序传入。碰撞和接触力取自实际求解器，
+再映射回官方身体名称。CPU 后端保留自身双精度状态和 warm start，避免每子步
+重新导入 Newton 单精度 FK。重置时才将准备好的状态发布给后端。
+
+整机窗口通过 Newton ViewerGL 直接显示 Newton `State`；鼠标拾取产生的外力在每个
+物理子步传给 Newton。手部工具保留原生 MuJoCo 物理，将刚体位姿同步到 ViewerGL
+显示模型；拖拽拾取用 MuJoCo 射线查询，指节调整仍走耦合 IK。腕部 RGB-D 是任务
+感知输入，由 MuJoCo 离屏传感器生成；可选图像窗口由 ViewerGL 显示。两个 OpenGL
+上下文在采集和显示时显式切换。
+
+接触可视化读取求解器真正使用的接触：MuJoCo CPU 直接读取 `MjData.contact` 和
+`mj_contactForce`，按 ViewerGL 的 Show Contacts/Normal/Contact Mode/Force 开关
+绘制；黄色点不表示接触模式分类。Newton 1.7 的 CPU `update_contacts()` 不支持接触
+导出，因此不依赖它，也不运行另一套碰撞检测。MuJoCo-Warp 使用设备上的 Newton
+`Contacts` 与 ViewerGL 原生 `log_contacts()`，支持传入力观测。`solver_contact_display()`
+按 MuJoCo CPU / MuJoCo-Warp 自动选择数据来源；已有 Newton `Contacts` 和新版力观测
+的调用方可通过 `contacts=`、`observables=` 传入同一组缓冲。未提供力观测时，Newton
+1.7 的 MuJoCo-Warp 导出使用其兼容接口填充接触力。当前整机环境仍限于 MuJoCo CPU；
+Warp 接口已在 CPU 上运行验证，尚未在 CUDA 设备上实测。
+
+XML 保留碰撞掩码：默认机器人内部不碰撞，任务物体仍能与手、桌面、地面或开关
+接触。不能对整个导入场景关闭 self collisions，否则物块与桌面也可能被过滤。
+
+物理参数/控制器/任务/感知/界面均从 [Hydra 配置](../config/README.md) 读取。
+环境检查实际后端 friction、condim、solref、solimp、margin、gap、impratio 和 mimic
+数量，避免导入参数漂移。验收还比较质量、惯量和关节 damping/armature/frictionloss。
+Newton 会将极小但有效的传感器框架惯量加上约 1e-6；由于源 XML 已由 MuJoCo 校验，
+环境在创建求解器前恢复原始张量，保持官方参数。默认 500 Hz 物理、50 Hz 控制/显示。
+
+## 资产、输出和安装
+
+身体和双手来自同一官方模型；`assets/scenes/grasp.xml` 与 `switch.xml` 分别定义
+环境，`common.xml` 定义公共地面/灯光，`hand_sensors.xml` 定义附件位置。
+抓取物块为 7.5×16×7 cm、0.05 kg；默认整机抓取加载
+`assets/grasp_poses/right_ftp_table_grasp.json` 的已验证相对 6D 抓姿。
+
+生成场景位于 `outputs/<task>/scene/scene.xml`，每次从 XML 和配置重新生成。
+同目录上级保存 `config.yaml`、`last_run.json`、`telemetry.csv` 和 Hydra 覆盖记录。
+每个并行实验应覆盖 `run.output_dir`，避免写入同一输出目录。
+
+wheel 包含包代码、资产、相同的 Hydra 配置、两个实验任务及兼容入口；不包含两个 verify 验收脚本。源码发行包含完整实验、工具和文档。
+输出写入工作目录，可用 `H1_2_WBC_WORKSPACE` 覆盖；不会写入安装目录。
+
+## 控制范围与验证边界
+
+默认 `simulation.robot.floating_base=false`，可设为 `true` 启用浮动骨盆。
+所有环境开启重力 `[0,0,-9.81]`，所有刚体 `gravcomp=0`；固定基座整机通过电机力矩
+对左右臂实施 `g(q)` 重力前馈。当前没有站立/全身平衡控制器。
+
+默认整机抓取从模型原始关节姿态启动，保持 1 秒后先安全上抬，再从高处移动到物块正上方并垂直下降，
+并通过真实对向接触、4.5 秒同步平滑闭手、连续试提与 6 秒正式抬升和 1.5 秒保持验收；
+随机位置的 CPU 无界面结果为实际抬升约 77.6 mm，并以 `run.require_success=true`
+成功退出。开关完整 ON/OFF
+结果仍应独立验证；基础环境验收通过不等于具体任务必然成功。
+旧程序化 Newton 环境、重复右臂控制器、旧直接 MuJoCo 工作台构建器及其 JSON
+参数已删除，两项任务共享同一物理入口和 Hydra 配置。

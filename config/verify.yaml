@@ -1,0 +1,8 @@
+defaults:
+  - config
+  - _self_
+verify:
+  control_steps: 25
+  mass_tolerance: 1.0e-5
+  inertia_rtol: 1.0e-5
+  inertia_atol: 1.0e-7

@@ -1,0 +1,20 @@
+defaults:
+  - simulation: mujoco
+  - controller: pd
+  - task: hand
+  - _self_
+
+hand: right
+pose: null
+load: null
+headless: false
+grasp_test: false
+show_contacts: false
+frames: null
+headless_frames: 100
+grasp_frames: 250
+hydra:
+  job:
+    chdir: false
+  run:
+    dir: outputs/editor/hydra/${now:%Y-%m-%d_%H-%M-%S}

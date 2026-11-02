@@ -1,0 +1,3 @@
+defaults:
+  - config
+  - override task: switch
