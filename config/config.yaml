@@ -11,6 +11,11 @@ run:
   seed: null
   headless: false
   seconds: 35.0
+  # Trials per run: each one starts from a fresh reset once the task completes
+  # or its time limit expires. 1 reproduces the single-run behaviour.
+  episodes: 1
+  # Wall-clock seconds the reset state is held before the next trial begins.
+  episode_pause: 0.5
   realtime: true
   camera_window: true
   show_contacts: false

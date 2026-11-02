@@ -48,7 +48,25 @@ uv run python scripts/hand_grasp_editor.py hand=left show_contacts=true
 配置控制器的初始观测姿态。开关初始状态默认与目标相反。
 显式设置 `task.initial_angle` 可覆盖该规则；任务入口将计算出的初始角写入场景配置，环境只读取场景物理参数。`run.require_success=true` 会在任务未完成
 或失败时返回非零退出状态。`run.seed` 可复现随机物块位置；
-`run.keep_window_open=true` 使图形窗口在任务完成或超时后持续仿真，直到手动关闭。
+`run.episodes` 设置连续试验次数，每次试验完成或到达 `run.seconds` 后自动重置环境并
+重新采样物块；`run.episode_pause` 是试验之间停留的墙钟秒数。`run.episodes=1` 时行为与
+单次运行一致。`run.keep_window_open=true` 使图形窗口在最后一次试验完成或超时后
+继续保留，直到手动关闭；已完成的其他试验会自动重置进入下一次。
+
+抓取任务的物块采样由 `task/grasp.yaml` 控制：
+
+| 键 | 含义 |
+| --- | --- |
+| `task.object_xy_region.shape` | `rectangle`（默认）或 `ellipse` |
+| `task.object_xy_region.center` | 平面区域中心，默认 `[0.115, -0.29]` |
+| `task.object_xy_region.half_extents` | 矩形的 x/y 半宽，默认 `[0.10, 0.09]` |
+| `task.object_xy_region.radii` | `ellipse` 时的 x/y 半径，按面积均匀采样 |
+| `task.randomize_object_yaw` | 是否采样物块朝向，默认 `true` |
+| `task.object_yaw_range` | 竖直轴 yaw 采样范围（弧度），默认 `[-π, π]` |
+| `task.symmetry_angle_deg` | 基准抓姿对称角，默认 `180` |
+| `task.transit_tolerance` | `SAFE_LIFT` 传输点的位置容差，默认 `0.06` m |
+| `task.transit_orientation_tolerance_deg` | 传输点朝向容差，默认 `75`° |
+
 每次运行保存完整解析配置、生成场景、结果和遥测；
 Hydra 另存命令行覆盖记录。wheel 内含相同配置，安装后也可以覆盖。
 

@@ -21,6 +21,8 @@ class WorkbenchSimulation:
         timing(config)
         if config.run.seconds <= 0 or config.run.log_hz <= 0:
             raise ValueError("run.seconds and run.log_hz must be positive")
+        if config.run.episodes <= 0 or config.run.episode_pause < 0:
+            raise ValueError("run.episodes must be positive and run.episode_pause non-negative")
         if (config.run.headless or not config.viewer.enabled) and sys.platform.startswith("linux"):
             os.environ.setdefault("MUJOCO_GL", "egl")
         self.config, self.task_factory = config, task_factory
@@ -37,6 +39,10 @@ class WorkbenchSimulation:
         self._sensor_warning_shown = False
         self.start_wall = None
         self.rng = np.random.default_rng(config.run.seed)
+        self.episode = 0
+        self.episodes = []
+        self.episode_start_wall = None
+        self.pause_until = 0.0
 
     def __enter__(self):
         from h1_2_wbc.envs.workbench import WorkbenchEnvironment
@@ -68,78 +74,207 @@ class WorkbenchSimulation:
         self.task.reset(self.state)
         self.last_log = -1.0
 
+    def make_episode(self):
+        """Start the next trial from a fresh reset; its clock restarts at zero."""
+        self.episode += 1
+        self.episode_start_wall = time.monotonic()
+        self.pause_until = self.episode_start_wall + float(self.config.run.episode_pause)
+        self.make_task()
+
+    def _trial_over(self):
+        """Report whether the current trial ended, and why."""
+        if self.task.finished:
+            return True, False
+        limit = float(self.config.run.seconds)
+        return self.env.data.time + self.env.control_dt * 0.5 >= limit, True
+
+    def _conclude_episode(self, *, timed_out):
+        """Record the finished trial so the summary can be aggregated later."""
+        task = self.task
+        episode = dict(self._result(), episode=self.episode, timed_out=bool(timed_out))
+        episode.pop("episodes", None)
+        if timed_out and not episode["reason"]:
+            episode["reason"] = "Episode time limit reached"
+        self.episodes.append(episode)
+        verdict = "success" if task.success else "failed"
+        end = "  (time limit)" if timed_out else ""
+        print(
+            f"episode {self.episode}/{self.config.run.episodes}: {verdict} in {episode['simulated_seconds']:.2f} s "
+            f"[{task.stage}] {task.reason or 'ok'}{end}",
+            flush=True,
+        )
+
+    def _finish_trial(self, *, timed_out):
+        """Close out one trial and start the next; return False when the run is done."""
+        self._record_trial_final()
+        self._conclude_episode(timed_out=timed_out)
+        if self._run_finished():
+            return False
+        self.make_episode()
+        self._start_trial_recording()
+        return True
+
+    def _record_trial_final(self):
+        """Write the snapshot and closing video frame of the trial that just ended."""
+        if self.config.run.snapshot:
+            self._save_snapshot()
+        if self.recorder is not None:
+            self.recorder.capture(self.task.stage, final=True)
+
+    def _start_trial_recording(self):
+        """Restart the media track so every trial gets its own video and frames."""
+        if self.recorder is not None:
+            self.recorder.end_episode()
+            self.recorder.start_episode(self.episode, self.task.stage)
+
+    def _reset_for_key(self):
+        """R restarts the running trial, or starts the next one once it has ended.
+
+        Restarting keeps the trial number, so a flaky trial can be watched
+        again without consuming a slot in run.episodes.
+        """
+        over, _ = self._trial_over()
+        if over or self.episode >= self.config.run.episodes:
+            self.make_episode()
+            self._start_trial_recording()
+        else:
+            self.make_task()
+            self.pause_until = 0.0
+
+    def _pausing(self):
+        """Hold the fresh reset state briefly before the next trial starts."""
+        if self.episode <= 1:
+            return False
+        return time.monotonic() < self.pause_until
+
     def _advance(self):
+        """Advance the task and physics by one control step, then log it."""
         if not self.task.finished:
-            detect, force = self.task.camera_request(self.state)
-            if detect is not None and self.render_sensors:
-                self.state = self.env.observe(detect=detect, force_camera=force)
-            elif detect is not None and not self._sensor_warning_shown:
-                print("Task requested camera data, but sensor rendering is disabled; set run.render_sensors=true to enable it.", flush=True)
-                self._sensor_warning_shown = True
+            self._update_sensors()
         # Keep calling the task after DONE/FAILED so long-running interactive
         # sessions can maintain grasps and update their controller state.
         action = self.task.act(self.state)
         _, _, _, _, info = self.env.step(action)
         self.state = WorkbenchState(**info["state"])
-        if self.state.time - self.last_log >= 1 / self.config.run.log_hz - 1e-9:
-            self.last_log = self.state.time
-            position = self.state.object_position.tolist() if self.state.object_position is not None else [None] * 3
-            self.rows.append(
-                [
-                    self.state.time,
-                    self.task.stage,
-                    *position,
-                    self.state.switch_angle,
-                    len(hand_object_contacts(self.state.contacts)),
-                    float(np.max(np.abs(self.state.torque))),
-                ]
+        self._log_state()
+
+    def _update_sensors(self):
+        """Feed the task camera data when it asks for it and rendering is available."""
+        detect, force = self.task.camera_request(self.state)
+        if detect is None:
+            return
+        if self.render_sensors:
+            self.state = self.env.observe(detect=detect, force_camera=force)
+        elif not self._sensor_warning_shown:
+            print(
+                "Task requested camera data, but sensor rendering is disabled; "
+                "set run.render_sensors=true to enable it.",
+                flush=True,
             )
+            self._sensor_warning_shown = True
+
+    def _log_state(self):
+        """Append one telemetry row at the configured log rate."""
+        if self.state.time - self.last_log < 1 / self.config.run.log_hz - 1e-9:
+            return
+        self.last_log = self.state.time
+        position = self.state.object_position.tolist() if self.state.object_position is not None else [None] * 3
+        self.rows.append(
+            [
+                self.episode,
+                self.state.time,
+                self.task.stage,
+                *position,
+                self.state.switch_angle,
+                len(hand_object_contacts(self.state.contacts)),
+                float(np.max(np.abs(self.state.torque))),
+            ]
+        )
+
+    def _render_tick(self, *, paused=False):
+        """Present one frame, holding real time only while the viewer is interactive."""
+        tick_wall = time.monotonic()
+        self.viewer.process_actions()
+        self.viewer.next_frame()
+        if not paused and self.viewer.should_step():
+            self._advance()
+            self._capture_frame()
+        self.viewer.render()
+        if self.viewer.interactive and self.config.run.realtime and not paused:
+            delay = self.env.control_dt - (time.monotonic() - tick_wall)
+            if delay > 0:
+                time.sleep(delay)
+
+    def _capture_frame(self):
+        """Feed the video track one control step of imagery."""
+        if self.recorder is not None:
+            self.recorder.capture(self.task.stage, advance_dt=self.env.control_dt)
 
     def simulate(self):
-        """Advance one control period per iteration and let the viewer schedule rendering."""
+        """Run trials back to back until the last one ends or the window closes."""
         from h1_2_wbc.apps.workbench_viewer import create_workbench_viewer
 
         if self.task is None:
             raise RuntimeError("Call make_task() before simulate()")
-        self.viewer = create_workbench_viewer(
-            self.config, self.env, lambda: self.task, self.make_task, lambda closure: self.task.set_hand(closure)
-        )
+        if not self.episode:
+            # The caller already reset the model once; number that trial.
+            self.episode = 1
+            self.episode_start_wall = time.monotonic()
         run = self.config.run
+        self.viewer = create_workbench_viewer(
+            self.config,
+            self.env,
+            lambda: (self.task, self.episode),
+            self._reset_for_key,
+            lambda closure: self.task.set_hand(closure),
+        )
         if run.capture.video or run.capture.final_frame or run.capture.stage_frames:
             from h1_2_wbc.apps.workbench_recorder import WorkbenchRecorder
 
             self.recorder = WorkbenchRecorder(self.config, self.env, self.output)
-            self.recorder.capture(self.task.stage)
+            self.recorder.start_episode(self.episode, self.task.stage)
         while self.viewer.is_running():
-            within_time_limit = self.env.data.time + self.env.control_dt * 0.5 < run.seconds
-            keep_window_open = self.viewer.interactive and run.keep_window_open
-            if not within_time_limit and not keep_window_open:
-                break
-            tick_wall = time.monotonic()
-            self.viewer.process_actions()
-            if self.viewer.should_step():
-                self._advance()
-                if self.recorder is not None:
-                    self.recorder.capture(self.task.stage, advance_dt=self.env.control_dt)
-            self.viewer.render()
-            if self.task.finished and run.stop_on_completion and not keep_window_open:
-                break
-            if self.viewer.interactive and run.realtime:
-                delay = self.env.control_dt - (time.monotonic() - tick_wall)
-                if delay > 0:
-                    time.sleep(delay)
-        if run.snapshot:
-            self._save_snapshot()
+            over, timed_out = self._trial_over()
+            if over:
+                if not self._finish_trial(timed_out=timed_out):
+                    break
+                continue
+            self._render_tick(paused=self._pausing())
+        return self._finalize()
+
+    def _run_finished(self):
+        """Report whether ending the current trial ends the whole run.
+
+        An interactive window may stay open after the last trial, but only that
+        trial can be kept: finished trials are always replaced by a new reset.
+        """
+        if self.episode < self.config.run.episodes:
+            return False
+        return self.config.run.stop_on_completion or not (self.viewer.interactive and self.config.run.keep_window_open)
+
+    def _finalize(self):
+        """Release media and write the results of whatever trials were recorded."""
         if self.recorder is not None:
-            self.recorder.capture(self.task.stage, final=True)
-            # Flush the video before the result is reported or success checked.
             self.recorder.close()
+            self.recorder = None
         result = self._result()
         self._save_results(result)
         print(json.dumps(result, indent=2))
-        if run.require_success and not (self.task.finished and self.task.success):
-            raise RuntimeError(f"{self.config.task.name} did not succeed: {self.task.stage}: {self.task.reason}")
+        self._check_required_success(result)
         return result
+
+    def _check_required_success(self, result):
+        """Turn an unsuccessful run into a non-zero exit when the config asks for it."""
+        if not self.config.run.require_success:
+            return
+        if "episodes" in result:
+            # Several trials: fail only when none of them succeeded.
+            if not result["episodes_succeeded"]:
+                raise RuntimeError(
+                    f"{self.config.task.name} did not succeed in any of {result['episodes_run']} episodes"
+                )
+        elif not (self.task.finished and self.task.success):
+            raise RuntimeError(f"{self.config.task.name} did not succeed: {self.task.stage}: {self.task.reason}")
 
     def _save_snapshot(self):
         import cv2
@@ -150,6 +285,7 @@ class WorkbenchSimulation:
         cv2.imwrite(str(self.output / "wrist.png"), camera_overlay(self.env, self.task.stage, self.viewer.is_paused()))
 
     def _result(self):
+        """Metrics of the current trial, plus a summary once there is more than one."""
         env, task, cfg = self.env, self.task, self.config
         result = dict(
             task=cfg.task.name,
@@ -161,7 +297,7 @@ class WorkbenchSimulation:
             render_sensors=self.render_sensors,
             physics_steps=env.physics_steps,
             control_steps=env.control_steps,
-            wall_seconds=time.monotonic() - self.start_wall,
+            wall_seconds=time.monotonic() - (self.episode_start_wall or self.start_wall),
             base_fixed=not cfg.simulation.robot.floating_base,
             gravity=list(cfg.simulation.gravity),
             stage=task.stage,
@@ -171,14 +307,30 @@ class WorkbenchSimulation:
             events=task.events,
         )
         result.update(task.result_details(self.state))
+        if self.episodes:
+            # _conclude_episode records every trial, including the last one.
+            succeeded = sum(1 for e in self.episodes if e["success"])
+            result["episodes"] = list(self.episodes)
+            result["episode"] = self.episode
+            result["episode_count"] = cfg.run.episodes
+            result["episodes_run"] = len(self.episodes)
+            result["episodes_finished"] = sum(1 for e in self.episodes if e["finished"])
+            result["episodes_succeeded"] = succeeded
+            result["episodes_timed_out"] = sum(1 for e in self.episodes if e["timed_out"])
+            result["success_rate"] = succeeded / cfg.run.episodes
+            result["total_physics_steps"] = int(sum(e["physics_steps"] for e in self.episodes))
         return result
 
     def _save_results(self, result):
+        episodes = result.get("episodes")
+        if episodes:
+            (self.output / "episodes.json").write_text(json.dumps(episodes, indent=2))
         (self.output / "last_run.json").write_text(json.dumps(result, indent=2))
         with (self.output / "telemetry.csv").open("w", newline="") as file:
             writer = csv.writer(file)
             writer.writerow(
                 [
+                    "episode",
                     "time_s",
                     "stage",
                     "object_x",

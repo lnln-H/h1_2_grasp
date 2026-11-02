@@ -45,11 +45,11 @@ experiments/                独立的 grasp/switch 任务控制脚本及验收
 | `controllers/finger_ik.py` | 暂停时用耦合雅可比拖拽指节，计入从动关节传动关系。 |
 | `perception/wrist.py` | 从 RGB-D 颜色和深度定位物块、拟合开关平面、识别摇臂状态；不使用目标真实位姿定位。 |
 | `tasks/hand_grasp.py` | 独立手闭指/抬升/保持；检查抬升、相对跟随、承载力及地面支撑。 |
-| `runtime/workbench.py` | 整机任务创建、仿真循环、结果和遥测；每轮调用 viewer 的 `render()`。 |
+| `runtime/workbench.py` | 整机任务创建、多试验仿真循环、结果和遥测。每次试验结束（成功、失败或超时）后记录结果并重置环境开始下一次，共 `run.episodes` 次；`_run_finished()` 是唯一的结束判断，`run.seconds` 限制单次试验而非整个运行。每轮调用 viewer 的 `render()`。 |
 | `runtime/hand_editor.py` | 组合独立手环境、手指 IK、50 Hz 目标更新、500 Hz PD 和抓取状态机。 |
 | `apps/workbench.py` | 简短的实验入口：创建仿真、初始化任务并执行。 |
 | `apps/workbench_viewer.py` | 从 Hydra 配置创建 ViewerGL，处理按键、面板、相机与接触显示，并通过回调请求任务操作；无窗口模式提供相同接口的空 viewer。 |
-| `apps/workbench_recorder.py` | 按需使用无窗口 ViewerGL 录制视频、保存阶段截图和最终帧；不启用时不创建渲染器。 |
+| `apps/workbench_recorder.py` | 按需使用无窗口 ViewerGL 录制视频、保存阶段截图和最终帧；不启用时不创建渲染器。按试验分段：第一次用 `video.mp4`/`final.png`/`frames/`，之后为 `episode_00N_*`，不把多次试验连成一条视频。试验结束才调用 `end_episode()`；窗口中途关闭时 `close()` 只把已录到的帧写出，该次试验不会被计入 `episodes.json`。 |
 | `apps/hand_viewer.py` | 手部 ViewerGL、手掌/手指射线拾取、鼠标拖拽和 ImGui 调姿面板；显示状态从独立手 MuJoCo 状态同步。 |
 | `apps/contact_visualization.py` | 原生 MuJoCo CPU 接触点/力显示；MuJoCo-Warp 和其他 Newton 后端可使用 Newton Contacts 与力观测接口。 |
 | `apps/display.py` | 腕部 RGB-D 识别结果叠加。 |
@@ -115,12 +115,16 @@ Newton 会将极小但有效的传感器框架惯量加上约 1e-6；由于源 X
 环境，`common.xml` 定义公共地面/灯光，`hand_sensors.xml` 定义附件位置；
 `grasp_object.xml` 是整机和左右手调姿场景共用的物块定义。
 整机抓取物块为 7.5×16×7 cm、0.1 kg；默认优先加载右手编辑器保存的相对抓姿，
-不存在个人姿态时回退到包内抓姿，并使用仿真真值定位。
-编辑器和整机共用物块 XML；任务按配置选择物块局部 Z 轴 0° 或 180° 对称抓姿，
-转换为世界坐标并逐控制周期追踪末端位姿。
+不存在兼容的编辑器姿态时回退到包内抓姿，并使用仿真真值定位。
+物块位置在机器人右侧的矩形区域内采样，朝向在竖直轴 yaw 范围内采样，两者都由任务侧的
+`reset_options(rng)` 生成后交给 `env.reset(options=...)` 应用，环境本身不含采样逻辑。
+编辑器和整机共用物块 XML；物块绕竖直轴有 180° 对称，任务为 `task.symmetry_angle_deg`
+及其加 180° 生成两个候选抓姿，按完整旋转矩阵选出与初始抓姿 `task.initial_rotation` 更近的
+一个，再转换为世界坐标并逐控制周期追踪末端位姿。
 
 生成场景位于 `outputs/<task>/scene/scene.xml`，每次从 XML 和配置重新生成。
-同目录上级保存 `config.yaml`、`last_run.json`、`telemetry.csv` 和 Hydra 覆盖记录。
+同目录上级保存 `config.yaml`、`last_run.json`、`telemetry.csv` 和 Hydra 覆盖记录；
+`run.episodes>1` 时另有 `episodes.json` 保存每次试验的结果，`last_run.json` 追加汇总字段。
 每个并行实验应覆盖 `run.output_dir`，避免写入同一输出目录。
 
 wheel 包含包代码、资产、相同的 Hydra 配置、两个实验任务及兼容入口；不包含两个 verify 验收脚本。源码发行包含完整实验、工具和文档。
@@ -132,7 +136,8 @@ wheel 包含包代码、资产、相同的 Hydra 配置、两个实验任务及�
 所有环境开启重力 `[0,0,-9.81]`，所有刚体 `gravcomp=0`。当前没有站立/全身平衡控制器。
 
 整机默认对双臂电机添加重力前馈；仍无站立/全身平衡控制器。抓取结果取决于随机初始
-位置，应分别验证多个种子；该保存抓姿路径使用物块真值，不是视觉定位结果。开关任务
-需要在当前控制参数下单独验证，基础环境验收不代表任务成功。
+位置与朝向，用 `run.episodes` 多试验统计比单种子更可靠，且应同时记录采样范围——同一区域
+内靠近机械臂工作空间边缘的位置更容易失败。该保存抓姿路径使用物块真值，不是视觉定位结果。
+开关任务需要在当前控制参数下单独验证，基础环境验收不代表任务成功。
 旧程序化 Newton 环境、重复右臂控制器、旧直接 MuJoCo 工作台构建器及其 JSON
 参数已删除，两项任务共享同一物理入口和 Hydra 配置。
