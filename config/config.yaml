@@ -22,7 +22,9 @@ run:
   snapshot: false
   # null: render task sensors in windowed mode only; set true for headless vision.
   render_sensors: null
-  stop_on_completion: true
+  # Keep an interactive Viewer open after the final trial. Headless runs still
+  # stop automatically because there is no interactive window to retain.
+  stop_on_completion: false
   keep_window_open: true
   require_success: false
   output_dir: outputs/${task.name}
