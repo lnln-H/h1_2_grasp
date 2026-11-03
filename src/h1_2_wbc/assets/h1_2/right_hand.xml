@@ -39,6 +39,8 @@
   <worldbody>
     <body name="right_base_link">
       <inertial pos="4.5606670260465297e-05 -0.0031062446509930002 0.072175278482835503" mass="3.02266" fullinertia="0.00023808863060112201 0.00028210406583092001 0.000154836898082308 -1.1672666581288699e-06 5.7760912455833695e-07 1.55368683899448e-05" />
+      <camera name="wrist_camera" pos="-0.060000 0.060000 -0.020000" quat="0.030844 0.706434 -0.706434 -0.030844"
+        fovy="58" />
       <geom name="right_base_link_visual_0" pos="0 0 0" quat="1 0 0 0" class="robot_visual" type="mesh" mesh="right_base_link" rgba="1 1 1 1" />
       <geom name="right_base_link_collision_0" pos="0 0 0" quat="1 0 0 0" class="robot_collision" type="mesh" mesh="right_base_link" rgba="0.9 0.9 0.9 1" />
       <body name="right_palm_force_sensor" pos="-0.00036819000000000001 0.012296 0.1196" quat="-2.5973434669646147e-06 -2.5973530075574148e-06 -0.70710807985470325 -0.70710548250646599">

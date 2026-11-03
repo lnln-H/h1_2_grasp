@@ -30,6 +30,25 @@ def _origin(node):
     return transform
 
 
+def _assert_wrist_cameras_mirrored(model, tolerance=5e-4):
+    """The two wrist cameras must stay mirror images across the sagittal plane."""
+    data = mujoco.MjData(model)
+    mujoco.mj_forward(model, data)
+    mirror = np.diag([1.0, -1.0, 1.0])
+    right = model.camera("wrist_camera").id
+    left = model.camera("left_wrist_camera").id
+    position_error = np.linalg.norm(mirror @ data.cam_xpos[right] - data.cam_xpos[left])
+    if position_error > tolerance:
+        raise AssertionError(f"Wrist camera positions are not mirrored: {position_error:.3e} m")
+    right_rotation = np.asarray(data.cam_xmat[right]).reshape(3, 3)
+    left_rotation = np.asarray(data.cam_xmat[left]).reshape(3, 3)
+    # The optical axis (-Z) mirrors as a vector; the image-up axis (+Y) too.
+    for axis, name in ((2, "view"), (1, "up")):
+        error = np.linalg.norm(mirror @ right_rotation[:, axis] - left_rotation[:, axis])
+        if error > tolerance:
+            raise AssertionError(f"Wrist camera {name} axes are not mirrored: {error:.3e}")
+
+
 def run():
     source = ROBOT_DIR / "h1_2_with_FTP_hand.urdf"
     manifest = json.loads((ROBOT_DIR / "source.json").read_text())
@@ -40,6 +59,23 @@ def run():
     urdf = ET.parse(source).getroot()
     model = load_robot()
     assert (model.nq, model.nv, model.nu, model.neq) == (58, 57, 39, 12)
+    assert model.ncam == 2
+    for camera_name, body_name in (
+        ("wrist_camera", "right_base_link"),
+        ("left_wrist_camera", "left_base_link"),
+    ):
+        camera = model.camera(camera_name)
+        assert model.body(camera.bodyid[0]).name == body_name
+    for support_name, support_body in (
+        ("right_camera_support_visual", "right_camera_support"),
+        ("left_camera_support_visual", "left_camera_support"),
+    ):
+        support = model.geom(support_name).id
+        # The wrist supports are render-only accessories.
+        assert model.geom_contype[support] == 0
+        assert model.geom_conaffinity[support] == 0
+        assert model.body(model.geom_bodyid[support]).name == support_body
+    _assert_wrist_cameras_mirrored(model)
     root = model.joint("floating_base_joint").id
     assert model.jnt_type[root] == mujoco.mjtJoint.mjJNT_FREE
     links = urdf.findall("link")

@@ -17,7 +17,7 @@ run:
   # Wall-clock seconds the reset state is held before the next trial begins.
   episode_pause: 0.5
   realtime: true
-  camera_window: false
+  camera_window: true
   show_contacts: false
   snapshot: false
   # null: render task sensors in windowed mode only; set true for headless vision.

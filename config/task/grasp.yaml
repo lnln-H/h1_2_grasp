@@ -12,6 +12,13 @@ object_xy_region:
 randomize_object_yaw: true
 object_yaw_range: [-3.14159265358979, 3.14159265358979]
 initialize_at_target: false
+# Localization input for the saved-pose grasp geometry.
+#   sim    : use the simulator object pose (default, validated behaviour)
+#   vision : replace only the target position with calibrated eye-in-hand RGB-D
+# The vision path assumes the fixed yaw and grasp-region coverage recorded in
+# config/perception/rgbd.yaml, so it is expected to struggle with the full-turn
+# yaw sampling above until the localization logic is extended.
+initialize_at_target_source: sim
 initial_hold_seconds: 1.0
 elbow_open_seconds: 1.0
 prepare_arm:

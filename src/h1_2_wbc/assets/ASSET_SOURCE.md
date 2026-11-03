@@ -7,6 +7,11 @@
 - All 88 mesh blobs match this official revision; hashes are in `h1_2/source.json`.
 - Hand designation: Inspire FTP Hand.
 
+The `right_d345i_support.stl` / `left_d345i_support.stl` wrist-support accessories
+are project additions; the left one is a mirror of the right across the y axis.
+MuJoCo `wrist_camera` / `left_wrist_camera` sensors are mounted on the right and
+left palm `base_link` frames; they add no collision or rendered geometry.
+
 The official FTP URDF already specifies a 23.789 kg torso and a 3.02266 kg base
 link for each hand. These official values are retained. Total mass is 79.5406 kg.
 

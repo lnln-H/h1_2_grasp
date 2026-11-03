@@ -1,8 +1,11 @@
 """腕部 RGB-D 感知：颜色分割、深度几何和开关状态识别。"""
 
 import cv2
+import mujoco
 import numpy as np
 from scipy.optimize import least_squares
+
+from h1_2_wbc.transforms import quat_matrix
 
 
 class WristVision:
@@ -11,15 +14,45 @@ class WristVision:
         self.data = environment.data
         self.config = environment.config
         self.settings = environment.settings.perception
+        intrinsics = self.settings.camera
+        if (intrinsics.width, intrinsics.height) != (
+            environment.settings.scene.camera.width,
+            environment.settings.scene.camera.height,
+        ):
+            raise ValueError("Calibrated camera resolution does not match the rendered RGB-D stream")
+        values = np.array([intrinsics.fx, intrinsics.fy, intrinsics.cx, intrinsics.cy], dtype=float)
+        if not np.isfinite(values).all() or np.any(values[:2] <= 0):
+            raise ValueError("Camera intrinsics must be finite with positive focal lengths")
+        self.fx, self.fy, self.cx, self.cy = values
+        try:
+            self.reference_body = self.model.body(self.settings.hand_eye.reference_body).id
+        except KeyError as error:
+            raise ValueError(f"Unknown hand-eye reference body: {self.settings.hand_eye.reference_body}") from error
+        self.reference_to_camera_translation = np.asarray(self.settings.hand_eye.translation, dtype=float)
+        self.reference_to_camera_rotation = quat_matrix(
+            np.asarray(self.settings.hand_eye.quaternion_wxyz, dtype=float)
+        )
+        if self.reference_to_camera_translation.shape != (3,) or not np.isfinite(
+            self.reference_to_camera_translation
+        ).all():
+            raise ValueError("Hand-eye translation must contain three finite values")
+
+    def camera_pose(self):
+        """World camera pose from measured robot FK and the hand-eye result."""
+        reference_rotation = self.data.xmat[self.reference_body].reshape(3, 3)
+        rotation = reference_rotation @ self.reference_to_camera_rotation
+        position = self.data.xpos[self.reference_body] + reference_rotation @ self.reference_to_camera_translation
+        return position, rotation
+
+    def pixels_to_camera(self, xx, yy, depth):
+        """Back-project registered depth pixels into the optical frame."""
+        z = depth[yy, xx]
+        return np.column_stack([(xx - self.cx) * z / self.fx, -(yy - self.cy) * z / self.fy, -z])
 
     def pixels_to_world(self, xx, yy, depth):
         """Depth + calibrated camera pose from robot FK; no target body pose."""
-        cam = self.model.camera("wrist_camera").id
-        height, width = depth.shape
-        focal = 0.5 * height / np.tan(np.deg2rad(self.model.cam_fovy[cam]) / 2)
-        z = depth[yy, xx]
-        points = np.column_stack([(xx - (width - 1) / 2) * z / focal, -(yy - (height - 1) / 2) * z / focal, -z])
-        return points @ self.data.cam_xmat[cam].reshape(3, 3).T + self.data.cam_xpos[cam]
+        position, rotation = self.camera_pose()
+        return self.pixels_to_camera(xx, yy, depth) @ rotation.T + position
 
     def estimate_switch(self, rgb, depth):
         """Blue rectangular wall-switch frame -> RGB-D plane and frame pose.
@@ -56,8 +89,8 @@ class WristVision:
         mid = np.mean(plane, axis=0)
         _, _, vt = np.linalg.svd(plane - mid, full_matrices=False)
         normal = vt[-1]
-        cam = self.model.camera("wrist_camera").id
-        if np.dot(normal, self.data.cam_xpos[cam] - mid) < 0:
+        camera_position, _ = self.camera_pose()
+        if np.dot(normal, camera_position - mid) < 0:
             normal = -normal
         up = np.array([0.0, 0.0, 1.0]) - normal[2] * normal
         if np.linalg.norm(up) < cfg.min_up_projection:
@@ -155,22 +188,44 @@ class WristVision:
         if stats[best, cv2.CC_STAT_AREA] < cfg.min_pixels:
             return None
         yy, xx = np.where(labels == best)
-        z = depth[yy, xx]
-        # MuJoCo/OpenGL camera: x right, y up, -z forward.
-        cam = self.model.camera("wrist_camera").id
-        focal = 0.5 * rgb.shape[0] / np.tan(np.deg2rad(self.model.cam_fovy[cam]) / 2)
-        pcam = np.column_stack(
-            [(xx - (rgb.shape[1] - 1) / 2) * z / focal, -(yy - (rgb.shape[0] - 1) / 2) * z / focal, -z]
-        )
-        rotation = self.data.cam_xmat[cam].reshape(3, 3)
-        points = pcam @ rotation.T + self.data.cam_xpos[cam]
-        # Known box dimensions and tabletop: estimate XY from visible surface
-        # bounds, fix center height at table + half box height.
-        lo, hi = np.percentile(points, cfg.percentiles, axis=0)
-        center = (lo + hi) / 2
-        center[2] = self.config["table_height"] + self.model.geom("object_geom").size[2]
+        points = self.pixels_to_world(xx, yy, depth)
+        if cfg.get("visible_faces_xy") is not None:
+            center = self._object_center_from_visible_faces(cfg, points)
+        else:
+            # Legacy baseline: visible surface bounds plus the tabletop prior.
+            lo, hi = np.percentile(points, cfg.percentiles, axis=0)
+            center = (lo + hi) / 2
+            center[2] = self.config["table_height"] + self.model.geom("object_geom").size[2]
         return {
             "position": center,
             "pixels": len(xx),
             "bbox": [int(xx.min()), int(yy.min()), int(xx.max()), int(yy.max())],
         }
+
+    def _object_center_from_visible_faces(self, cfg, points):
+        """Reconstruct the cuboid centre from the two calibrated visible faces."""
+        low, high = cfg.surface_percentiles
+        yaw = float(cfg.yaw_rad)
+        object_rotation = np.array([[np.cos(yaw), -np.sin(yaw)], [np.sin(yaw), np.cos(yaw)]])
+        object_points = points[:, :2] @ object_rotation
+        lo, hi = np.percentile(object_points, [low, high], axis=0)
+        half = np.asarray(cfg.half_extents, dtype=float)
+        if half.shape != (3,) or np.any(half <= 0):
+            raise ValueError("Object half_extents must contain three positive values")
+        visible_faces = tuple(cfg.visible_faces_xy)
+        if len(visible_faces) != 2 or any(face not in ("min", "max") for face in visible_faces):
+            raise ValueError("Object visible_faces_xy must contain two values chosen from min/max")
+        # At the calibrated posture the camera always sees the same two side
+        # faces. Reconstruct the centre from those surfaces directly; choosing
+        # the candidate nearest the workspace centre biases the grasp whenever
+        # the box is away from that centre.
+        center_local = np.array(
+            [
+                lo[axis] + half[axis] if face == "min" else hi[axis] - half[axis]
+                for axis, face in enumerate(visible_faces)
+            ]
+        )
+        center = np.empty(3)
+        center[:2] = center_local @ object_rotation.T
+        center[2] = np.percentile(points[:, 2], high) - half[2]
+        return center

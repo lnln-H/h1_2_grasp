@@ -19,8 +19,10 @@ uv run h1-workbench task=switch task.desired_on=false run.headless=true run.rend
 # Newton ViewerGL 窗口（macOS、Linux、Windows 均使用普通 Python）
 uv run python -m experiments.newton_grasp
 uv run python -m experiments.newton_switch
-# 在 ViewerGL 中显示腕部相机图像
-uv run python -m experiments.newton_grasp run.camera_window=true
+# 用标定腕部 RGB-D 定位物块（默认用仿真物块位姿）
+uv run python -m experiments.newton_grasp task.initialize_at_target_source=vision run.render_sensors=true
+# 验证仿真中的手眼外参
+uv run python -m experiments.calibrate_hand_eye run.headless=true
 # 启动时显示实际接触
 uv run python -m experiments.newton_grasp run.show_contacts=true
 ```
@@ -145,14 +147,14 @@ src/h1_2_wbc/assets/
     left_hand.xml           # 六主动关节、六从动关节及 mimic
     right_hand.xml
     defaults.xml            # 共享关节、接触参数
-    meshes/                 # 88 个官方网格
+    meshes/                 # 88 个官方网格和左右腕部 D345I 支架
     source.json             # 固定官方提交及校验值
   scenes/
     common.xml              # 地面、灯光、材质和显示
     grasp_object.xml        # 整机和独立手共用的物块定义
     grasp.xml               # 桌子、7.5×16×7 cm / 0.1 kg 动态物块
     switch.xml              # 墙面、开关面板和活动摇臂
-    hand_sensors.xml        # 相机和工具点的挂载位置
+    hand_sensors.xml        # 工具点和指尖 site 的挂载位置
   hand_grasp/               # 独立左右手调姿场景
 ```
 

@@ -70,8 +70,27 @@ uv run python scripts/hand_grasp_editor.py hand=left show_contacts=true
 每次运行保存完整解析配置、生成场景、结果和遥测；
 Hydra 另存命令行覆盖记录。wheel 内含相同配置，安装后也可以覆盖。
 
-图形窗口均使用 Newton ViewerGL；`run.camera_window=true` 将腕部 RGB-D 图像显示在
-ViewerGL 内。相机图像仍由 MuJoCo 离屏传感器生成，用于 RGB-D 任务感知。
+图形窗口均使用 Newton ViewerGL；腕部 RGB-D 图像默认固定显示在 ViewerGL 右下角，
+设置 `run.camera_window=false` 可将其关闭。相机图像仍由 MuJoCo 离屏传感器生成，
+用于 RGB-D 任务感知。`viewer.camera_overlay_width` 和 `viewer.camera_overlay_margin`
+分别控制预览宽度与右下边距。
+
+腕部相机的内参与手眼外参标定在 `perception/rgbd.yaml` 的 `camera`、`hand_eye` 块中。
+相机直接挂在左右手掌根节点 `left_base_link` / `right_base_link` 上，感知只用机器人 FK
+乘固定外参求相机位姿，不读取 MuJoCo 相机的全局位姿。重新验证仿真手眼外参可运行：
+
+```bash
+uv run python -m experiments.calibrate_hand_eye run.headless=true
+```
+
+`viewer.show_camera_frustums`（默认 `true`）在两台腕部相机处按当前位姿实时绘制
+FOV 视锥线框：四个角边长 0.12 m，绿色为右手相机、橙色为左手相机，并带一条指向
+光轴的短线。视锥只由查看器生成，不属于物理模型，不影响碰撞与动力学。
+
+`task.initialize_at_target_source` 选择抓取几何的目标定位来源：`sim`（默认，读仿真物块位姿）
+或 `vision`（用上述标定链路从 RGB-D 反投影定位，仅替换目标位置，抓取控制逻辑与参数不变）。
+`vision` 只按固定 yaw 与记录的可视面重建中心，未覆盖 `randomize_object_yaw` 的整圈采样，
+在物块旋转较多或超出采样区时可能定位失败或偏置。
 
 `run.show_contacts=true` 为整机 ViewerGL 启动时启用接触，手部工具使用
 `show_contacts=true`；也可在界面中切换。`simulation.contact_visualization` 的点半径、

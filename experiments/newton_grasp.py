@@ -2,6 +2,7 @@
 
 import hydra
 import numpy as np
+from dataclasses import replace
 from scipy.spatial.transform import Rotation
 from pathlib import Path
 
@@ -94,6 +95,11 @@ class GraspTask:
         self.grip_preload = float(self.cfg.grip_preload_rad)
         self.last_grip_recovery = state.time
         self.events = []
+        # Optional calibrated eye-in-hand localization. Only the target used by
+        # the saved-pose geometry is replaced; every control segment below is
+        # identical whether the pose came from the simulator or from RGB-D.
+        self.vision_localization = bool(self.cfg.get("initialize_at_target_source", "sim") == "vision")
+        self.localization_applied = False
         self.pose_path = self._pose_path() if self.cfg.use_saved_pose else None
         self.saved_pose = load_grasp_pose(self.pose_path) if self.pose_path is not None else None
         if self.saved_pose is None:
@@ -123,18 +129,14 @@ class GraspTask:
             for name in self.approach_fingers:
                 if "thumb_1_joint" in name:
                     self.closed_fingers[name] = self.approach_fingers[name]
-            self.grasp, self.grasp_rotation, self.symmetry_angle = self._choose_grasp(state, pose)
-            self.above_object = self.grasp + np.array([0.0, 0.0, self.cfg.safe_transit_clearance])
-            # SAFE_LIFT previously retargeted the very same point as
-            # above_object, so the arm settled twice during one transit and the
-            # second wait cost 10-20 s. The elbow-open hold already establishes
-            # the clear transit posture, so the arm now goes straight there.
-            self.safe_lift = self.above_object.copy()
-            self.test_lift = self.grasp + np.array([0.0, 0.0, self.cfg.test_lift_height])
-            self.lift = self.grasp + np.array([0.0, 0.0, self.cfg.lift_height])
-            # Start from the model's real initial posture. After a short visible
-            # hold, open the elbow, move above the object, then descend.
-            # No qpos is initialized to an IK solution.
+            if self.vision_localization:
+                # Defer geometry to the first RGB-D observation; the hand is
+                # already held at its initial posture until then.
+                motion.hold_current()
+                self.stage = "LOCALIZING"
+                print("saved-pose grasp: awaiting calibrated RGB-D object position", flush=True)
+                return
+            self._configure_saved_geometry(state, pose)
             motion.hold_current()
             motion.set_hand_targets(self.approach_fingers)
             self.stage = "INITIAL"
@@ -146,6 +148,47 @@ class GraspTask:
                 f"grasp={np.array2string(self.grasp, precision=4)}",
                 flush=True,
             )
+
+    def _configure_saved_geometry(self, state, pose):
+        """Derive the saved-pose grasp geometry. Pure geometry, no control."""
+        motion = self.motion
+        self.grasp, self.grasp_rotation, self.symmetry_angle = self._choose_grasp(state, pose)
+        self.above_object = self.grasp + np.array([0.0, 0.0, self.cfg.safe_transit_clearance])
+        # SAFE_LIFT previously retargeted the very same point as
+        # above_object, so the arm settled twice during one transit and the
+        # second wait cost 10-20 s. The elbow-open hold already establishes
+        # the clear transit posture, so the arm now goes straight there.
+        self.safe_lift = self.above_object.copy()
+        self.test_lift = self.grasp + np.array([0.0, 0.0, self.cfg.test_lift_height])
+        self.lift = self.grasp + np.array([0.0, 0.0, self.cfg.lift_height])
+        self.localization_applied = True
+
+    def _tick_localizing(self, elapsed):
+        """Replace only the localization input, then run the unchanged sequence."""
+        cfg = self.cfg
+        observation = self.state.object_observation
+        if observation:
+            self.position = observation["position"].copy()
+            print(
+                f"calibrated RGB-D object position: {np.array2string(self.position, precision=4)}",
+                flush=True,
+            )
+            self.state = replace(self.state, object_position=self.position.copy())
+            self._configure_saved_geometry(self.state, self.saved_pose)
+            # The INITIAL hold starts no earlier than the localization result,
+            # so the arm has settled at its start posture before it moves.
+            self.transition("INITIAL")
+            print(
+                "vision localization injected into saved-pose grasp: "
+                f"file={self.pose_path}, object Z symmetry={self.symmetry_angle:g} deg, "
+                f"safe_lift={np.array2string(self.safe_lift, precision=4)}, "
+                f"above_object={np.array2string(self.above_object, precision=4)}, "
+                f"grasp={np.array2string(self.grasp, precision=4)}",
+                flush=True,
+            )
+        elif elapsed > cfg.observe_timeout:
+            self.fail("Wrist camera cannot detect the red block from the initial grasp posture")
+
 
     def _pose_path(self):
         if self.cfg.grasp_pose is not None:
@@ -225,6 +268,8 @@ class GraspTask:
         self.transition("FAILED")
 
     def camera_request(self, state):
+        if self.stage == "LOCALIZING":
+            return "object", True
         if self.saved_pose is not None:
             return None, False
         elapsed = state.time - self.start
@@ -241,6 +286,9 @@ class GraspTask:
         elapsed = state.time - self.start
         cfg = self.cfg
         try:
+            if self.stage == "LOCALIZING":
+                self._tick_localizing(elapsed)
+                return
             if self.saved_pose is not None:
                 self._tick_saved(elapsed)
                 return
@@ -493,7 +541,7 @@ class GraspTask:
             "object_position": state.object_position.tolist(),
             "lift_height_m": float(state.object_position[2] - self.initial_object_z),
             "grasp_pose": str(self.pose_path) if self.pose_path else None,
-            "object_z_symmetry_degrees": self.symmetry_angle if self.saved_pose is not None else None,
+            "object_z_symmetry_degrees": self.symmetry_angle if self.localization_applied else None,
         }
 
 

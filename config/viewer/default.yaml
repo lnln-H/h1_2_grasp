@@ -10,6 +10,11 @@ camera_position: ${scene.viewer_camera_position}
 camera_lookat: ${scene.viewer_camera_lookat}
 render_hz: ${simulation.render_hz}
 camera_window: ${run.camera_window}
+# Fixed lower-right wrist-camera preview, in points and DPI-scaled at runtime.
+camera_overlay_width: 360
+camera_overlay_margin: 16
+# Wireframe field-of-view frustum for the wrist cameras, drawn from live poses.
+show_camera_frustums: true
 show_contacts: ${run.show_contacts}
 keys:
   reset: R

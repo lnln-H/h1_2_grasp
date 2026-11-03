@@ -59,7 +59,9 @@ def build_scene(config, output_dir):
         dst = world.find(f".//body[@name='{src.get('name')}']")
         if dst is None:
             raise ValueError(f"Unknown sensor attachment body: {src.get('name')}")
-        dst.extend(copy.deepcopy([e for e in src if e.tag in ("site", "camera")]))
+        # The wrist camera is mounted in the robot body chain now, so only tool
+        # sites are merged in from the scene sensor file.
+        dst.extend(copy.deepcopy([e for e in src if e.tag == "site"]))
     scene = _read_scene(asset_path(config.scene.xml))
     for section in scene:
         target = root.find(section.tag)

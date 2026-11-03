@@ -36,6 +36,7 @@ class WorkbenchEnvironment(gym.Env):
         self.scene_path, self.config = build_scene(cfg, PROJECT_DIR / cfg.run.output_dir / "scene")
         self.model = mujoco.MjModel.from_xml_path(str(self.scene_path))
         self.data = mujoco.MjData(self.model)
+        self.camera_names = tuple(self.model.camera(index).name for index in range(self.model.ncam))
         self.renderer = None
         self.apply_external_forces = None
         self.last_rgb = self.last_depth = None
