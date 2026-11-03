@@ -1,5 +1,3 @@
-# Appearance/geometric priors of the RGB-D baseline; no target world pose.
-
 # Calibrated pinhole intrinsics for the 640x480 wrist RGB-D stream.
 camera:
   width: 640

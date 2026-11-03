@@ -250,7 +250,9 @@ class WorkbenchSimulation:
         """
         if self.episode < self.config.run.episodes:
             return False
-        return self.config.run.stop_on_completion or not (self.viewer.interactive and self.config.run.keep_window_open)
+        if self.viewer.interactive and self.config.run.keep_window_open:
+            return False
+        return True
 
     def _finalize(self):
         """Release media and write the results of whatever trials were recorded."""

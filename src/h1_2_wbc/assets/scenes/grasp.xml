@@ -14,6 +14,5 @@
       <freejoint name="object_free" />
       <geom name="object_geom" class="grasp_object" contype="2" conaffinity="3" />
     </body>
-    <site name="place_target" pos=".44 -.17 .951" type="cylinder" size=".045 .0006" rgba=".1 .8 .6 .6" group="4" />
   </worldbody>
 </mujoco>

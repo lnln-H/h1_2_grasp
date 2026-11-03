@@ -231,7 +231,7 @@ cat outputs/hold_pose/last_run.json
 
 以抓取物块为例，打开 [grasp.xml](../src/h1_2_wbc/assets/scenes/grasp.xml)，找到 `object` 刚体和 `object_geom`。MuJoCo box 的 `size` 是**半尺寸**：当前 `.0375 .08 .035` 对应 7.5 × 16 × 7 cm；`mass=".1"` 是 0.1 kg。`object_free` 允许物块自由运动。
 
-例如要改物块长度，可在副本场景中调整第一个半尺寸，再检查物块初始高度是否仍在桌面上、惯量/质量是否合理。当前视觉定位使用物块几何尺寸和桌面高度作为先验，改变尺寸、颜色或桌面也可能要求调整感知算法和抓取路径。保留任务代码所需的 `object`、`object_geom`、工具点和相机名称，或同步修改所有引用；仅添加一个 XML 文件不会让现有任务自动适配新对象。
+例如要改物块长度，可在副本场景中调整第一个半尺寸，再检查物块初始高度是否仍在桌面上、惯量/质量是否合理。当前视觉定位使用标定后的 RGB-D、物块实物尺寸和工作区范围；改变尺寸、颜色或工作区也可能要求调整感知算法和抓取路径。保留任务代码所需的 `object`、`object_geom`、工具点和相机名称，或同步修改所有引用；仅添加一个 XML 文件不会让现有任务自动适配新对象。
 
 场景配置位于 [scene/grasp.yaml](../config/scene/grasp.yaml) 和 [scene/switch.yaml](../config/scene/switch.yaml)。场景路径相对于包内 `assets/`，可以新建 XML 副本并通过 Hydra 覆盖 `scene.xml`。例如保存为 `src/h1_2_wbc/assets/scenes/grasp_student.xml` 后：
 
