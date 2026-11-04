@@ -1,6 +1,6 @@
 name: switch
 desired_on: true
-observe: [0.38, -0.18, 1.27]
+observe: [0.38, -0.30, 1.27]
 initial_site: index_tip
 initial_rotation: ${controller.wall_rotation}
 pointing_closure: 0.85
@@ -9,18 +9,30 @@ initial_angle: null
 press_area_offset: 0.023
 face_offset: 0.016
 observe_delay: 3.0
-observe_timeout: 7.0
+observe_timeout: 15.0
 observation_interval: 0.15
-align_seconds: 4.0
-approach_seconds: 2.0
+align_seconds: 1.0
+align_timeout: 15.0
+view_distance: 0.24
+view_up_offset: 0.0
+view_side_offset: 0.12
+view_orientation_tolerance_deg: 30.0
+approach_seconds: 0.5
+approach_timeout: 15.0
 approach_distance: 0.10
 press_seconds: 3.5
 press_timeout: 5.0
 press_travel: 0.135
 waypoint_interval: 0.10
 retract_start: -0.025
-retract_distance: 0.14
+retract_distance: ${task.view_distance}
 retract_seconds: 2.5
-retract_timeout: 4.0
+retract_timeout: 15.0
 verify_delay: 0.3
 verify_timeout: 2.0
+
+# Measured-state arrival checks; timeouts report errors instead of blind motion.
+position_tolerance: 0.02
+orientation_tolerance_deg: 12.0
+joint_tolerance_deg: 6.0
+speed_tolerance_deg_s: 25.0
