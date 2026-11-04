@@ -1,0 +1,18 @@
+# Switch-specific low stiffness tracking; grasp keeps its original PD profile.
+defaults:
+  - pd
+  - _self_
+
+joint_gains:
+  right_shoulder_pitch_joint: {kp: 35.0, kd: 2.5}
+  right_shoulder_roll_joint: {kp: 35.0, kd: 2.5}
+  right_shoulder_yaw_joint: {kp: 35.0, kd: 2.5}
+  right_elbow_joint: {kp: 35.0, kd: 2.5}
+  right_wrist_roll_joint: {kp: 14.0, kd: 1.0}
+  right_wrist_pitch_joint: {kp: 14.0, kd: 1.0}
+  right_wrist_yaw_joint: {kp: 14.0, kd: 1.0}
+
+# Stronger task-space orientation correction overcomes static joint friction
+# without raising actuator stiffness or altering the shared grasp controller.
+ik:
+  orientation_weight: 0.25
