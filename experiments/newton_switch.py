@@ -2,6 +2,7 @@
 
 import hydra
 import numpy as np
+from scipy.spatial.transform import Rotation
 
 from h1_2_wbc.apps.workbench import run_experiment
 from h1_2_wbc.configuration import CONFIG_DIR
@@ -44,7 +45,10 @@ class SwitchTask:
         self.last_waypoint = -1.0
         self.last_offset = self.cfg.approach_distance
         self.retract_from = self.cfg.retract_start
-        self.position = self.normal = self.rotation = None
+        self.position = self.normal = self.rotation = self.up = None
+        self.motion_error = {}
+        self.goal = np.array(self.cfg.observe)
+        self.goal_rotation = motion.wall_rotation.copy()
         self.detected_center = None
         self.visual_verified = False
         self.last_observation_attempt = -1.0
@@ -77,20 +81,41 @@ class SwitchTask:
             + n * self.cfg.face_offset
         )
         self.normal = n.copy()
+        self.up = up.copy()
         self.rotation = np.column_stack([up, n, np.cross(up, n)]) @ np.array(
             self.config.controller.tool_to_hand_rotation
         )
         return True
 
-    def move_offset(self, offset):
-        self.motion.move(self.position + self.normal * offset, site_name="index_tip", rotation=self.rotation)
+    def move_offset(self, offset, view_fraction=0.0):
+        view_shift = self.up * self.cfg.view_up_offset + np.cross(self.up, self.normal) * self.cfg.view_side_offset
+        self.goal = self.position + self.normal * offset + view_shift * view_fraction
+        self.goal_rotation = self.rotation
+        self.motion.move(self.goal, site_name="index_tip", rotation=self.rotation)
+
+    def motion_ready(self, viewing=False):
+        """Evaluate measured tool pose and arm settling, not elapsed time alone."""
+        m, cfg = self.motion, self.cfg
+        current = m.data.xmat[m.model.body("right_base_link").id].reshape(3, 3)
+        dofs = m.model.jnt_dofadr[m.jids[m.arm]]
+        self.motion_error = {
+            "position_m": float(np.linalg.norm(m.data.site("index_tip").xpos - self.goal)),
+            "orientation_deg": float(np.rad2deg(Rotation.from_matrix(self.goal_rotation @ current.T).magnitude())),
+            "joint_rad": float(np.max(np.abs(m.data.qpos[m.qadr[m.arm]] - m.target[m.arm]))),
+            "speed_rad_s": float(np.max(np.abs(m.data.qvel[dofs]))),
+        }
+        e = self.motion_error
+        return (e["position_m"] <= cfg.position_tolerance
+                and e["orientation_deg"] <= (cfg.view_orientation_tolerance_deg if viewing else cfg.orientation_tolerance_deg)
+                and e["joint_rad"] <= np.deg2rad(cfg.joint_tolerance_deg)
+                and e["speed_rad_s"] <= np.deg2rad(cfg.speed_tolerance_deg_s))
 
     def camera_request(self, state):
         elapsed = state.time - self.start
         due = state.time - self.last_observation_attempt >= self.cfg.observation_interval
         if self.stage == "OBSERVE_SWITCH" and elapsed > self.cfg.observe_delay and due:
             return "switch", True
-        if self.stage == "ALIGN_SWITCH" and elapsed > self.cfg.align_seconds:
+        if self.stage == "ALIGN_SWITCH" and elapsed > self.cfg.align_seconds and due:
             return "switch", True
         if self.stage == "VERIFY_SWITCH" and elapsed > self.cfg.verify_delay and due:
             return "switch", True
@@ -115,21 +140,28 @@ class SwitchTask:
                 if self.state.time - self.last_observation_attempt < cfg.observation_interval:
                     return
                 self.last_observation_attempt = self.state.time
-                if self.localize():
-                    self.move_offset(cfg.approach_distance)
+                if self.motion_ready(viewing=True) and self.localize():
+                    self.move_offset(cfg.view_distance, 1.0)
                     self.transition("ALIGN_SWITCH")
                 elif elapsed > cfg.observe_timeout:
-                    self.fail("Wrist RGB-D cannot identify a complete blue switch frame")
+                    self.fail(f"Observation posture/visibility timeout: {self.motion_error}; wrist cannot identify a complete frame")
             elif self.stage == "ALIGN_SWITCH" and elapsed > cfg.align_seconds:
-                # Re-estimate at close range before committing to contact.
-                if not self.localize():
-                    self.fail("Switch lost from wrist view before pressing")
-                else:
+                if state.time - self.last_observation_attempt < cfg.observation_interval:
+                    return
+                self.last_observation_attempt = state.time
+                # Observe beside the press area so the extended finger does
+                # not mask the frame. Only then approach the frozen visual pose.
+                if self.motion_ready(viewing=True) and self.localize():
                     self.move_offset(cfg.approach_distance)
                     self.transition("APPROACH_SWITCH")
+                elif elapsed > cfg.align_timeout:
+                    self.fail(f"Alignment posture/visibility timeout: {self.motion_error}")
             elif self.stage == "APPROACH_SWITCH" and elapsed > cfg.approach_seconds:
-                self.transition("PRESS")
-                self.last_waypoint = -1.0
+                if self.motion_ready():
+                    self.transition("PRESS")
+                    self.last_waypoint = -1.0
+                elif elapsed > cfg.approach_timeout:
+                    self.fail(f"Approach did not settle: {self.motion_error}")
             elif self.stage == "PRESS" and self.index_contact and state.switch_on == self.on:
                 self.retract_from = self.last_offset
                 self.transition("RETRACT")
@@ -149,9 +181,11 @@ class SwitchTask:
                     distance = self.retract_from + (cfg.retract_distance - self.retract_from) * min(
                         elapsed / cfg.retract_seconds, 1.0
                     )
-                    self.move_offset(distance)
+                    self.move_offset(distance, min(elapsed / cfg.retract_seconds, 1.0))
+                if elapsed > cfg.retract_seconds and self.motion_ready(viewing=True):
+                    self.transition("VERIFY_SWITCH")
             elif self.stage == "RETRACT" and elapsed > cfg.retract_timeout:
-                self.transition("VERIFY_SWITCH")
+                self.fail(f"Retraction did not settle: {self.motion_error}")
             elif self.stage == "VERIFY_SWITCH" and elapsed > cfg.verify_delay:
                 if self.state.time - self.last_observation_attempt < cfg.observation_interval:
                     return
@@ -178,6 +212,8 @@ class SwitchTask:
             "switch_angle": state.switch_angle,
             "visual_verified": self.visual_verified,
             "index_contact": self.index_contact,
+            "motion_error": self.motion_error,
+            "detected_switch_center": None if self.detected_center is None else self.detected_center.tolist(),
         }
 
 
