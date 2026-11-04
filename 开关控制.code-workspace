@@ -1,0 +1,80 @@
+{
+  "folders": [
+    {
+      "name": "新版 H1-2 开关控制",
+      "path": "."
+    }
+  ],
+  "settings": {
+    "python.defaultInterpreterPath": "${workspaceFolder}/.venv/bin/python"
+  },
+  "launch": {
+    "version": "0.2.0",
+    "configurations": [
+      {
+        "name": "开启墙面开关",
+        "type": "debugpy",
+        "request": "launch",
+        "module": "experiments.newton_switch",
+        "python": "${workspaceFolder}/.venv/bin/python",
+        "cwd": "${workspaceFolder}",
+        "console": "integratedTerminal",
+        "args": [
+          "task.desired_on=true"
+        ],
+        "linux": {
+          "env": {
+            "PYGLFW_LIBRARY_VARIANT": "x11"
+          }
+        }
+      },
+      {
+        "name": "关闭墙面开关",
+        "type": "debugpy",
+        "request": "launch",
+        "module": "experiments.newton_switch",
+        "python": "${workspaceFolder}/.venv/bin/python",
+        "cwd": "${workspaceFolder}",
+        "console": "integratedTerminal",
+        "args": [
+          "task.desired_on=false"
+        ],
+        "linux": {
+          "env": {
+            "PYGLFW_LIBRARY_VARIANT": "x11"
+          }
+        }
+      },
+      {
+        "name": "开关任务自动验收",
+        "type": "debugpy",
+        "request": "launch",
+        "module": "experiments.verify_switch",
+        "python": "${workspaceFolder}/.venv/bin/python",
+        "cwd": "${workspaceFolder}",
+        "console": "integratedTerminal",
+        "args": [],
+        "linux": {
+          "env": {
+            "PYGLFW_LIBRARY_VARIANT": "x11"
+          }
+        }
+      },
+      {
+        "name": "官方模型验收",
+        "type": "debugpy",
+        "request": "launch",
+        "module": "experiments.verify_model",
+        "python": "${workspaceFolder}/.venv/bin/python",
+        "cwd": "${workspaceFolder}",
+        "console": "integratedTerminal",
+        "args": [],
+        "linux": {
+          "env": {
+            "PYGLFW_LIBRARY_VARIANT": "x11"
+          }
+        }
+      }
+    ]
+  }
+}

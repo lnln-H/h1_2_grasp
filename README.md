@@ -6,6 +6,16 @@ Unitree H1-2 + Inspire FTP Hand 的模型、调姿工具与抓取/开关实验�
 
 给学生的架构教程：[机器人仿真项目的架构与设计原则](docs/simulation_architecture.md)，解释各模块如何协作、为什么这样分层，以及如何继续开发任务和仿真。
 
+## 三个开发板块
+
+按“**环境、仿真、控制器**”阅读和维护代码，具体路径见 [三个板块索引](docs/three_blocks.md)。保留当前共享包、Hydra 配置和 Gym 接口，开关策略继续在 `experiments/newton_switch.py` 中开发。
+
+## 开关任务开发（2026-11-04）
+
+已按最新共享架构适配开关任务，开发入口为 `experiments/newton_switch.py`。阅读 [开关开发约定](docs/switch_framework_plan.md) 和 [本次验收记录](docs/switch_validation.md)。安装依赖后可直接打开 `开关控制.code-workspace`，在 VS Code 选择“开启墙面开关”或“关闭墙面开关”后按 F5。
+
+开关入口自动启动任务；肩肘使用 35、腕部 14 的 PD 刚度与重力前馈。`experiments.verify_switch` 验证开启、关闭、偏移面板及目标不可见时禁止按压。Linux Wayland 图形运行需在进程启动前设置 `PYGLFW_LIBRARY_VARIANT=x11`（VS Code 配置已设置）。
+
 ## 安装与运行
 
 ```bash
