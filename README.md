@@ -29,13 +29,29 @@ uv run h1-workbench task=switch task.desired_on=false run.headless=true run.rend
 # Newton ViewerGL 窗口（macOS、Linux、Windows 均使用普通 Python）
 uv run python -m experiments.newton_grasp
 uv run python -m experiments.newton_switch
-# 用标定腕部 RGB-D 定位物块（默认用仿真物块位姿）
+# 用标定腕部 RGB-D 估计物块 XYZ + yaw（默认仍用仿真物块位姿）
 uv run python -m experiments.newton_grasp task.initialize_at_target_source=vision run.render_sensors=true
 # 验证仿真中的手眼外参
 uv run python -m experiments.calibrate_hand_eye run.headless=true
 # 启动时显示实际接触
 uv run python -m experiments.newton_grasp run.show_contacts=true
 ```
+
+右臂笛卡尔目标支持两种 IK 执行方式。默认先完整求解一次并缓存目标关节构型，之后只做
+关节空间插补：
+
+```bash
+uv run python -m experiments.newton_grasp controller.ik.method=solve_then_interpolate
+```
+
+也可以切换为每个控制周期都从最新实测状态重新计算一个雅可比转置增量：
+
+```bash
+uv run python -m experiments.newton_grasp controller.ik.method=incremental
+```
+
+两种方式共享关节限位、肘部间隙和单步限幅配置。`solve_then_interpolate` 只在笛卡尔目标
+发生变化时重新求解；重复发布完全相同的目标会继续使用缓存解。
 
 如果使用已有 Conda 环境，必须用将要运行程序的同一个 Python 安装项目；不同
 虚拟环境的包互不共享。推荐 editable 安装，这样修改 `src/` 后立即生效：
@@ -240,27 +256,34 @@ uv run python scripts/hand_grasp_editor.py headless=true grasp_test=true pose=/t
 ## 当前验证结果
 
 默认整机抓取读取右手编辑器保存的相对抓姿和仿真物块位姿；没有兼容的编辑器姿态时会提示先保存抓姿。
-物块在机器人右侧的矩形区域内
-均匀随机初始化，`task.object_xy_region` 用 `shape: rectangle`、`center` 和 `half_extents`
-描述该区域，默认 `center: [0.115, -0.29]`、`half_extents: [0.10, 0.09]`，即
+物块在机器人右侧区域内均匀随机初始化。`task.object_xy_region` 默认使用椭圆
+`center: [0.115, -0.29]`、
+`radii: [0.10, 0.09]`，以排除右臂难以稳定到达的矩形角点，即
 x 落在 0.015–0.215 m、y 落在 -0.38–-0.20 m。桌面本身为 x [-0.05, 0.95]、y 半宽 0.4 m，
-右肩在 y = -0.148，因此整个区域都在桌面内且在机器人右侧。仍支持 `shape: ellipse`
-配 `radii` 的旧写法。物块朝向按 `task.randomize_object_yaw=true` 在
+右肩在 y = -0.148，因此整个区域都在桌面内且在机器人右侧。仍支持 `shape: rectangle`
+配 `half_extents`。物块朝向按 `task.randomize_object_yaw=true` 在
 `task.object_yaw_range`（默认 `[-π, π]`）内均匀采样，只改变绕竖直轴的 yaw，物块保持直立。
+随机仿真在正式重置前会检查四个抓姿候选；没有任何候选同时满足手腕转角、IK、肘部和拇指
+路径要求时重新采样位置与 yaw，最多尝试 `task.object_sample_max_attempts` 次。
 
-物块绕竖直轴有 180° 对称，保存的手姿两端都能抓。物块朝向换算出两个候选手部朝向，
-程序选与机器人初始抓姿（`task.initial_rotation`）更接近的那个。两个候选的完整朝向相差
+物块绕竖直轴有 180° 对称，保存的手姿两端都能抓。默认同时读取普通抓姿与立腕抓姿，
+把各姿态的两个对称方向都换算成候选；程序先筛选 IK 可达且接近路径中拇指不会提前穿入
+物块的方向，再以相对机器人实际初始腕姿（`task.initial_rotation=null` 时从
+`controller.initial_arm` 前向计算）的旋转差、腕部移动距离和 IK 误差评分。拇指处于世界
+`-Y` 侧仅记录为诊断信息，不是硬性选择条件。
+两个对称方向的完整朝向相差
 约 70–105°，用完整旋转矩阵比较区分明确；`task.symmetry_angle_deg`（默认 180°）只是
 给出候选的生成角度，另一个为它加 180°，不决定最终选哪个。
 
-也可以在编辑器保存兼容当前物块的右手抓姿，或通过 `task.grasp_pose` 指定文件。
+候选文件由 `task.grasp_poses` 记录；也可以在编辑器保存兼容当前物块的右手抓姿，或通过
+`task.grasp_pose` 强制指定单个文件。
 通过 `run.seed=1` 可复现，`task.randomize_object=false` 可使用 XML 固定位置。
 手指闭合及末端升降采用线性插值；闭合后通过接触与持续抬升判断成功。图形模式默认
 在最后一次试验结束或超时后继续保留窗口，直到关闭；可设置 `run.keep_window_open=false`。
 已完成的试验会按顺序自动重置进入下一次，窗口不会停在某个完成的试验上。
 保存抓姿的抓取路径使用仿真真值，不代表视觉定位抓取；开关任务仍需独立验证。
-接近时手指伸开，拇指 yaw 保持保存的张开角度；到位后屈曲关节向保存的闭合目标运动。
-保持阶段拇指 yaw 保持不变，在抬升不足或接触减弱时逐步增加屈曲预紧。
+接近时四指伸开，拇指 yaw 使用候选配置的角度；下降前会采样检查拇指路径。闭合与保持
+阶段继续固定该 yaw，只让屈曲关节运动，在抬升不足或接触减弱时逐步增加屈曲预紧。
 合并后使用当前编辑器姿态、随机种子 2 的一次无窗口试验成功抬升约 8.5 cm；
 这只是单次结果，其他物块位置和朝向仍需验证。
 

@@ -9,7 +9,7 @@
 | `config.yaml` | 整机公共入口、组合默认组、运行时长/界面/输出 |
 | `switch.yaml` | 选择 switch 的实验入口 |
 | `simulation/mujoco.yaml` | Newton 原生 MuJoCo CPU 后端、物理/控制/渲染频率、碰撞参数、CPU 接触标记尺寸、机器人 XML 路径、浮动基座和重力 |
-| `controller/pd.yaml` | PD、关节限速、初始左臂姿态、手型、IK 和末端朝向 |
+| `controller/pd.yaml` | PD、关节限速、双臂初始姿态、手型、IK 和末端朝向 |
 | `viewer/default.yaml` | 整机 ViewerGL 开关、尺寸、视角、刷新率、相机/接触显示和按键 |
 | `task/grasp.yaml` | 观察、接近、闭指、试抬、抬升、保持及成功判据 |
 | `task/switch.yaml` | ON/OFF 目标、按压路径、阶段时长和视觉确认 |
@@ -27,6 +27,17 @@ Hydra。场景生成器只装配 XML、挂载相机和应用配置，不在 Pyth
 关节目标，PD 力矩每个 2 ms 物理子步重新计算。整机的身体、手臂、手腕和手部 PD 增益从 `controller/pd.yaml` 读取，
 每次环境步进固定使用这些增益；动作只包含身体和手部关节目标位置。编辑器和整机直接
 共用 `controller.hand.kp/kd`；不能用逐关节增益覆盖成不同的手部值。修改频率时，物理频率必须是控制频率的整数倍。
+
+`controller.initial_arm` 定义 grasp 和 switch 共用的双臂重置姿态。当前姿态左右镜像：
+双掌位于胸前约 35 cm、横向 `±0.16 m`、高度约 `1.175 m`，掌面朝下；肘与掌处于同一高度。
+任务规划从这个姿态开始，但后续仍可按各自状态机移动右臂。
+
+右臂 IK 用手肘相对“肩—手连线”的有符号横向偏移直接判断姿态：正值为向机器人右侧
+外展，负值为向内收。`controller.ik.elbow_outward_target` 是零空间优化的期望外展量，
+`controller.ik.elbow_outward_weight` 控制增量 IK 的损失权重，
+`controller.ik.solve_elbow_outward_weight` 控制一次性求解的损失权重；
+`controller.ik.min_elbow_outward_offset` 是硬下限，会检查终点和整段关节插值路径。
+默认期望为 0.10 m、硬下限为 0.02 m。
 
 `simulation.robot.floating_base=false` 为默认值，在生成场景中移除骨盆 freejoint；
 设为 `true` 可启用浮动基座。不修改官方源模型，也不影响物块的自由关节。
@@ -57,12 +68,16 @@ uv run python scripts/hand_grasp_editor.py hand=left show_contacts=true
 
 | 键 | 含义 |
 | --- | --- |
-| `task.object_xy_region.shape` | `rectangle`（默认）或 `ellipse` |
+| `task.object_xy_region.shape` | `ellipse`（默认，去除机械臂难以稳定到达的矩形角点）或 `rectangle` |
 | `task.object_xy_region.center` | 平面区域中心，默认 `[0.115, -0.29]` |
 | `task.object_xy_region.half_extents` | 矩形的 x/y 半宽，默认 `[0.10, 0.09]` |
 | `task.object_xy_region.radii` | `ellipse` 时的 x/y 半径，按面积均匀采样 |
 | `task.randomize_object_yaw` | 是否采样物块朝向，默认 `true` |
 | `task.object_yaw_range` | 竖直轴 yaw 采样范围（弧度），默认 `[-π, π]` |
+| `task.object_sample_max_attempts` | 随机位置/yaw 没有通过手腕转角、IK、肘部和拇指路径预检时的最大重采样次数，默认 `50` |
+| `task.grasp_poses` | 自动候选列表；每项可设 `path`、评分偏置和接近拇指 yaw，显式 `task.grasp_pose` 时忽略 |
+| `task.pose_selection_position_weight` | 抓姿评分中腕部移动距离的权重（rad/m）；默认 `0.0`，仅记录距离、不参与选择 |
+| `task.pose_selection_min_thumb_object_clearance` | 候选路径进入最终接触区前，张开拇指与物块的最小间距 |
 | `task.symmetry_angle_deg` | 基准抓姿对称角，默认 `180` |
 | `task.transit_tolerance` | `SAFE_LIFT` 传输点的位置容差，默认 `0.06` m |
 | `task.transit_orientation_tolerance_deg` | 传输点朝向容差，默认 `75`° |
@@ -88,9 +103,10 @@ FOV 视锥线框：四个角边长 0.12 m，绿色为右手相机、橙色为左
 光轴的短线。视锥只由查看器生成，不属于物理模型，不影响碰撞与动力学。
 
 `task.initialize_at_target_source` 选择抓取几何的目标定位来源：`sim`（默认，读仿真物块位姿）
-或 `vision`（用上述标定链路从 RGB-D 反投影定位，仅替换目标位置，抓取控制逻辑与参数不变）。
-`vision` 只按固定 yaw 与记录的可视面重建中心，未覆盖 `randomize_object_yaw` 的整圈采样，
-在物块旋转较多或超出采样区时可能定位失败或偏置。
+或 `vision`（腕部相机先到俯视观察位，用 RGB-D 顶面轮廓同时估计 XYZ 与 yaw，再返回
+与 `sim` 相同的初始关节姿态执行原抓取序列）。视觉规划不会读取仿真物块的位置或四元数；
+仿真真值仅保留用于随机生成场景和最终成功率评估。`last_run.json` 中的
+`localization_source` 与 `planning_object_position/quaternion` 会明确记录实际规划输入。
 
 `run.show_contacts=true` 为整机 ViewerGL 启动时启用接触，手部工具使用
 `show_contacts=true`；也可在界面中切换。`simulation.contact_visualization` 的点半径、

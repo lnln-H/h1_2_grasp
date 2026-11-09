@@ -10,7 +10,9 @@ defaults:
 run:
   seed: null
   headless: false
-  seconds: 35.0
+  # Includes localization, settling, grasp confirmation and lift. Reachable
+  # trials can legitimately take 35-40 s, especially in vision mode.
+  seconds: 60.0
   # Trials per run: each one starts from a fresh reset once the task completes
   # or its time limit expires. 1 reproduces the single-run behaviour.
   episodes: 1

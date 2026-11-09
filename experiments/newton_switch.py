@@ -210,13 +210,22 @@ class SwitchTask:
                 if self.motion_ready() and self.pointing_ready():
                     self.transition("PRESS")
                     self.last_waypoint = -1.0
+                    if self.motion.ik_method == "solve_then_interpolate":
+                        self.last_offset = cfg.approach_distance - cfg.press_travel
+                        self.move_offset(self.last_offset)
                 elif elapsed > cfg.approach_timeout:
                     self.fail(f"Approach did not settle: {self.motion_error}")
             elif self.stage == "PRESS" and self.index_contact and state.switch_on == self.on:
                 self.retract_from = self.last_offset
                 self.transition("RETRACT")
                 self.last_waypoint = -1.0
-            elif self.stage == "PRESS" and elapsed <= cfg.press_timeout:
+                if self.motion.ik_method == "solve_then_interpolate":
+                    self.move_offset(cfg.retract_distance)
+            elif (
+                self.stage == "PRESS"
+                and elapsed <= cfg.press_timeout
+                and self.motion.ik_method == "incremental"
+            ):
                 if elapsed - self.last_waypoint > cfg.waypoint_interval:
                     self.last_waypoint = elapsed
                     self.last_offset = cfg.approach_distance - cfg.press_travel * min(elapsed / cfg.press_seconds, 1.0)
@@ -225,7 +234,13 @@ class SwitchTask:
                 self.retract_from = self.last_offset
                 self.transition("RETRACT")
                 self.last_waypoint = -1.0
-            elif self.stage == "RETRACT" and elapsed <= cfg.retract_timeout:
+                if self.motion.ik_method == "solve_then_interpolate":
+                    self.move_offset(cfg.retract_distance)
+            elif (
+                self.stage == "RETRACT"
+                and elapsed <= cfg.retract_timeout
+                and self.motion.ik_method == "incremental"
+            ):
                 if elapsed - self.last_waypoint > cfg.waypoint_interval:
                     self.last_waypoint = elapsed
                     distance = self.retract_from + (cfg.retract_distance - self.retract_from) * min(
@@ -254,7 +269,12 @@ class SwitchTask:
     def act(self, state):
         """Read one observation and return joint position targets."""
         self.tick(state)
-        return self.motion.action()
+        try:
+            return self.motion.action()
+        except RuntimeError as error:
+            self.fail(str(error))
+            self.motion.hold_current()
+            return self.motion.action()
 
     def result_details(self, state):
         """Report switch-specific metrics without coupling the runner to this task."""

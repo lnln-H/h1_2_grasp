@@ -1,0 +1,310 @@
+{
+  "version": 3,
+  "model": "unitree_h1_2_inspire_ftp",
+  "side": "right",
+  "units": "m,rad",
+  "quaternion_order": "wxyz",
+  "hand_frame": "right_base_link",
+  "hand_world": {
+    "position": [
+      0.07370818200497899,
+      -0.0027777724654935053,
+      0.20340801942822734
+    ],
+    "quaternion": [
+      0.2585692192162758,
+      -0.6935883232460732,
+      0.6304222170866038,
+      -0.2337627535220211
+    ]
+  },
+  "hand_in_block": {
+    "position": [
+      -0.05629181799502102,
+      -0.0027777724654935053,
+      0.16840801942822733
+    ],
+    "quaternion": [
+      0.2585692192162758,
+      -0.6935883232460732,
+      0.6304222170866038,
+      -0.2337627535220211
+    ]
+  },
+  "wrist_in_object": {
+    "position_m": [
+      0.012180570937846136,
+      0.00435809561688252,
+      0.06983774743705749
+    ],
+    "quaternion_wxyz": [
+      0.2804792457138349,
+      -0.6110694078887627,
+      -0.6732775203379521,
+      0.30760843953613154
+    ]
+  },
+  "finger_targets": {
+    "open": {
+      "right_thumb_1_joint": 1.1641,
+      "right_thumb_2_joint": 0.11344640137963143,
+      "right_index_1_joint": 0.45553094142842276,
+      "right_middle_1_joint": 0.4764748724786465,
+      "right_ring_1_joint": 0.47298423394836603,
+      "right_little_1_joint": 0.4799655442984406
+    },
+    "closed": {
+      "right_thumb_1_joint": 1.1641,
+      "right_thumb_2_joint": 0.21344640137963145,
+      "right_index_1_joint": 0.5555309414284227,
+      "right_middle_1_joint": 0.5764748724786465,
+      "right_ring_1_joint": 0.5729842339483661,
+      "right_little_1_joint": 0.5799655442984406
+    }
+  },
+  "block_world": {
+    "position": [
+      0.13,
+      0.0,
+      0.035
+    ],
+    "quaternion": [
+      1.0,
+      0.0,
+      0.0,
+      0.0
+    ]
+  },
+  "block_size_m": [
+    0.075,
+    0.16,
+    0.07
+  ],
+  "joints": {
+    "right_thumb_1_joint": 1.1641,
+    "right_thumb_2_joint": 0.11344640137963143,
+    "right_index_1_joint": 0.45553094142842276,
+    "right_middle_1_joint": 0.4764748724786465,
+    "right_ring_1_joint": 0.47298423394836603,
+    "right_little_1_joint": 0.4799655442984406
+  },
+  "all_joints": {
+    "right_thumb_1_joint": 1.1641,
+    "right_thumb_2_joint": 0.11344640137963143,
+    "right_thumb_3_joint": 0.09102939246701626,
+    "right_thumb_4_joint": 0.08635958463345833,
+    "right_index_1_joint": 0.45553094142842276,
+    "right_index_2_joint": 0.4939321997908388,
+    "right_middle_1_joint": 0.4764748724786465,
+    "right_middle_2_joint": 0.5166417042285965,
+    "right_ring_1_joint": 0.47298423394836603,
+    "right_ring_2_joint": 0.5128568048702133,
+    "right_little_1_joint": 0.4799655442984406,
+    "right_little_2_joint": 0.5204266396827992
+  },
+  "joint_targets": {
+    "right_thumb_1_joint": 1.1641,
+    "right_thumb_2_joint": 0.11344640137963143,
+    "right_index_1_joint": 0.45553094142842276,
+    "right_middle_1_joint": 0.4764748724786465,
+    "right_ring_1_joint": 0.47298423394836603,
+    "right_little_1_joint": 0.4799655442984406
+  },
+  "contacts": [
+    {
+      "body": "right_thumb_3",
+      "distance_m": -0.003635747201448036
+    },
+    {
+      "body": "right_thumb_force_sensor_2",
+      "distance_m": -0.002820782758742521
+    },
+    {
+      "body": "right_thumb_force_sensor_2",
+      "distance_m": -0.0026579991000559716
+    },
+    {
+      "body": "right_index_1",
+      "distance_m": -0.005776667796550079
+    },
+    {
+      "body": "right_index_1",
+      "distance_m": -0.005777766423664621
+    },
+    {
+      "body": "right_index_2",
+      "distance_m": -0.013530512319501337
+    },
+    {
+      "body": "right_index_2",
+      "distance_m": -0.013528819755859539
+    },
+    {
+      "body": "right_index_2",
+      "distance_m": -0.01360453333873074
+    },
+    {
+      "body": "right_index_force_sensor_2",
+      "distance_m": -0.012090647427781681
+    },
+    {
+      "body": "right_index_force_sensor_2",
+      "distance_m": -0.01205876473104528
+    },
+    {
+      "body": "right_index_force_sensor_3",
+      "distance_m": -0.006369328230031501
+    },
+    {
+      "body": "right_index_force_sensor_3",
+      "distance_m": -0.006200534011014543
+    },
+    {
+      "body": "right_index_force_sensor_1",
+      "distance_m": -0.005805913799344531
+    },
+    {
+      "body": "right_index_force_sensor_1",
+      "distance_m": -0.0058046544777227704
+    },
+    {
+      "body": "right_middle_1",
+      "distance_m": -0.004014698031846824
+    },
+    {
+      "body": "right_middle_1",
+      "distance_m": -0.00401494777658963
+    },
+    {
+      "body": "right_middle_2",
+      "distance_m": -0.01556753093129934
+    },
+    {
+      "body": "right_middle_2",
+      "distance_m": -0.015566293662328784
+    },
+    {
+      "body": "right_middle_2",
+      "distance_m": -0.015566748113508694
+    },
+    {
+      "body": "right_middle_force_sensor_2",
+      "distance_m": -0.013894103749746062
+    },
+    {
+      "body": "right_middle_force_sensor_2",
+      "distance_m": -0.013874965726405092
+    },
+    {
+      "body": "right_middle_force_sensor_3",
+      "distance_m": -0.0036909715081862
+    },
+    {
+      "body": "right_middle_force_sensor_3",
+      "distance_m": -0.003680503272999745
+    },
+    {
+      "body": "right_middle_force_sensor_1",
+      "distance_m": -0.003762128741823273
+    },
+    {
+      "body": "right_middle_force_sensor_1",
+      "distance_m": -0.003758729628068086
+    },
+    {
+      "body": "right_ring_1",
+      "distance_m": -0.002182686164676038
+    },
+    {
+      "body": "right_ring_1",
+      "distance_m": -0.002179186543108474
+    },
+    {
+      "body": "right_ring_2",
+      "distance_m": -0.011142996382374981
+    },
+    {
+      "body": "right_ring_2",
+      "distance_m": -0.011145037927208279
+    },
+    {
+      "body": "right_ring_2",
+      "distance_m": -0.011143304610870458
+    },
+    {
+      "body": "right_ring_force_sensor_2",
+      "distance_m": -0.009548996713037827
+    },
+    {
+      "body": "right_ring_force_sensor_2",
+      "distance_m": -0.009427166694513794
+    },
+    {
+      "body": "right_ring_force_sensor_3",
+      "distance_m": -0.007102878213964384
+    },
+    {
+      "body": "right_ring_force_sensor_3",
+      "distance_m": -0.006875456544072728
+    },
+    {
+      "body": "right_ring_force_sensor_1",
+      "distance_m": -0.0018596106138828172
+    },
+    {
+      "body": "right_ring_force_sensor_1",
+      "distance_m": -0.0018560211099577506
+    },
+    {
+      "body": "right_little_1",
+      "distance_m": -0.0012996665862295776
+    },
+    {
+      "body": "right_little_1",
+      "distance_m": -0.0013002909544792317
+    },
+    {
+      "body": "right_little_2",
+      "distance_m": -0.007300773055539694
+    },
+    {
+      "body": "right_little_2",
+      "distance_m": -0.007306984057496357
+    },
+    {
+      "body": "right_little_2",
+      "distance_m": -0.007296457882125823
+    },
+    {
+      "body": "right_little_force_sensor_2",
+      "distance_m": -0.00587567544691564
+    },
+    {
+      "body": "right_little_force_sensor_2",
+      "distance_m": -0.005658412370171173
+    },
+    {
+      "body": "right_little_force_sensor_3",
+      "distance_m": -0.00691135549244315
+    },
+    {
+      "body": "right_little_force_sensor_3",
+      "distance_m": -0.006907964358940033
+    },
+    {
+      "body": "right_little_force_sensor_1",
+      "distance_m": -0.0014785385499101035
+    },
+    {
+      "body": "right_little_force_sensor_1",
+      "distance_m": -0.0014785240201941846
+    }
+  ],
+  "grasp_test": null,
+  "whole_body_validation": {
+    "seed": 2,
+    "success": true,
+    "lift_height_m": 0.08934636358368186,
+    "selected_symmetry_deg": 180.0
+  }
+}

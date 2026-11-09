@@ -1,0 +1,90 @@
+hand: {kp: 10.0, kd: 0.2, speed: 0.40, effort_limit: 15.0}
+wrist: {kp: 14.0, kd: 1.0}
+arm: {kp: 35.0, kd: 2.5}
+body: {kp: 55.0, kd: 4.0}
+joint_speed: 0.45
+joint_gains:
+  right_shoulder_pitch_joint: {kp: 100.0, kd: 12.0}
+  right_shoulder_roll_joint: {kp: 90.0, kd: 10.0}
+  right_shoulder_yaw_joint: {kp: 80.0, kd: 9.0}
+  right_elbow_joint: {kp: 90.0, kd: 10.0}
+  right_wrist_roll_joint: {kp: 30.0, kd: 5.0}
+  right_wrist_pitch_joint: {kp: 30.0, kd: 5.0}
+  right_wrist_yaw_joint: {kp: 25.0, kd: 4.0}
+  left_shoulder_pitch_joint: {kp: 40.0, kd: 8.0}
+  left_shoulder_roll_joint: {kp: 40.0, kd: 8.0}
+  left_shoulder_yaw_joint: {kp: 40.0, kd: 8.0}
+  left_elbow_joint: {kp: 40.0, kd: 8.0}
+  left_wrist_roll_joint: {kp: 40.0, kd: 8.0}
+  left_wrist_pitch_joint: {kp: 40.0, kd: 8.0}
+  left_wrist_yaw_joint: {kp: 40.0, kd: 8.0}
+gravity_compensation:
+  enabled: true
+  joints:
+    - left_shoulder_pitch_joint
+    - left_shoulder_roll_joint
+    - left_shoulder_yaw_joint
+    - left_elbow_joint
+    - left_wrist_roll_joint
+    - left_wrist_pitch_joint
+    - left_wrist_yaw_joint
+    - right_shoulder_pitch_joint
+    - right_shoulder_roll_joint
+    - right_shoulder_yaw_joint
+    - right_elbow_joint
+    - right_wrist_roll_joint
+    - right_wrist_pitch_joint
+    - right_wrist_yaw_joint
+initial_left_arm:
+  left_shoulder_pitch_joint: 1.0
+  left_shoulder_roll_joint: 0.2
+  left_elbow_joint: 0.0
+hand_profile:
+  thumb_yaw_open: 0.253
+  thumb_yaw_closed: 0.8382
+  thumb_flexion: 0.2052
+  finger_flexion: 1.0354
+ik:
+  # solve_then_interpolate: solve once per Cartesian goal, then interpolate in joint space.
+  # incremental: recompute one observed-state Jacobian-transpose step every control cycle.
+  method: incremental
+  joint_margin: 0.005
+  orientation_weight: 0.10
+  transpose_gain: 30.0  # bound on adaptive Jacobian-transpose step size
+  max_step: 0.08  # maximum per-joint target increment per control step, rad
+  singular_tolerance: 1.0e-5
+  solve_max_iterations: 300
+  # Objective scales, not pass/fail thresholds. Task stages use the same
+  # acceptance thresholds for both IK methods. Test lift is only 30 mm, so
+  # position receives a substantially tighter optimization scale.
+  solve_position_scale: 0.005  # m
+  solve_orientation_scale: 0.5235987756  # rad (30 deg)
+  solve_stall_tolerance: 1.0e-8  # rad, maximum joint change
+  solve_optimizer_iterations: 300
+  solve_optimizer_tolerance: 1.0e-9
+  solve_regularization: 1.0e-6
+  # One-shot redundancy preferences. The 5 mm value below remains the hard
+  # safety floor; these costs prefer a visibly open elbow when the hand pose
+  # leaves redundant freedom.
+  solve_elbow_clearance_weight: 2.0
+  solve_shoulder_roll_weight: 2.0
+  solve_shoulder_roll_scale: 0.4  # rad used to normalize the one-sided roll cost
+  # Every sampled joint-interpolation point is subject to the hard elbow
+  # clearance constraint. Optional Cartesian-path shaping stays disabled by
+  # default because it can compete with endpoint accuracy.
+  solve_path_samples: 12
+  solve_path_position_weight: 0.0
+  solve_path_position_scale: 0.02  # m RMS deviation along the interpolated path
+  # Same precise waypoint gate used by the grasp task. These constraints keep
+  # path/posture preferences subordinate to the primary hand pose.
+  solve_endpoint_position_tolerance: 0.025  # m
+  solve_endpoint_orientation_tolerance: 0.5235987756  # rad (30 deg)
+  clearance_backtracks: 8
+  elbow_clearance: 0.03  # desired distance between elbow and torso collision geometry, m
+  min_elbow_clearance: 0.005  # minimum target elbow clearance per step, m
+  elbow_clearance_weight: 2.0  # null-space clearance gradient gain
+  shoulder_roll_target: -0.4  # right shoulder roll: negative opens the elbow outwards
+  shoulder_roll_weight: 0.3  # null-space gain for the shoulder opening preference
+grasp_rotation: [[0.0, -0.8253356149096782, 0.5646424733950353], [-1.0, 0.0, 0.0], [0.0, -0.5646424733950353, -0.8253356149096782]]
+wall_rotation: [[0.0, 0.0, 1.0], [-1.0, 0.0, 0.0], [0.0, -1.0, 0.0]]
+tool_to_hand_rotation: [[0.0, -1.0, 0.0], [0.0, 0.0, -1.0], [1.0, 0.0, 0.0]]

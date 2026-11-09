@@ -35,25 +35,67 @@ gravity_compensation:
     - right_wrist_roll_joint
     - right_wrist_pitch_joint
     - right_wrist_yaw_joint
-initial_left_arm:
-  left_shoulder_pitch_joint: 1.0
-  left_shoulder_roll_joint: 0.2
-  left_elbow_joint: 0.0
+initial_arm:
+  left_shoulder_pitch_joint: -0.075997
+  left_shoulder_roll_joint: 0.544877
+  left_shoulder_yaw_joint: -0.417355
+  left_elbow_joint: -0.360695
+  left_wrist_roll_joint: 1.018043
+  left_wrist_pitch_joint: -0.102914
+  left_wrist_yaw_joint: -0.169012
+  right_shoulder_pitch_joint: -0.075997
+  right_shoulder_roll_joint: -0.544877
+  right_shoulder_yaw_joint: 0.417355
+  right_elbow_joint: -0.360695
+  right_wrist_roll_joint: -1.018043
+  right_wrist_pitch_joint: -0.102914
+  right_wrist_yaw_joint: 0.169012
 hand_profile:
   thumb_yaw_open: 0.253
   thumb_yaw_closed: 0.8382
   thumb_flexion: 0.2052
   finger_flexion: 1.0354
 ik:
+  # solve_then_interpolate: solve once per Cartesian goal, then interpolate in joint space.
+  # incremental: recompute one observed-state Jacobian-transpose step every control cycle.
+  method: solve_then_interpolate
   joint_margin: 0.005
   orientation_weight: 0.10
   transpose_gain: 30.0  # bound on adaptive Jacobian-transpose step size
   max_step: 0.08  # maximum per-joint target increment per control step, rad
+  # Maximum per-joint increment while moving toward a one-shot IK solution.
+  # It must not exceed max_step.
+  interpolation_max_step: 0.008  # rad
   singular_tolerance: 1.0e-5
+  solve_max_iterations: 300
+  # Weight used by each bounded Jacobian-transpose step in one-shot solving.
+  solve_step_orientation_weight: 0.10
+  # Objective scales for the optimizer fallback, not pass/fail thresholds.
+  solve_position_scale: 0.005  # m
+  solve_orientation_scale: 0.5235987756  # rad (30 deg)
+  solve_stall_tolerance: 1.0e-8  # rad, maximum joint change
+  solve_optimizer_iterations: 300
+  solve_optimizer_tolerance: 1.0e-9
+  solve_regularization: 1.0e-6
+  # One-shot redundancy preferences. These remain soft costs; the limits below
+  # are enforced across the full interpolated joint path.
+  solve_elbow_clearance_weight: 2.0
+  solve_elbow_outward_weight: 6.0
+  solve_shoulder_roll_weight: 2.0
+  solve_shoulder_roll_scale: 0.4  # rad
+  solve_path_samples: 12
+  solve_path_position_weight: 0.0
+  solve_path_position_scale: 0.02  # m RMS deviation
+  solve_endpoint_position_tolerance: 0.025  # m
+  solve_endpoint_orientation_tolerance: 0.6981317008  # rad (40 deg)
   clearance_backtracks: 8
   elbow_clearance: 0.03  # desired distance between elbow and torso collision geometry, m
-  min_elbow_clearance: 0.005  # minimum target elbow clearance per step, m
+  min_elbow_clearance: 0.01  # minimum target elbow clearance per step, m
   elbow_clearance_weight: 2.0  # null-space clearance gradient gain
+  # Positive is outward (toward the robot's right) relative to the shoulder-hand line.
+  elbow_outward_target: 0.10  # m, soft posture preference
+  min_elbow_outward_offset: 0.02  # m, hard safety floor
+  elbow_outward_weight: 0.8  # null-space posture gain
   shoulder_roll_target: -0.4  # right shoulder roll: negative opens the elbow outwards
   shoulder_roll_weight: 0.3  # null-space gain for the shoulder opening preference
 grasp_rotation: [[0.0, -0.8253356149096782, 0.5646424733950353], [-1.0, 0.0, 0.0], [0.0, -0.5646424733950353, -0.8253356149096782]]

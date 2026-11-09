@@ -12,6 +12,9 @@ class CameraFrustumDisplay:
     """
 
     NAME = "camera_frustums"
+    # Four centre-to-corner rays, four image-plane edges, and one optical-axis
+    # tick are emitted for every camera by _segments().
+    SEGMENTS_PER_CAMERA = 9
 
     def __init__(self, config, model, data, names, depth=0.12):
         self.config = config
@@ -20,17 +23,13 @@ class CameraFrustumDisplay:
         self.depth = float(depth)
         self.viewer = None
         self.wp = None
-        self.starts = self.ends = self.colors = None
+        self.segment_count = self.SEGMENTS_PER_CAMERA * len(self.names)
 
     def attach(self, viewer):
         """Prepare the line buffers once the GL viewer exists."""
         import warp as wp
 
         self.viewer, self.wp = viewer, wp
-        count = 12 * len(self.names)
-        self.starts = wp.zeros(count, dtype=wp.vec3)
-        self.ends = wp.zeros(count, dtype=wp.vec3)
-        self.colors = wp.zeros(count, dtype=wp.vec3)
 
     def _corner_offsets(self, camera):
         """Return the four frustum corner offsets at `self.depth`, camera-local.
@@ -93,7 +92,30 @@ class CameraFrustumDisplay:
         if self.viewer is None:
             return
         rows = self._segments()
-        self.starts.assign(np.array([row[0] for row in rows], dtype=np.float32))
-        self.ends.assign(np.array([row[1] for row in rows], dtype=np.float32))
-        self.colors.assign(np.array([row[2] for row in rows], dtype=np.float32))
-        self.viewer.log_lines(self.NAME, self.starts, self.ends, self.colors, width=0.004)
+        if len(rows) != self.segment_count:
+            raise RuntimeError(
+                f"Camera frustum generated {len(rows)} line segments, "
+                f"but its buffers contain {self.segment_count}"
+            )
+        # Match Newton's official log_lines examples: build exact-size arrays
+        # on the Viewer's device for each submitted frame. Keeping persistent
+        # arrays on Warp's implicit default device made the rendering path
+        # depend on process/device initialization order and could crash in the
+        # native CUDA/OpenGL code instead of producing a Python device error.
+        device = self.viewer.device
+        starts = self.wp.array(
+            np.asarray([row[0] for row in rows], dtype=np.float32),
+            dtype=self.wp.vec3,
+            device=device,
+        )
+        ends = self.wp.array(
+            np.asarray([row[1] for row in rows], dtype=np.float32),
+            dtype=self.wp.vec3,
+            device=device,
+        )
+        colors = self.wp.array(
+            np.asarray([row[2] for row in rows], dtype=np.float32),
+            dtype=self.wp.vec3,
+            device=device,
+        )
+        self.viewer.log_lines(self.NAME, starts, ends, colors, width=0.004)

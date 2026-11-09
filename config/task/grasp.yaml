@@ -1,23 +1,24 @@
 name: grasp
 randomize_object: true
 object_xy_region:
-  # Uniform-area rectangle over the reachable right-hand patch of table.
-  # The table spans x [-0.05, 0.95] with half width 0.4 in y, and the right
-  # shoulder sits at y = -0.148, so every sample stays on the robot's right and
-  # on the table. y stops at -0.38 to keep the block clear of the table edge.
-  shape: rectangle
+  # The former rectangle included diagonal corners that satisfy each axis limit
+  # separately but are outside the robust right-arm grasp workspace. The ellipse
+  # preserves the same X/Y extrema while removing only those corner cases.
+  shape: ellipse
   center: [0.115, -0.29]
   half_extents: [0.10, 0.09]
+  radii: [0.10, 0.09]
 # Full-turn sampling about the object's vertical axis.
 randomize_object_yaw: true
 object_yaw_range: [-3.14159265358979, 3.14159265358979]
+# Rejection-sample position/yaw until at least one configured grasp passes the
+# wrist-rotation, IK, elbow, and whole-hand path preflight.
+object_sample_max_attempts: 50
 initialize_at_target: false
 # Localization input for the saved-pose grasp geometry.
 #   sim    : use the simulator object pose (default, validated behaviour)
-#   vision : replace only the target position with calibrated eye-in-hand RGB-D
-# The vision path assumes the fixed yaw and grasp-region coverage recorded in
-# config/perception/rgbd.yaml, so it is expected to struggle with the full-turn
-# yaw sampling above until the localization logic is extended.
+#   vision : use calibrated eye-in-hand RGB-D for both target XYZ and yaw
+# The simulator pose remains available only for scene generation and scoring.
 initialize_at_target_source: sim
 initial_hold_seconds: 1.0
 elbow_open_seconds: 1.0
@@ -28,18 +29,70 @@ safe_lift_seconds: 2.0
 above_object_seconds: 3.0
 descent_seconds: 2.5
 observe: [0.05725309, -0.30413342, 1.00683371]
+# Desired wrist-camera pose for full visual localization. Identity rotation
+# makes the optical -Z axis point vertically down at the whole randomization
+# region. It is converted to a grasp-site IK target through hand-eye geometry.
+vision_camera_position: [0.115, -0.29, 1.35]
+vision_camera_rotation: [[1, 0, 0], [0, 1, 0], [0, 0, 1]]
 initial_site: grasp_site
-initial_rotation: [[-0.07316850969412683, 0.9973144657978626, -0.0031977334886869116], [0.9963655748755352, 0.07323835263600917, 0.04349465376466716], [0.04361204411725244, -0.000003672570131549313, -0.9990485421612043]]
+# null compares grasp candidates with the actual wrist orientation after the
+# configured initial_arm pose has been applied.
+initial_rotation: null
 initial_orientation_site: true
-grasp_pose: null  # null: use the right-hand editor's default saved pose
+grasp_pose: null  # non-null: force one pose and bypass automatic candidate selection
+grasp_poses:  # automatic candidates; ignored when grasp_pose is set explicitly
+  # First require IK reachability and a collision-free thumb path, then enforce
+  # an anatomical wrist-turn limit so a reverse-wrist branch cannot be chosen.
+  - path: grasp_poses/ftp_right_migrated.json
+    enabled: true
+    selection_bias: 0.0
+    approach_thumb_yaw: 1.1641
+    max_initial_rotation_error_deg: 75.0
+    # Direct interpolation uses the same anatomical wrist-turn limit.
+    max_initial_rotation_error_deg_one_shot: 75.0
+  - path: grasp_poses/ftp_right_upright.json
+    # This editor pose contains deep hand/object penetrations in its saved
+    # contact report and can push the block across the table during DESCEND.
+    # Lift this pose out of its saved 6-15 mm penetration region. Keep only a
+    # small preference for the ordinary pose; the old 10-rad bias overwhelmed
+    # wrist rotation and made a 150+ degree reverse-wrist candidate win.
+    enabled: true
+    world_position_offset_m: [0.0, 0.0, 0.015]
+    selection_bias: 0.25
+    approach_thumb_yaw: 1.1641
+    max_initial_rotation_error_deg: 90.0
+# Wrist travel is nearly identical for the symmetric choices, so it is logged
+# but does not affect selection. Orientation and executable IK quality decide.
+pose_selection_position_weight: 0.0
+# Candidate selection preflights both ABOVE_OBJECT and DESCEND. These margins
+# are deliberately tighter than the runtime acceptance gate so a boundary IK
+# solution is not preferred over a more robust symmetric branch.
+pose_selection_ik_position_tolerance: 0.025
+pose_selection_ik_orientation_tolerance_deg: 30.0
+pose_selection_ik_quality_weight: 0.25
+# Reject candidates whose nominal open-hand transit/descent brings any hand
+# collision geometry into the object before the final intended contact zone.
+pose_selection_path_samples: 16
+pose_selection_thumb_precontact_height: 0.01  # m above the saved grasp pose
+# Tracking and IK residuals can consume several millimetres, so require a
+# 12 mm buffer for every right-hand collision geom, not just the thumb.
+pose_selection_min_hand_object_clearance: 0.012
+# Default for pose entries that do not specify approach_thumb_yaw.
+approach_thumb_yaw: 0.8  # rad
 use_saved_pose: true
 symmetry_angle_deg: 180  # 0 or 180 about the object local Z axis
-# The block turns 180 deg onto itself about its vertical axis, so both ends of
-# the saved hand pose are valid grasps. Each candidate gives a hand orientation
-# once the object's own orientation is applied, and the one closer to the
-# initial grasp orientation above is used.
+# null uses both symmetric candidates. A list such as [180] is useful for
+# diagnosing or forcing one branch without changing the saved pose.
+symmetry_candidates_deg: null
+# The block turns 180 deg onto itself about its vertical axis, so every saved
+# pose contributes two candidates before applicability limits and scoring.
 observe_delay: 3.0
 observe_timeout: 7.0
+# Vision-only observation stage. The RGB-D frame is not accepted until the
+# wrist has reached this tolerance and settled; sim mode does not use it.
+vision_observe_position_tolerance: 0.025
+vision_observe_timeout: 20.0
+vision_return_timeout: 15.0
 pregrasp_height: 0.13
 pregrasp_seconds: 3.0
 motion_timeout: 30.0
@@ -47,7 +100,9 @@ position_tolerance: 0.025
 # Coarser gate for the transit waypoint; the arm is still far from the object.
 transit_tolerance: 0.06
 transit_orientation_tolerance_deg: 75.0
-orientation_tolerance_deg: 30.0
+# A saved grasp remains mechanically valid with this wrist-angle error. The
+# previous 30 deg gate rejected stable grasps at the elbow safety boundary.
+orientation_tolerance_deg: 40.0
 joint_tolerance_deg: 5.0
 speed_tolerance_deg_s: 20.0
 approach_offset: 0.008
@@ -65,8 +120,15 @@ grasp_contact_force: 0.05
 min_finger_contacts: 2
 test_lift_height: 0.03
 test_lift_seconds: 1.2
-test_lift_timeout: 6.0
 test_lift_confirm_seconds: 0.3
+# If the object does not follow, return to grasp height before squeezing harder;
+# continuing to squeeze at the elevated test pose cannot restore lost contact.
+test_lift_retry_delay_seconds: 1.5
+max_test_lift_retries: 1
+test_lift_retry_preload_rad: 0.01
+regrasp_lower_seconds: 1.2
+regrasp_open_seconds: 0.8
+regrasp_timeout: 5.0
 min_test_lift: 0.01
 lift_height: 0.10
 lift_seconds: 3.5

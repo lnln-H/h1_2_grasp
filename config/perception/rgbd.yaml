@@ -46,13 +46,18 @@ object:
   min_value: 70
   depth_range: [0.025, 1.2]
   min_pixels: 35
+  min_component_pixels: 20
+  mask_erode_iterations: 2
+  point_trim_percentile: 1
   percentiles: [3, 97]
-  # Surface bounds of the two visible faces, expressed in the object's fixed
-  # yaw frame. Used by the calibrated eye-in-hand reconstruction.
-  surface_percentiles: [3, 97]
-  # Physical cuboid calibration, expressed in the object's fixed yaw frame.
-  # Captured at the unchanged initial grasp posture.
-  yaw_rad: 2.481457148537619
+  # Full visual-pose mode: recover yaw from partial visible RGB-D surfaces and
+  # reconstruct the occluded centre from the known cuboid dimensions.
+  estimate_yaw: true
+  full_footprint: true
   half_extents: [0.0375, 0.08, 0.035]
-  # Faces seen by the calibrated wrist camera in the object's yaw-frame axes.
-  visible_faces_xy: [max, min]
+  footprint_size_tolerance: [0.025, 0.035]
+  surface_percentiles: [3, 97]
+  face_support_band: 0.006
+  center_z_percentile: 99.5
+  minimum_visible_long_edge: 0.05
+  minimum_visible_axis_ratio: 1.25
