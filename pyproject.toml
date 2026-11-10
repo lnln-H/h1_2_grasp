@@ -26,7 +26,7 @@ h1-build-model = "h1_2_wbc.models:main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/h1_2_wbc", "experiments"]
-exclude = ["experiments/verify_model.py", "experiments/verify_workbench.py", "experiments/verify_switch.py"]
+exclude = ["experiments/verify_model.py", "experiments/verify_workbench.py", "experiments/verify_switch.py", "experiments/verify_switch_randomization.py"]
 
 [tool.hatch.build.targets.wheel.force-include]
 "config" = "h1_2_wbc/config"
