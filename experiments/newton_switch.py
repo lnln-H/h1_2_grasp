@@ -23,7 +23,17 @@ class SwitchTask:
         self.on = config.task.desired_on
 
     def reset_options(self, rng):
-        return {}
+        """Sample initial conditions; motion targets still come only from RGB-D."""
+        if not self.cfg.randomize_position:
+            return {}
+        region = self.cfg.position_region
+        center = np.asarray(region.center, dtype=float)
+        half = np.asarray(region.half_extents_yz, dtype=float)
+        if center.shape != (3,) or half.shape != (2,) or not np.isfinite(center).all() or not np.isfinite(half).all() or np.any(half < 0):
+            raise ValueError("Switch region needs a finite XYZ center and non-negative YZ half extents")
+        position = center.copy()
+        position[1:] += rng.uniform(-half, half)
+        return {"switch_position": position}
 
     def initial_joint_positions(self, state):
         return self.motion.reset(state)
