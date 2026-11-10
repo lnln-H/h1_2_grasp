@@ -32,3 +32,24 @@
 ## 图形运行
 
 在本机 Wayland 会话下指定 `PYGLFW_LIBRARY_VARIANT=x11`，完整 Newton ViewerGL 开启任务也通过，约 14.06 秒仿真时间；运行日志为上层 `outputs/framework_gui_verified.log`。图形路径已检查，未出现此前混用 Wayland/EGL 与 XWayland/GLX 的上下文错误。
+
+## 墙面位置随机化（2026-11-09）
+
+开关默认在每次启动、每个新回合和重置时，在原位置附近均匀采样；墙面法向 X 不变，Y、Z 各为 ±0.03 m（6 × 6 cm 区域）。运行中位置固定。环境同步更新物理后端、相机渲染模型和 Newton 显示模型，完整面板不得超出墙面。
+
+随机位置仅用于环境初始化，不传给控制任务作为定位结果。任务仍先用腕部 RGB-D 相机检测蓝色面板，定位后再对准、按压、撤手并视觉复核；检测不到时超时退出。当前使用已知蓝框外观，不代表任意外观开关识别。
+
+配置在 `config/task/switch.yaml`：`position_region.center` 为墙面区域中心，`half_extents_yz` 为左右、上下半范围（米）；`randomize_position=false` 恢复固定位置。扩大范围还需要验证机械臂可达性和相机视野，当前固定基座不覆盖整面墙。
+
+在 framework 目录运行：
+
+```bash
+# 图形窗口；每次启动随机位置；默认开灯
+PYGLFW_LIBRARY_VARIANT=x11 .venv/bin/python -m experiments.newton_switch
+# 关灯；指定种子可重现位置序列，三个回合会分别采样
+.venv/bin/python -m experiments.newton_switch task.desired_on=false run.seed=1 run.episodes=3 run.headless=true run.render_sensors=true run.realtime=false
+# 检查重复采样、可重现性以及物理/相机/显示位置一致性
+.venv/bin/python -m experiments.verify_switch_randomization
+```
+
+随机任务验收：种子 0 的三个开灯回合、种子 1 的三个关灯回合均成功，均满足真实食指接触及视觉复核。结果分别保存于 `outputs/random_switch_on/episodes.json`、`outputs/random_switch_off/episodes.json`。原有固定位置开/关、偏移开灯、无视觉目标保护四项回归也通过；无视觉目标从未进入 PRESS。
