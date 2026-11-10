@@ -50,6 +50,9 @@ class WorkbenchEnvironment(gym.Env):
         self.object_joint = object_joint if object_joint >= 0 else None
         self.object_q = self.model.jnt_qposadr[self.object_joint] if self.object_joint is not None else None
         self.object_geom = self.model.geom("object_geom").id if self.object_body is not None else None
+        panel = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_BODY, "switch_panel")
+        self.switch_panel = panel if panel >= 0 else None
+        self._default_switch_position = None if panel < 0 else self.model.body_pos[panel].copy()
         self.switch_j = switch_joint if switch_joint >= 0 else None
         self.switch_q = self.model.jnt_qposadr[self.switch_j] if self.switch_j is not None else None
         builder = self._build_solver()
@@ -230,6 +233,7 @@ class WorkbenchEnvironment(gym.Env):
         joint_position = options.get("joint_position")
         object_position = options.get("object_position")
         object_quaternion = options.get("object_quaternion")
+        self._set_switch_position(options.get("switch_position"))
         mujoco.mj_resetData(self.model, self.data)
         if joint_position is not None:
             positions = np.asarray(joint_position, dtype=float)
@@ -265,6 +269,37 @@ class WorkbenchEnvironment(gym.Env):
         self.tracker.reset(self.data.qpos[self._qadr])
         state = self.observe()
         return self._observation_dict(state), self._info(state)
+
+    def _set_switch_position(self, value):
+        """Move the fixed fixture only at reset, in source, solver and viewer models.
+
+        The sampled location is an initial condition, never a task observation.
+        The wall-normal coordinate stays fixed so the switch remains wall mounted.
+        """
+        if self.switch_panel is None:
+            if value is not None:
+                raise ValueError("This scene has no wall switch to position")
+            return
+        position = self._default_switch_position.copy() if value is None else np.asarray(value, dtype=float)
+        if position.shape != (3,) or not np.isfinite(position).all():
+            raise ValueError("Switch position must contain three finite XYZ values")
+        if not np.isclose(position[0], self._default_switch_position[0], atol=1e-8, rtol=0):
+            raise ValueError("Switch position must remain on its original wall plane")
+        wall = self.model.geom("wall_surface").id
+        wall_center = self.model.body_pos[self.model.geom_bodyid[wall]] + self.model.geom_pos[wall]
+        # The complete 110 mm frame must remain on the wall.
+        if np.any(np.abs(position[1:] - wall_center[1:]) + .055 > self.model.geom_size[wall, 1:]):
+            raise ValueError("Switch frame would extend beyond the wall")
+        backend_body = next(b for b, source in self._body_to_source.items() if source == self.switch_panel)
+        native_body = next(i for i, n in enumerate(self.newton_model.body_label) if n.endswith("/switch_panel"))
+        root_joint = next(i for i, child in enumerate(self.newton_model.joint_child.numpy()) if child == native_body)
+        if int(self.newton_model.joint_parent.numpy()[root_joint]) != -1:
+            raise ValueError("Switch reset currently requires a world-mounted panel")
+        self.model.body_pos[self.switch_panel] = position
+        self.solver.mj_model.body_pos[backend_body] = position
+        transforms = self.newton_model.joint_X_p.numpy().copy()
+        transforms[root_joint, :3] = position
+        self.newton_model.joint_X_p.assign(transforms)
 
     def observe(self, *, detect=None, force_camera=False):
         """Return a detached state snapshot; camera acquisition is optional."""
