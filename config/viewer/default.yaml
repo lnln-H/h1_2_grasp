@@ -2,7 +2,7 @@
 enabled: true
 width: 1360
 height: 980
-title: H1-2 manipulation | Newton ViewerGL
+title: H1-2 操作仿真 | Newton 调试界面
 # Absolute fallback pose. A scene that defines viewer_camera_focus /
 # viewer_camera_direction / viewer_camera_distance is resolved by
 # resolve_camera() when the viewer is created, which then takes precedence.
@@ -13,6 +13,8 @@ camera_window: ${run.camera_window}
 # Fixed lower-right wrist-camera preview, in points and DPI-scaled at runtime.
 camera_overlay_width: 360
 camera_overlay_margin: 16
+# Display-only alignment with the overview hand direction; raw RGB-D and calibration are unchanged.
+camera_preview_align_hand: false
 # Wireframe field-of-view frustum for the wrist cameras, drawn from live poses.
 show_camera_frustums: true
 show_contacts: ${run.show_contacts}
@@ -20,3 +22,5 @@ keys:
   reset: R
   open_hand: O
   close_hand: C
+  switch_on: B
+  switch_off: N
