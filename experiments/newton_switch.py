@@ -12,15 +12,19 @@ from h1_2_wbc.tasks.motion import TaskMotion
 class SwitchTask:
     """Observe -> RGB-D frame pose -> align -> press -> retract -> visual verify.
 
-    Targets are derived exclusively from image observations. Simulator hinge
-    position supplies contact-stage feedback only; it is not a localization input.
+    Targets use the selected detached simulation pose or wrist RGB-D source.
+    Both modes share IK, PD, contact feedback and the physical pressing sequence.
     """
 
     def __init__(self, model, metadata, config):
         self.motion = TaskMotion(model, metadata, config)
         self.config = config
         self.cfg = config.task
+        self.source = self.cfg.position_source
+        if self.source not in ("sim", "vision"):
+            raise ValueError("task.position_source must be sim or vision")
         self.on = config.task.desired_on
+        self.manual = bool(self.cfg.manual_commands) and not config.run.headless and config.viewer.enabled
 
     def reset_options(self, rng):
         """Sample initial conditions; motion targets still come only from RGB-D."""
@@ -35,16 +39,36 @@ class SwitchTask:
         position[1:] += rng.uniform(-half, half)
         return {"switch_position": position}
 
+    def request_switch(self, desired_on):
+        """Accept UI commands only after vision has localized the panel."""
+        if self.stage not in ("WAIT_COMMAND", "DONE"):
+            return False
+        if self.stage == "WAIT_COMMAND":
+            self.wait_seconds += self.state.time - self.start
+        self.command_start = self.state.time
+        self.finished = self.success = False
+        self.reason = ""
+        self.had_contact = self.index_contact = self.visual_verified = False
+        self.state_verified = False
+        self.index_contact_bodies.clear()
+        self.last_waypoint = -1.0
+        self.on = bool(desired_on)
+        self.last_observation_attempt = -1.0
+        self.transition("ALIGN_SWITCH")
+        return True
+
     def initial_joint_positions(self, state):
         return self.motion.reset(state)
 
     def set_hand(self, closure):
-        self.motion.set_hand(closure)
+        self.motion.set_hand(self.cfg.pointing_closure, pointing=True)
 
     def reset(self, state):
         self.motion.update(state)
         motion = self.motion
         self.state = state
+        self.command_start = state.time
+        self.wait_seconds = 0.0
         self.stage = "OBSERVE_SWITCH"
         self.start = state.time
         self.finished = self.success = False
@@ -52,6 +76,7 @@ class SwitchTask:
         self.events = []
         self.had_contact = False
         self.index_contact = False
+        self.index_contact_bodies = set()
         self.last_waypoint = -1.0
         self.last_offset = self.cfg.approach_distance
         self.retract_from = self.cfg.retract_start
@@ -61,6 +86,7 @@ class SwitchTask:
         self.goal_rotation = motion.wall_rotation.copy()
         self.detected_center = None
         self.visual_verified = False
+        self.state_verified = False
         self.last_observation_attempt = -1.0
         motion.set_hand(self.cfg.pointing_closure, pointing=True)
         # This is a generic viewing posture, not the fixture's position.
@@ -77,14 +103,17 @@ class SwitchTask:
         self.reason = reason
         self.transition("FAILED")
 
+    def target_observation(self):
+        return self.state.switch_ground_truth if self.source == "sim" else self.state.switch_observation
+
     def localize(self):
-        obs = self.state.switch_observation
+        obs = self.target_observation()
         if obs is None:
             return False
         center, n, up = obs["center"], obs["normal"], obs["up"]
         self.detected_center = center.copy()
-        # Geometry prior: upper/lower press areas and face thickness of this
-        # standard switch type; no world fixture coordinates enter this path.
+        # Shared switch geometry prior: upper/lower press areas and face thickness.
+        # The selected source supplies the world pose through a state snapshot.
         self.position = (
             center
             + up * (self.cfg.press_area_offset if self.on else -self.cfg.press_area_offset)
@@ -120,7 +149,16 @@ class SwitchTask:
                 and e["joint_rad"] <= np.deg2rad(cfg.joint_tolerance_deg)
                 and e["speed_rad_s"] <= np.deg2rad(cfg.speed_tolerance_deg_s))
 
+    def pointing_ready(self):
+        """Require the measured hand to match the index-extended posture."""
+        m = self.motion
+        error = np.abs(m.data.qpos[m.qadr[m.hand]] - m.target[m.hand])
+        self.motion_error["hand_rad"] = float(error.max())
+        return bool(np.all(error < np.deg2rad(10)))
+
     def camera_request(self, state):
+        if self.source == "sim":
+            return None, False
         elapsed = state.time - self.start
         due = state.time - self.last_observation_attempt >= self.cfg.observation_interval
         if self.stage == "OBSERVE_SWITCH" and elapsed > self.cfg.observe_delay and due:
@@ -134,6 +172,7 @@ class SwitchTask:
     def tick(self, state):
         self.state = state
         self.motion.update(state)
+        self.motion.set_hand(self.cfg.pointing_closure, pointing=True)
         elapsed = state.time - self.start
         cfg = self.cfg
         for first, second, force in state.contacts:
@@ -143,8 +182,9 @@ class SwitchTask:
                 name = second if first == "rocker" else first
                 if name.startswith("right_"):
                     self.had_contact = True
-                    if "index" in name:
+                    if self.stage == "PRESS" and name in ("right_index_2", "right_index_force_sensor_3"):
                         self.index_contact = True
+                        self.index_contact_bodies.add(name)
         try:
             if self.stage == "OBSERVE_SWITCH" and elapsed > cfg.observe_delay:
                 if self.state.time - self.last_observation_attempt < cfg.observation_interval:
@@ -152,9 +192,9 @@ class SwitchTask:
                 self.last_observation_attempt = self.state.time
                 if self.motion_ready(viewing=True) and self.localize():
                     self.move_offset(cfg.view_distance, 1.0)
-                    self.transition("ALIGN_SWITCH")
+                    self.transition("WAIT_COMMAND" if self.manual else "ALIGN_SWITCH")
                 elif elapsed > cfg.observe_timeout:
-                    self.fail(f"Observation posture/visibility timeout: {self.motion_error}; wrist cannot identify a complete frame")
+                    self.fail(f"Observation posture/visibility timeout: {self.motion_error}; selected source has no usable panel pose")
             elif self.stage == "ALIGN_SWITCH" and elapsed > cfg.align_seconds:
                 if state.time - self.last_observation_attempt < cfg.observation_interval:
                     return
@@ -167,7 +207,7 @@ class SwitchTask:
                 elif elapsed > cfg.align_timeout:
                     self.fail(f"Alignment posture/visibility timeout: {self.motion_error}")
             elif self.stage == "APPROACH_SWITCH" and elapsed > cfg.approach_seconds:
-                if self.motion_ready():
+                if self.motion_ready() and self.pointing_ready():
                     self.transition("PRESS")
                     self.last_waypoint = -1.0
                 elif elapsed > cfg.approach_timeout:
@@ -200,13 +240,14 @@ class SwitchTask:
                 if self.state.time - self.last_observation_attempt < cfg.observation_interval:
                     return
                 self.last_observation_attempt = self.state.time
-                obs = self.state.switch_observation
-                self.visual_verified = obs is not None and obs["state"] == self.on
-                if self.visual_verified and self.index_contact:
+                obs = self.target_observation()
+                self.state_verified = obs is not None and obs["state"] == self.on
+                self.visual_verified = self.source == "vision" and self.state_verified
+                if self.state_verified and self.index_contact:
                     self.finished = self.success = True
                     self.transition("DONE")
                 elif elapsed > cfg.verify_timeout:
-                    self.fail("Requested rocker state not confirmed by wrist depth after retraction")
+                    self.fail("Requested rocker state not confirmed after retraction")
         except RuntimeError as e:
             self.fail(str(e))
 
@@ -220,8 +261,11 @@ class SwitchTask:
         return {
             "switch_on": state.switch_on,
             "switch_angle": state.switch_angle,
+            "position_source": self.source,
+            "state_verified": self.state_verified,
             "visual_verified": self.visual_verified,
             "index_contact": self.index_contact,
+            "index_contact_bodies": sorted(self.index_contact_bodies),
             "motion_error": self.motion_error,
             "detected_switch_center": None if self.detected_center is None else self.detected_center.tolist(),
         }

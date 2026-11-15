@@ -31,6 +31,7 @@ def main(config):
     for name,on,shift,visible in [('on',True,None,True),('off',False,None,True),
                                   ('shifted_on',True,[0.,.03,.02],True),('no_visual_target',True,None,False)]:
         cfg=OmegaConf.create(OmegaConf.to_container(config,resolve=False))
+        cfg.task.position_source="vision"
         cfg.task.desired_on=on
         cfg.task.randomize_position=False
         cfg.run.headless=True
