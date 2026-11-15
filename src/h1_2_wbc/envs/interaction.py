@@ -29,6 +29,7 @@ class WorkbenchState:
     torque: np.ndarray
     physics_steps: int
     control_steps: int
+    switch_ground_truth: dict | None = None
 
 
 def hand_object_contacts(contacts):

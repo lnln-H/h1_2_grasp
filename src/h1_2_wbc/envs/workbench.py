@@ -324,12 +324,27 @@ class WorkbenchEnvironment(gym.Env):
             opposing_contacts=self.opposing_contacts(contacts),
             object_observation=deepcopy(self.observation),
             switch_observation=deepcopy(self.switch_observation),
+            switch_ground_truth=self._switch_ground_truth(),
             rgb=None if self.last_rgb is None else self.last_rgb.copy(),
             depth=None if self.last_depth is None else self.last_depth.copy(),
             torque=self.data.ctrl.copy(),
             physics_steps=self.physics_steps,
             control_steps=self.control_steps,
         )
+
+    def _switch_ground_truth(self):
+        """Detached fixture pose for simulator-only task development."""
+        if self.switch_panel is None:
+            return None
+        rotation = self.data.xmat[self.switch_panel].reshape(3, 3)
+        normal = rotation[:, 2].copy()
+        base = self.model.geom("switch_base").id
+        return {
+            "center": self.data.geom_xpos[base].copy() + normal * self.model.geom_size[base, 2],
+            "normal": normal,
+            "up": rotation[:, 0].copy(),
+            "state": self.switch_state,
+        }
 
     def render_camera(self, force=False, *, detect=None):
         if not force and self.data.time - self.last_camera < 1 / self.settings.simulation.camera_hz:
