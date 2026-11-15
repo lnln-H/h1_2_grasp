@@ -86,7 +86,11 @@ class WorkbenchSimulation:
         if self.task.finished:
             return True, False
         limit = float(self.config.run.seconds)
-        return self.env.data.time + self.env.control_dt * 0.5 >= limit, True
+        wait = float(getattr(self.task, "wait_seconds", 0.0))
+        if self.task.stage == "WAIT_COMMAND":
+            return False, False
+        elapsed = self.env.data.time - getattr(self.task, "command_start", wait)
+        return elapsed + self.env.control_dt * 0.5 >= limit, True
 
     def _conclude_episode(self, *, timed_out):
         """Record the finished trial so the summary can be aggregated later."""
@@ -108,6 +112,15 @@ class WorkbenchSimulation:
         """Close out one trial and start the next; return False when the run is done."""
         self._record_trial_final()
         self._conclude_episode(timed_out=timed_out)
+        # Interactive switch demonstrations keep the actual post-contact state.
+        # Continue PD/physics and rendering without resetting joints or the rocker.
+        # Only the explicit reset callback may replace this task/environment state.
+        if (self.config.task.name == "switch" and self.viewer.interactive
+                and self.config.run.keep_window_open):
+            completed_task = self.task
+            while self.viewer.is_running() and self.task is completed_task and self.task.finished:
+                self._render_tick()
+            return self.viewer.is_running()
         if self._run_finished():
             return False
         self.make_episode()
