@@ -10,11 +10,11 @@ Unitree H1-2 + Inspire FTP Hand 的模型、调姿工具与抓取/开关实验�
 
 按“**环境、仿真、控制器**”阅读和维护代码，具体路径见 [三个板块索引](docs/three_blocks.md)。保留当前共享包、Hydra 配置和 Gym 接口，开关策略继续在 `experiments/newton_switch.py` 中开发。
 
-## 开关任务开发（2026-11-04）
+## 开关任务开发（2026-11-15）
 
 已按最新共享架构适配开关任务，开发入口为 `experiments/newton_switch.py`。阅读 [开关开发约定](docs/switch_framework_plan.md) 和 [本次验收记录](docs/switch_validation.md)。安装依赖后可直接打开 `开关控制.code-workspace`，在 VS Code 选择“开启墙面开关”或“关闭墙面开关”后按 F5。
 
-开关入口自动启动任务；肩肘使用 35、腕部 14 的 PD 刚度与重力前馈。`experiments.verify_switch` 验证开启、关闭、偏移面板及目标不可见时禁止按压。Linux Wayland 图形运行需在进程启动前设置 `PYGLFW_LIBRARY_VARIANT=x11`（VS Code 配置已设置）。
+默认 `task.position_source=sim`，读取仿真真实位姿，不依赖 ROS 2 或 FoundationPose。图形窗口定位后等待 **B 开灯 / N 关灯**，伸出食指实际按压；完成后保持状态，可连续下达下一条指令，无需 R。开关在 **8×8 cm** 区域内随机初始化，仅启动或主动 R 重置时采样。设置 `task.position_source=vision` 可切回腕部 RGB-D 定位。肩肘使用 35、腕部 14 的 PD 刚度与重力前馈。`experiments.verify_switch` 验证开启、关闭、偏移面板及目标不可见时禁止按压。Linux Wayland 图形运行需在进程启动前设置 `PYGLFW_LIBRARY_VARIANT=x11`（VS Code 配置已设置）。
 
 ## 安装与运行
 
@@ -277,3 +277,7 @@ uv build
 
 wheel 包含模型资产、同一套 Hydra 配置和两个实验入口；两个 verify 验收脚本仅随源码发行。
 包不会写入安装目录。用 `H1_2_WBC_WORKSPACE` 指定输出根目录。
+
+当前开关点击默认先用仿真真实位姿验证运动与接触，暂不依赖 ROS 2 或 FoundationPose；见 [真值基线说明](docs/switch_sim_pose.md)。设置 `task.position_source=vision` 可恢复腕部视觉定位。
+
+[100 次随机开关测试](docs/switch_100_20261115.md)：仿真真值定位、开灯与关灯各 50 次，100/100 通过，含可复现命令和逐次记录。
