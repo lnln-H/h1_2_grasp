@@ -66,6 +66,7 @@ class WorkbenchViewer:
         ):
             raise ValueError("Viewer dimensions, render_hz, and camera overlay settings are invalid")
         self._camera_image_name = "Wrist camera"
+        self._preview_angle = 0.0
         self._actions = deque()
         self._last_frame = -1.0
         self._step_cached = None
@@ -82,6 +83,8 @@ class WorkbenchViewer:
         camera_position, camera_lookat = resolve_camera(config)
         try:
             viewer = self.viewer
+            from .viewer_chinese import install_chinese
+            install_chinese(viewer)
             viewer.renderer.set_title(self.config.title)
             viewer.set_model(environment.newton_model)
             viewer.show_contacts = self.config.show_contacts
@@ -110,7 +113,8 @@ class WorkbenchViewer:
             raise
         print(
             f"SPACE: pause | {self.config['keys'].reset}: reset scene/task | "
-            f"{self.config['keys'].open_hand}/{self.config['keys'].close_hand}: open/close | ESC: close viewer",
+            f"{self.config['keys'].open_hand}/{self.config['keys'].close_hand}: open/close | "
+            "B: 开灯 | N: 关灯（识别后）| ESC: close viewer",
             flush=True,
         )
 
@@ -124,9 +128,14 @@ class WorkbenchViewer:
     def _draw_controls(self, imgui):
         task, episode = self.get_task()
         imgui.separator()
-        imgui.text(f"Task: {self.task_name} / {task.stage}")
-        imgui.text(f"Trial: {episode} / {self.episode_count}")
-        imgui.text(f"Time: {self.environment.data.time:.2f} s")
+        from .viewer_chinese import STAGES
+        task_label = {"switch": "墙面开关", "grasp": "物块抓取"}.get(self.task_name, self.task_name)
+        stage_label = STAGES.get(task.stage, task.stage)
+        if self.task_name == "switch" and getattr(task, "source", "vision") == "sim":
+            stage_label = {"OBSERVE_SWITCH": "获取开关真实位姿", "VERIFY_SWITCH": "确认开关实际挡位"}.get(task.stage, stage_label)
+        imgui.text(f"任务：{task_label} / {stage_label}")
+        imgui.text(f"回合：{episode} / {self.episode_count}")
+        imgui.text(f"仿真时间：{self.environment.data.time:.2f} 秒")
         if imgui.button(f"Reset [{self.config['keys'].reset}]"):
             self._actions.append("reset")
         if imgui.button(f"Open hand [{self.config['keys'].open_hand}]"):
@@ -134,6 +143,25 @@ class WorkbenchViewer:
         imgui.same_line()
         if imgui.button(f"Close hand [{self.config['keys'].close_hand}]"):
             self._actions.append("close_hand")
+        if self.task_name == "switch":
+            source_label = "仿真真实位姿" if task.source == "sim" else "腕部 RGB-D 视觉"
+            imgui.text(f"定位来源：{source_label}")
+            ready = task.stage in ("WAIT_COMMAND", "DONE")
+            if ready:
+                imgui.text("已就绪，可选择下一次开关操作")
+                if task.detected_center is not None:
+                    x, y, z = task.detected_center
+                    imgui.text(f"目标位置：{x:.3f}, {y:.3f}, {z:.3f} 米")
+            imgui.begin_disabled(not ready)
+            if imgui.button("开灯 [B]"):
+                self._actions.append("switch_on")
+            imgui.same_line()
+            if imgui.button("关灯 [N]"):
+                self._actions.append("switch_off")
+            imgui.end_disabled()
+            if task.finished:
+                imgui.text("动作已结束，保持当前灯状态")
+                imgui.text("仅按 R 才重置场景")
         if task.finished:
             imgui.text_wrapped(task.reason or ("Task succeeded" if task.success else "Task failed"))
 
@@ -191,6 +219,10 @@ class WorkbenchViewer:
             if action == "reset":
                 self.on_reset()
                 self.viewer._paused = False
+            elif action in ("switch_on", "switch_off"):
+                task, _ = self.get_task()
+                if hasattr(task, "request_switch"):
+                    task.request_switch(action == "switch_on")
             elif action == "open_hand":
                 self.on_hand(0)
             elif action == "close_hand":
@@ -216,7 +248,7 @@ class WorkbenchViewer:
         """Render at the configured frequency; restore GL after RGB-D capture."""
         import cv2
 
-        from .display import camera_overlay
+        from .display import camera_overlay, matching_hand_angle
 
         now = time.monotonic()
         if now - self._last_frame < 1 / self.config.render_hz:
@@ -224,12 +256,20 @@ class WorkbenchViewer:
         self._last_frame = now
         env, viewer = self.environment, self.viewer
         if self.config.camera_window:
-            env.render_camera()
+            # Match the preview to the exact state displayed below, rather
+            # than reusing a 20 Hz sensor frame in a 50 Hz viewer.
+            env.render_camera(force=True)
         viewer.renderer.window.switch_to()
         if self.config.camera_window and env.last_rgb is not None:
             # get_task() returns (task, episode) in the runtime interface.
             task, _ = self.get_task()
-            image = camera_overlay(env, task.stage, viewer.is_paused())
+            if self.config.get("camera_preview_align_hand", True):
+                angle = matching_hand_angle(env.model, env.data, viewer.camera)
+                if angle is not None:
+                    self._preview_angle = angle
+            else:
+                self._preview_angle = 0.0
+            image = camera_overlay(env, task.stage, viewer.is_paused(), self._preview_angle)
             viewer.log_image(self._camera_image_name, cv2.cvtColor(image, cv2.COLOR_BGR2RGB))
             # This texture is rendered by our fixed lower-right overlay rather
             # than ImageLogger's separate movable image window.
