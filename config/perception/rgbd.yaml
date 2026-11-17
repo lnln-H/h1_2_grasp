@@ -7,6 +7,38 @@ camera:
   cx: 319.5
   cy: 239.5
 
+# Disabled by default: when enabled, the ROS wrapper publishes wrist RGB-D
+# and requests trusted FoundationPose estimates through a ROS service. Start
+# Newton in the Pixi ROS 2 Humble environment with pose_tracker_msgs sourced.
+pose_tracker:
+  enabled: false
+  image_topic: /newton/wrist/image
+  depth_topic: /newton/wrist/depth
+  camera_info_topic: /newton/wrist/camera_info
+  frame_id: wrist_camera_optical
+  object_id: block
+  # Resolve this from the repository, or replace it with an absolute CAD path.
+  mesh_path: assets/foundationpose/grasp_block.obj
+  mesh_scale: 1.0
+  symmetry_json: ''
+  # This simulation block is a homogeneous cuboid resting upright on the
+  # table. Choose the upward-Z equivalent of FoundationPose's cuboid pose.
+  # Disable for objects with distinct opposite faces or non-upright poses.
+  upright_symmetric_cuboid: true
+  # A real 90-degree roll can be caused by contact while observing. Do not
+  # suppress a valid estimate unless the application can guarantee upright.
+  reject_non_upright: false
+  upright_max_tilt_deg: 30.0
+  # The legacy HSV detector supplies a single initial SAM2 box prompt. It is
+  # never used as the pose fed to the grasp controller.
+  auto_register: true
+  # The ROS tracker keeps a short RGB-D frame history for asynchronous SAM2
+  # masks.  A simulated camera need not publish at every physics tick.
+  publish_rate_hz: 5.0
+  # Simulation only: use the exact MuJoCo camera pose that rendered the image.
+  # Set false for a physical camera, which must use the calibrated hand-eye FK.
+  use_mujoco_camera_pose: true
+
 # Eye-in-hand result: right_base_link -> wrist_camera optical frame.
 # This fixed transform is applied to robot FK; perception never reads the
 # simulator camera's world pose. Re-verify with

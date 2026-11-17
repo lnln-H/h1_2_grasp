@@ -25,3 +25,9 @@ build/
 *.egg-info/
 imgui.ini
 MUJOCO_LOG.TXT
+
+# Local ROS/Pixi environments and generated build products.
+.pixi/
+ros_ws/build/
+ros_ws/install/
+ros_ws/log/

@@ -3,6 +3,10 @@ wrist: {kp: 14.0, kd: 1.0}
 arm: {kp: 35.0, kd: 2.5}
 body: {kp: 55.0, kd: 4.0}
 joint_speed: 0.45
+standing:
+  enabled: false
+  model_path: null  # bundled policy; use an absolute path for another compatible model
+  pelvis_height: 0.9898  # nominal bent-knee stance starts with both feet touching the floor
 joint_gains:
   right_shoulder_pitch_joint: {kp: 100.0, kd: 12.0}
   right_shoulder_roll_joint: {kp: 90.0, kd: 10.0}
@@ -61,6 +65,7 @@ ik:
   method: solve_then_interpolate
   joint_margin: 0.005
   orientation_weight: 0.10
+  tracking_damping: null  # optional damped least-squares tracking
   transpose_gain: 30.0  # bound on adaptive Jacobian-transpose step size
   max_step: 0.08  # maximum per-joint target increment per control step, rad
   # Maximum per-joint increment while moving toward a one-shot IK solution.

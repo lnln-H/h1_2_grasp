@@ -49,7 +49,12 @@ def build_scene(config, output_dir):
         raise ValueError("simulation.robot.floating_base must be a boolean")
     if not robot.floating_base:
         pelvis.remove(pelvis.find("freejoint[@name='floating_base_joint']"))
-    pelvis.set("pos", " ".join(map(str, config.scene.robot_position)))
+    position = list(config.scene.robot_position)
+    if config.controller.standing.enabled:
+        if not robot.floating_base:
+            raise ValueError("Standing policy requires simulation.robot.floating_base=true")
+        position[2] = float(config.controller.standing.pelvis_height)
+    pelvis.set("pos", " ".join(map(str, position)))
     pelvis.set("quat", " ".join(map(str, config.scene.robot_quaternion)))
     for geom in world.iter("geom"):
         if geom.get("class") == "robot_collision":
@@ -72,6 +77,25 @@ def build_scene(config, output_dir):
             root.append(copy.deepcopy(section))
         else:
             target.extend(copy.deepcopy(list(section)))
+    object_size = config.scene.get("object_size")
+    if object_size is not None:
+        # Optional pose-estimation experiment. Modify only the generated scene;
+        # the source XML and normal robot/grasp geometry remain untouched.
+        import numpy as np
+        size = np.asarray(object_size, dtype=float)
+        if size.shape != (3,) or not np.isfinite(size).all() or np.any(size <= 0):
+            raise ValueError("scene.object_size must contain three positive finite metres")
+        if not bool(config.task.get("pose_only", False)):
+            raise ValueError("scene.object_size is limited to pose-only experiments; grasp poses need recalibration")
+        geom = root.find(".//default[@class='grasp_object']/geom")
+        body = world.find("body[@name='object']")
+        if geom is None or body is None:
+            raise ValueError("pose-only object-size override requires the grasp object")
+        old_half_height = float(geom.get("size").split()[2])
+        geom.set("size", " ".join(str(v / 2.0) for v in size))
+        pos = [float(v) for v in body.get("pos").split()]
+        pos[2] += size[2] / 2.0 - old_half_height
+        body.set("pos", " ".join(map(str, pos)))
     # Gravity acts on every dynamic body, including the robot.
     for body in world.iter("body"):
         body.set("gravcomp", "0")
@@ -123,6 +147,7 @@ def build_scene(config, output_dir):
         else None
     )
     metadata = dict(
+        scene_path=str(path.resolve()),
         robot_model="H1-2 + Inspire FTP Hand",
         base_fixed=not robot.floating_base,
         actuators=actuators,

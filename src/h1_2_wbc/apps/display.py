@@ -47,9 +47,13 @@ def rotate_preview(image, angle):
 
 def camera_overlay(w, stage="MANUAL: B=ON N=OFF G=grasp", paused=False, preview_angle=0.0):
     image = cv2.cvtColor(w.last_rgb, cv2.COLOR_RGB2BGR)
-    if w.observation:
+    if w.observation and "bbox" in w.observation:
         x1, y1, x2, y2 = w.observation["bbox"]
         cv2.rectangle(image, (x1, y1), (x2, y2), (80, 230, 80), 2)
+    elif w.observation and w.observation.get("source") == "foundationpose":
+        score = float(w.observation.get("score", 0.0))
+        cv2.putText(image, f"FoundationPose | score {score:.3f}", (10, 58),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.5, (80, 230, 80), 1)
     obs = w.switch_observation
     if obs is not None:
         x1, y1, x2, y2 = obs["bbox"]

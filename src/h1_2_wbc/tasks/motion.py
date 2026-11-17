@@ -61,11 +61,13 @@ class TaskMotion:
                 if n.startswith("right_") and ("shoulder" in n or "elbow" in n or "wrist" in n)
             ]
         )
+        self.arms = set(self.arm) | {self.names.index(self.names[i].replace("right_", "left_", 1)) for i in self.arm}
         self.robot, self.all_hand = actuator_groups(self.names)
         self.hand = np.array([i for i in self.all_hand if self.names[i].startswith("right_")], dtype=int)
         self.target = np.zeros(len(self.names))
         self._grasp_hold_origin = None
         self.arm_goal = None
+        self.arm_posture_reference = None
         self.arm_joint_goal = None
         self.arm_solution = None
         self.ik = ArmIK(self.model, self.jids[self.arm], self.settings.ik)
@@ -93,6 +95,7 @@ class TaskMotion:
             self.target[index] = float(np.clip(value, *self.model.jnt_range[self.jids[index]]))
         self.set_hand(0)
         self.arm_goal = None
+        self.arm_posture_reference = None
         self.arm_joint_goal = None
         self.arm_solution = None
         return self.target.copy()
@@ -101,6 +104,7 @@ class TaskMotion:
         """Use the measured posture as target without changing simulator state."""
         self.target[:] = self.data.qpos[self.qadr]
         self.arm_goal = None
+        self.arm_posture_reference = None
         self.arm_joint_goal = None
         self.arm_solution = None
 
@@ -108,6 +112,7 @@ class TaskMotion:
         """Freeze only the arm at its measured posture, preserving hand targets."""
         self.target[self.arm] = self.data.qpos[self.qadr[self.arm]]
         self.arm_goal = None
+        self.arm_posture_reference = None
         self.arm_joint_goal = None
         self.arm_solution = None
 
@@ -117,13 +122,18 @@ class TaskMotion:
             position, rotation, site_name, orientation_site = self.arm_goal
             if self.ik_method == "incremental":
                 self.target[self.arm] = self.ik.step(
-                    self.data.qpos, position, rotation, site_name, orientation_site
+                    self.data.qpos, position, rotation, site_name, orientation_site,
+                    posture_reference=self.arm_posture_reference,
                 )
             else:
                 if self.arm_solution is None:
-                    self.arm_solution = self.ik.solve(
-                        self.data.qpos, position, rotation, site_name, orientation_site
-                    )
+                    if self.arm_posture_reference is None:
+                        self.arm_solution = self.ik.solve(
+                            self.data.qpos, position, rotation, site_name, orientation_site
+                        )
+                    else:
+                        self.ik._validate_interpolation_path(self.data.qpos, self.arm_posture_reference)
+                        self.arm_solution = self.arm_posture_reference.copy()
                 self.target[self.arm] = self.ik.interpolate(
                     self.data.qpos,
                     self.arm_solution,
@@ -144,7 +154,7 @@ class TaskMotion:
     def elbow_outward_offset(self, data):
         return self.ik.elbow_outward_offset(data)
 
-    def move(self, position, site_name="grasp_site", rotation=None, orientation_site=False):
+    def move(self, position, site_name="grasp_site", rotation=None, orientation_site=False, *, posture_reference=None):
         """Set a Cartesian goal; each action computes one observed-state increment."""
         goal = (
             np.asarray(position, dtype=float).copy(),
@@ -159,6 +169,7 @@ class TaskMotion:
         )
         self.arm_joint_goal = None
         self.arm_goal = goal
+        self.arm_posture_reference = posture_reference
         if changed:
             self.arm_solution = None
 
@@ -167,10 +178,11 @@ class TaskMotion:
         goals = {}
         for name, position in positions.items():
             index = self.names.index(name)
-            if index not in self.arm:
-                raise ValueError(f"{name} is not a right arm joint")
+            if index not in self.arms:
+                raise ValueError(f"{name} is not an arm joint")
             goals[index] = float(np.clip(position, *self.model.jnt_range[self.jids[index]]))
         self.arm_goal = None
+        self.arm_posture_reference = None
         self.arm_solution = None
         self.arm_joint_goal = goals
 

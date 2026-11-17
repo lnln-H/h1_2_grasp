@@ -1,0 +1,59 @@
+defaults:
+  - config
+  - _self_
+
+controller:
+  standing:
+    enabled: true
+    pelvis_height: 0.9895
+  initial_arm:
+    left_shoulder_pitch_joint: 0.28
+    left_shoulder_roll_joint: 0.25
+    left_shoulder_yaw_joint: -0.10
+    left_elbow_joint: 0.68
+    left_wrist_roll_joint: 0.0
+    left_wrist_pitch_joint: 0.0
+    left_wrist_yaw_joint: 0.0
+    right_shoulder_pitch_joint: 0.28
+    right_shoulder_roll_joint: -0.25
+    right_shoulder_yaw_joint: 0.10
+    right_elbow_joint: 0.68
+    right_wrist_roll_joint: 0.0
+    right_wrist_pitch_joint: 0.0
+    right_wrist_yaw_joint: 0.0
+  ik:
+    # Recompute from the measured floating-base pose for world-frame goals.
+    method: incremental
+
+scene:
+  robot_position: [-0.40, 0.0, "${controller.standing.pelvis_height}"]
+
+task:
+  # Lift the forearms clear of the near edge before bringing the hands forward.
+  chest_clearance_arm:
+    left_shoulder_pitch_joint: 1.0
+    left_shoulder_roll_joint: 0.55
+    left_elbow_joint: -0.75
+    right_shoulder_pitch_joint: 1.0
+    right_shoulder_roll_joint: -0.55
+    right_elbow_joint: -0.75
+  chest_arm:
+    left_shoulder_pitch_joint: -0.075997
+    left_shoulder_roll_joint: 0.544877
+    left_shoulder_yaw_joint: -0.417355
+    left_elbow_joint: -0.360695
+    left_wrist_roll_joint: 1.018043
+    left_wrist_pitch_joint: -0.102914
+    left_wrist_yaw_joint: -0.169012
+    right_shoulder_pitch_joint: -0.075997
+    right_shoulder_roll_joint: -0.544877
+    right_shoulder_yaw_joint: 0.417355
+    right_elbow_joint: -0.360695
+    right_wrist_roll_joint: -1.018043
+    right_wrist_pitch_joint: -0.102914
+    right_wrist_yaw_joint: 0.169012
+  base_reposition:
+    enabled: true
+
+run:
+  output_dir: outputs/standing_grasp

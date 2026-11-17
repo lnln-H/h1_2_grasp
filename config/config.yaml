@@ -27,6 +27,7 @@ run:
   stop_on_completion: true
   keep_window_open: true
   require_success: false
+  checkpoint_each_episode: false
   output_dir: outputs/${task.name}
   log_hz: 20
   capture:

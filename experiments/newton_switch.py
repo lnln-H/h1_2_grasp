@@ -6,10 +6,11 @@ from scipy.spatial.transform import Rotation
 
 from h1_2_wbc.apps.workbench import run_experiment
 from h1_2_wbc.configuration import CONFIG_DIR
+from h1_2_wbc.tasks.base import WorkbenchTask
 from h1_2_wbc.tasks.motion import TaskMotion
 
 
-class SwitchTask:
+class SwitchTask(WorkbenchTask):
     """Observe -> RGB-D frame pose -> align -> press -> retract -> visual verify.
 
     Targets use the selected detached simulation pose or wrist RGB-D source.
@@ -265,16 +266,6 @@ class SwitchTask:
                     self.fail("Requested rocker state not confirmed after retraction")
         except RuntimeError as e:
             self.fail(str(e))
-
-    def act(self, state):
-        """Read one observation and return joint position targets."""
-        self.tick(state)
-        try:
-            return self.motion.action()
-        except RuntimeError as error:
-            self.fail(str(error))
-            self.motion.hold_current()
-            return self.motion.action()
 
     def result_details(self, state):
         """Report switch-specific metrics without coupling the runner to this task."""

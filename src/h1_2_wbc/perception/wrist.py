@@ -170,7 +170,8 @@ class WristVision:
             time=float(self.data.time),
         )
 
-    def estimate_object(self, rgb, depth):
+    def _object_pixels(self, rgb, depth):
+        """Return red object pixels for the initial prompt, without 3-D pose estimation."""
         cfg = self.settings.object
         # Only rendered RGB, depth and camera extrinsics are used here.
         # No object xpos / segmentation IDs enter perception or grasp planning.
@@ -199,6 +200,22 @@ class WristVision:
         yy, xx = np.where(np.isin(labels, component_ids))
         if len(xx) < cfg.min_pixels:
             return None
+        return yy, xx
+
+    def object_prompt_box(self, rgb, depth):
+        """Return only a 2-D SAM2 prompt; do not infer a world pose here."""
+        pixels = self._object_pixels(rgb, depth)
+        if pixels is None:
+            return None
+        yy, xx = pixels
+        return [int(xx.min()), int(yy.min()), int(xx.max()), int(yy.max())]
+
+    def estimate_object(self, rgb, depth):
+        cfg = self.settings.object
+        pixels = self._object_pixels(rgb, depth)
+        if pixels is None:
+            return None
+        yy, xx = pixels
         points = self.pixels_to_world(xx, yy, depth)
         trim = float(cfg.get("point_trim_percentile", 0.0))
         if not 0 <= trim < 50:

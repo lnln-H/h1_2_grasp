@@ -39,6 +39,7 @@ class WorkbenchEnvironment(gym.Env):
         self.camera_names = tuple(self.model.camera(index).name for index in range(self.model.ncam))
         self.renderer = None
         self.apply_external_forces = None
+        self._stance_target_xy = None
         self.last_rgb = self.last_depth = None
         self.last_camera = -1.0
         self.switch_state = False
@@ -58,6 +59,7 @@ class WorkbenchEnvironment(gym.Env):
         builder = self._build_solver()
         self._map_backend(builder)
         self._configure_actuators()
+        self._configure_standing()
         self._configure_spaces()
         self.observation = self.switch_observation = None
         from h1_2_wbc.perception.wrist import WristVision
@@ -199,6 +201,49 @@ class WorkbenchEnvironment(gym.Env):
         self._gravity_data = mujoco.MjData(self.model)
         self._gravity_torque = np.zeros(self.model.nu)
 
+    def _configure_standing(self):
+        self.standing_policy = None
+        settings = self.settings.controller.standing
+        if not settings.enabled:
+            return
+        from h1_2_wbc.controllers.lower_body_policy import LowerBodyPolicy
+
+        if not np.isclose(self.control_dt, LowerBodyPolicy.dt):
+            raise ValueError("Standing policy requires simulation.control_hz=50")
+        self.standing_policy = policy = LowerBodyPolicy(settings.model_path)
+        root = self.model.joint("floating_base_joint")
+        self._pelvis_body = int(self.model.jnt_bodyid[root.id])
+        self._pelvis_velocity_xy = slice(root.dofadr[0], root.dofadr[0] + 2)
+        self._standing_joints = np.array([self.actuator_names.index(name) for name in policy.joint_names])
+        self._legs = np.array([self.actuator_names.index(name) for name in policy.action_joint_names])
+        self.tracker.kp[self._legs] = policy.kp
+        self.tracker.kd[self._legs] = policy.kd
+        self._gravity_mask[self._legs] = False
+        self._imu_site = self.model.site("imu").id
+        self._imu_quat = np.empty(4)
+        self._gyro = self.data.sensor("imu-angular-velocity")
+        self._accelerometer = self.data.sensor("imu-linear-acceleration")
+
+    def _standing_target(self):
+        mujoco.mju_mat2Quat(self._imu_quat, self.data.site_xmat[self._imu_site])
+        command = np.zeros(3)
+        if self._stance_target_xy is not None:
+            pelvis_xy = self.data.xpos[self._pelvis_body, :2]
+            rotation = self.data.xmat[self._pelvis_body].reshape(3, 3)[:2, :2]
+            error = (self._stance_target_xy - pelvis_xy) @ rotation
+            velocity = self.data.qvel[self._pelvis_velocity_xy] @ rotation
+            # A small backward command offsets the policy's forward drift.
+            # Larger errors use the policy's own locomotion mode.
+            command[:2] = np.clip(1.5 * error - 0.2 * velocity + [-0.09, 0.0], -0.32, 0.30)
+        return self.standing_policy.step(
+            self.data.qpos[self._qadr[self._standing_joints]],
+            self.data.qvel[self._vadr[self._standing_joints]],
+            self._imu_quat,
+            self._gyro.data,
+            self._accelerometer.data,
+            command=command,
+        )
+
     def _configure_spaces(self):
         """Describe the Gymnasium action and observation arrays."""
         float_box = lambda n: gym.spaces.Box(-np.inf, np.inf, shape=(n,), dtype=np.float64)
@@ -229,6 +274,7 @@ class WorkbenchEnvironment(gym.Env):
     def reset(self, *, seed=None, options=None):
         """Reset and return Gymnasium observation/info; options may set joint_position."""
         super().reset(seed=seed)
+        self._stance_target_xy = None
         options = options or {}
         joint_position = options.get("joint_position")
         object_position = options.get("object_position")
@@ -240,6 +286,9 @@ class WorkbenchEnvironment(gym.Env):
             if positions.shape != (self.model.nu,) or not np.isfinite(positions).all():
                 raise ValueError("Initial position must contain one finite value per actuator")
             self.data.qpos[self._qadr] = positions
+        if self.standing_policy is not None:
+            self.data.qpos[self._qadr[self._legs]] = self.standing_policy.nominal_leg_position
+            self.standing_policy.reset()
         if object_position is not None:
             if self.object_q is None:
                 raise ValueError("This scene has no free object to position")
@@ -397,7 +446,12 @@ class WorkbenchEnvironment(gym.Env):
             if position.shape != (len(indices),) or not np.isfinite(position).all():
                 raise ValueError(f"{name} must match its joint order and contain finite values")
             target[indices] = position
+        if self.standing_policy is not None:
+            target[self._legs] = self._standing_target()
         self.tracker.set_target(target)
+        if self.standing_policy is not None:
+            # The deployment applies the 50 Hz policy targets directly.
+            self.tracker.command[self._legs] = target[self._legs]
         if self._gravity_mask.any():
             # qfrc_bias at zero velocity is the generalized gravity force g(q).
             # It is evaluated on the same assembled MuJoCo model used by the
@@ -442,21 +496,42 @@ class WorkbenchEnvironment(gym.Env):
         if backend.neq != self.model.neq:
             raise ValueError("Newton import dropped mimic equalities")
 
-    def reset_physics(self):
+    def place_standing_robot(self, xy):
+        """Place the simulated robot in its nominal stance within the current episode."""
+        xy = np.asarray(xy, dtype=float)
+        if self.standing_policy is None or xy.shape != (2,) or not np.isfinite(xy).all():
+            raise ValueError("Standing placement requires a floating-base policy and finite XY")
+        root = self.model.joint("floating_base_joint").id
+        qpos = self.model.jnt_qposadr[root]
+        dof = self.model.jnt_dofadr[root]
+        self.data.qpos[qpos : qpos + 2] = xy
+        self.data.qpos[qpos + 2 : qpos + 7] = self.model.qpos0[qpos + 2 : qpos + 7]
+        self.data.qpos[self._qadr[self._legs]] = self.standing_policy.nominal_leg_position
+        self.data.qvel[dof : dof + 6] = 0.0
+        self.data.qvel[self._vadr] = 0.0
+        self.standing_policy.reset()
+        self.reset_physics(keep_episode=True)
+        self.tracker.reset(self.data.qpos[self._qadr])
+        self._stance_target_xy = xy.copy()
+
+    def reset_physics(self, *, keep_episode=False):
         """Publish the prepared source state once; subsequent states come from physics."""
         target = self.solver.mj_data
         mujoco.mj_resetData(self.solver.mj_model, target)
         for qa, qb, va, vb in self._joints:
             target.qpos[qb] = self.data.qpos[qa]
             target.qvel[vb] = self.data.qvel[va]
-        if self.switch_q is not None:
+        if self.switch_q is not None and not keep_episode:
             angle = self.settings.scene.switch.initial_angle
             self.data.qpos[self.switch_q] = angle
             for qa, qb, _, _ in self._joints:
                 if qa.start == self.switch_q:
                     target.qpos[qb] = angle
             self.switch_state = angle > 0
-        self.physics_steps = self.control_steps = 0
+        if keep_episode:
+            target.time = self.data.time
+        else:
+            self.physics_steps = self.control_steps = 0
         self.last_camera = -1.0
         mujoco.mj_forward(self.solver.mj_model, target)
         self._sync_observation()
@@ -480,6 +555,13 @@ class WorkbenchEnvironment(gym.Env):
             self.data.qvel[va] = source.qvel[vb]
         self.data.time = source.time
         mujoco.mj_forward(self.model, self.data)
+        if self.standing_policy is not None:
+            # The mirror's dynamics lack the backend's contact and applied
+            # forces. Use the solver acceleration to evaluate IMU specific force.
+            for _, _, va, vb in self._joints:
+                self.data.qacc[va] = source.qacc[vb]
+            mujoco.mj_rnePostConstraint(self.model, self.data)
+            mujoco.mj_sensorAcc(self.model, self.data)
 
     def step_physics(self):
         """Track the 50 Hz position command with PD evaluated at every 500 Hz substep."""

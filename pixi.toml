@@ -1,0 +1,31 @@
+[workspace]
+channels = ["https://prefix.dev/robostack-humble", "conda-forge"]
+name = "Newton-ROS_humble"
+platforms = ["linux-64"]
+
+[dependencies]
+python = "3.12.*"
+# Humble rosidl_adapter calls Empy 3's BUFFERED_OPT API.
+empy = "3.3.4.*"
+cmake = ">=3.22,<4"
+# Pin the Humble package generation that has CPython 3.12 builds.  The newest
+# ros-humble-desktop metapackage is CPython 3.14-only.
+ros2-distro-mutex = "0.8.*"
+ros-humble-rclpy = "*"
+ros-humble-std-msgs = "*"
+ros-humble-sensor-msgs = "*"
+ros-humble-geometry-msgs = "*"
+ros-humble-message-filters = "*"
+ros-humble-tf2-ros-py = "*"
+ros-humble-launch = "*"
+ros-humble-launch-ros = "*"
+ros-humble-ros2cli = "*"
+ros-humble-ros2launch = "*"
+ros-humble-ros2topic = "*"
+ros-humble-std-srvs = "*"
+ros-humble-ament-cmake = "*"
+ros-humble-rosidl-default-generators = "*"
+ros-humble-rosidl-default-runtime = "*"
+ros-humble-rosidl-typesupport-fastrtps-c = "*"
+ros-humble-rosidl-typesupport-fastrtps-cpp = "*"
+colcon-common-extensions = "*"

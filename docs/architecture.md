@@ -19,6 +19,24 @@ scripts/                    独立手交互工具
 experiments/                独立的 grasp/switch 任务控制脚本及验收
 ```
 
+## 仓库目录与运行产物
+
+| 目录 | 用途 | 清理时注意 |
+| --- | --- | --- |
+| `experiments/` | 抓取、开关、标定和模型验证入口 | 任务代码，不是实验输出 |
+| `src/h1_2_wbc/` | 仿真、控制、感知、ROS wrapper 和模型资源 | 运行必需，勿按文件类型批量删除 |
+| `config/` | Hydra 场景、控制器、感知和任务参数 | 运行必需 |
+| `grasp_poses/` | 抓取姿态模板 | 与物块尺寸对应，需保留 |
+| `assets/foundationpose/` | FoundationPose 的物块模型 | mesh 尺寸须与仿真物体一致 |
+| `scripts/` | 安装、编辑、对照图与结果分析工具 | 按入口引用判断是否使用 |
+| `docs/` | 操作、架构与实验说明 | 实验结果的解释和复现条件 |
+| `outputs/` | 试验结果、视频、图像和遥测 | 用户数据；不作为可随意删除的缓存 |
+| `.pixi/` | 本项目的 ROS/Python 环境 | 当前 ROS 运行依赖；勿直接删除 |
+| `ros_ws/install/` | Newton 侧构建好的 ROS 消息 | 运行时需要 source，勿只因它是生成物删除 |
+| `ros_ws/build/` | ROS 消息构建中间产物 | 可重建，但保留可避免重建成本 |
+| `ros_ws/log/` | colcon 构建日志 | 可再生成；与实验记录不同 |
+| `dist/` | 旧 Python 发布包 | 可以重建，但仍可能是用户留存的构建成果 |
+
 ## 每个代码文件
 
 包内路径相对于 `src/h1_2_wbc/`。
@@ -38,6 +56,8 @@ experiments/                独立的 grasp/switch 任务控制脚本及验收
 | `envs/interaction.py` | 环境状态快照的数据结构；任务不访问仿真器内部状态。 |
 | `envs/hand.py` | 独立左右手模型、mimic、静态调姿、接触及 v3 JSON 保存/加载。 |
 | `envs/render_geometry.py` | 为 ViewerGL 标记任务场景可见几何及可配置地面颜色，不修改碰撞行为。 |
+| `controllers/lower_body_policy.py` | 组装站立或走动观测并执行腿部策略。 |
+| `perception/pose_tracker.py` | 发布带时间戳的腕部 RGB-D，读取并转换可信 ROS 位姿，管理跟踪重置。 |
 | `controllers/joint_pd.py` | 环境内关节目标限速与 PD 追踪，每物理子步计算受限力矩。 |
 | `kinematics/ik.py` | 使用 MuJoCo 雅可比转置从当前状态计算一步右臂关节增量，零空间优化肩部和肘部姿态。 |
 | `tasks/motion.py` | 任务侧关节目标和手型生成；组合独立 IK 求解器并从状态快照生成目标，不计算物理力矩。 |
@@ -56,12 +76,17 @@ experiments/                独立的 grasp/switch 任务控制脚本及验收
 
 各子包的 `__init__.py` 仅声明 Python 包，无隐藏初始化。整机任务通过 `run_experiment(config, task_factory)` 接入共享运行器；工厂接收机器人模型、元数据和配置；任务自行管理运动学、初始化和目标生成，通过 `act(state)` 返回动作，重置时重新创建。
 
-后续开发分别编辑 `experiments/newton_grasp.py` 和 `experiments/newton_switch.py`；使用 `python -m experiments.newton_grasp` 或 `python -m experiments.newton_switch` 运行。
+抓取通过 `python -m experiments.newton_grasp` 启动，控制逻辑位于 `src/h1_2_wbc/tasks/grasp/`。开关任务通过 `python -m experiments.newton_switch` 启动。
 
 | 包外代码 | 职责 |
 | --- | --- |
 | `scripts/hand_grasp_editor.py` | Hydra `editor.yaml` 入口，负责左右手、位姿加载和无界面运行，并启动 ViewerGL 调姿窗口。 |
-| `experiments/newton_grasp.py` | 抓取任务的主要开发脚本：根据保存的相对抓姿执行安全上抬、接近、闭指、试抬、抬升和保持，以及接触和物块跟随判据。 |
+| `experiments/newton_grasp.py` | Hydra 配置和抓取入口。 |
+| `tasks/grasp/task.py` | 初始化、重置、每步控制调度和结果记录。以下 `tasks/` 路径均位于 `src/h1_2_wbc/`。 |
+| `tasks/grasp/vision.py` | 腕部相机观察、FoundationPose 位姿接收、回到抓取起始姿态。 |
+| `tasks/grasp/templates.py`、`selection.py` | 加载手部模板、生成候选姿态，排序并选择通过检查的候选。 |
+| `tasks/grasp/planning.py`、`clearance.py` | 求解及复核关节路径、检查执行中的桌面和物块间隙。 |
+| `tasks/grasp/execution.py` | 进手、闭手、试提、重新观察、抬升与保持。 |
 | `experiments/newton_switch.py` | 开关任务的主要开发脚本：观察、视觉定位、对准、接近、按压、撤回和视觉复核，以及食指接触判据。 |
 | `experiments/launch.py` | `h1-workbench` 兼容入口，根据配置选择并启动对应实验。 |
 | `experiments/verify_model.py` | 官方 URDF、网格、惯性、关节、mimic、浮动基座和 FK/导出一致性校验。 |
@@ -116,11 +141,9 @@ Newton 会将极小但有效的传感器框架惯量加上约 1e-6；由于源 X
 `grasp_object.xml` 是整机和左右手调姿场景共用的物块定义。
 整机抓取物块为 7.5×16×7 cm、0.1 kg；默认加载右手编辑器保存的相对抓姿，
 不存在兼容姿态时提示先保存抓姿，默认使用仿真真值定位。
-物块位置在机器人右侧的矩形区域内采样，朝向在竖直轴 yaw 范围内采样，两者都由任务侧的
-`reset_options(rng)` 生成后交给 `env.reset(options=...)` 应用，环境本身不含采样逻辑。
-编辑器和整机共用物块 XML；物块绕竖直轴有 180° 对称，任务为 `task.symmetry_angle_deg`
-及其加 180° 生成两个候选抓姿，按完整旋转矩阵选出与重置后的实际初始腕姿更近的
-一个，再转换为世界坐标并逐控制周期追踪末端位姿。
+任务的 `reset_options(rng)` 按配置采样物块位置和 yaw，再由环境应用。抓姿预检会检查
+保存模板的对称分支、腕部转角、IK 和整手路径净空。视觉定位与站位流程见
+[FoundationPose 运行手册](foundationpose_newton.md)。
 
 生成场景位于 `outputs/<task>/scene/scene.xml`，每次从 XML 和配置重新生成。
 同目录上级保存 `config.yaml`、`last_run.json`、`telemetry.csv` 和 Hydra 覆盖记录；
@@ -132,12 +155,8 @@ wheel 包含包代码、资产、相同的 Hydra 配置、两个实验任务及�
 
 ## 控制范围与验证边界
 
-默认 `simulation.robot.floating_base=false`，可设为 `true` 启用浮动骨盆。
-所有环境开启重力 `[0,0,-9.81]`，所有刚体 `gravcomp=0`。当前没有站立/全身平衡控制器。
-
-整机默认对双臂电机添加重力前馈；仍无站立/全身平衡控制器。抓取结果取决于随机初始
-位置与朝向，用 `run.episodes` 多试验统计比单种子更可靠，且应同时记录采样范围——同一区域
-内靠近机械臂工作空间边缘的位置更容易失败。该保存抓姿路径使用物块真值，不是视觉定位结果。
+默认固定骨盆。`standing_grasp` 启用浮动基座和 50 Hz 下肢策略。整机保持重力开启，
+对配置中的双臂电机添加重力前馈。抓取对照实验应记录初始采样范围、试验次数和各阶段结果。
 开关任务需要在当前控制参数下单独验证，基础环境验收不代表任务成功。
 旧程序化 Newton 环境、重复右臂控制器、旧直接 MuJoCo 工作台构建器及其 JSON
 参数已删除，两项任务共享同一物理入口和 Hydra 配置。

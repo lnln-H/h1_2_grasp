@@ -29,13 +29,19 @@ class WorkbenchSimulation:
         self.output = PROJECT_DIR / config.run.output_dir
         self.output.mkdir(parents=True, exist_ok=True)
         OmegaConf.save(config, self.output / "config.yaml", resolve=True)
+        self.episode_checkpoint = None
+        if config.run.get("checkpoint_each_episode", False):
+            self.episode_checkpoint = self.output / "episodes.jsonl"
+            self.episode_checkpoint.write_text("")
         self.env = self.viewer = self.recorder = None
+        self.ros_wrapper = None
         self.render_sensors = (
             not (config.run.headless or not config.viewer.enabled)
             if config.run.render_sensors is None else bool(config.run.render_sensors)
         )
         self.task = self.state = None
         self.rows, self.last_log = [], -1.0
+        self.attempt_row_start = 0
         self._sensor_warning_shown = False
         self.start_wall = None
         self.rng = np.random.default_rng(config.run.seed)
@@ -48,6 +54,12 @@ class WorkbenchSimulation:
         from h1_2_wbc.envs.workbench import WorkbenchEnvironment
 
         self.env = WorkbenchEnvironment(config=self.config)
+        if self.config.perception.pose_tracker.enabled:
+            from h1_2_wbc.perception.pose_tracker import PoseTrackerBridge
+            self.ros_wrapper = PoseTrackerBridge(
+                self.config.perception, self.env.vision,
+                record_frames=bool(self.config.task.get('pose_debug', False)),
+            )
         self.start_wall = time.monotonic()
         return self
 
@@ -60,18 +72,38 @@ class WorkbenchSimulation:
                 if self.viewer is not None:
                     self.viewer.close()
         finally:
+            close_task = getattr(self.task, "close", None)
+            if close_task is not None:
+                close_task()
+            if self.ros_wrapper is not None:
+                self.ros_wrapper.close()
             if self.env is not None:
                 self.env.close()
 
-    def make_task(self):
+    def make_task(self, *, sample_attempt=None):
         """Reset the physical state and recreate the task."""
+        previous = self.task
         self.task = self.task_factory(self.env.model, self.env.config, self.config)
-        reset_options = self.task.reset_options(self.rng)
+        reuse = getattr(self.task, "reuse_resources_from", None)
+        if reuse is not None and previous is not None:
+            reuse(previous)
+        close_task = getattr(previous, "close", None)
+        if close_task is not None:
+            close_task()
+        if self.ros_wrapper is not None:
+            self.ros_wrapper.reset()
+        if sample_attempt is None:
+            reset_options = self.task.reset_options(self.rng)
+        else:
+            reset_options = self.task.reset_options(self.rng, sample_attempt=sample_attempt)
+        # The first physical reset lets the planner derive its initial posture;
+        # the wrapper above alone owns the asynchronous FoundationPose reset.
         _, info = self.env.reset(options=reset_options)
         positions = self.task.initial_joint_positions(WorkbenchState(**info["state"]))
         _, info = self.env.reset(options={"joint_position": positions, **reset_options})
         self.state = WorkbenchState(**info["state"])
         self.task.reset(self.state)
+        self.attempt_row_start = len(self.rows)
         self.last_log = -1.0
 
     def make_episode(self):
@@ -100,7 +132,11 @@ class WorkbenchSimulation:
         if timed_out and not episode["reason"]:
             episode["reason"] = "Episode time limit reached"
         self.episodes.append(episode)
-        verdict = "success" if task.success else "failed"
+        if self.episode_checkpoint is not None:
+            with self.episode_checkpoint.open("a") as checkpoint:
+                checkpoint.write(json.dumps(episode) + "\n")
+        pose_only = bool(self.config.task.get("pose_only", False))
+        verdict = ("pose received" if task.success else "no pose") if pose_only else ("success" if task.success else "failed")
         end = "  (time limit)" if timed_out else ""
         print(
             f"episode {self.episode}/{self.config.run.episodes}: {verdict} in {episode['simulated_seconds']:.2f} s "
@@ -121,7 +157,11 @@ class WorkbenchSimulation:
             while self.viewer.is_running() and self.task is completed_task and self.task.finished:
                 self._render_tick()
             return self.viewer.is_running()
+        if self.ros_wrapper is not None:
+            self.ros_wrapper.reset()
         if self._run_finished():
+            if self.viewer.interactive and self.config.run.keep_window_open:
+                self._save_results(self._result())
             return False
         self.make_episode()
         self._start_trial_recording()
@@ -167,8 +207,31 @@ class WorkbenchSimulation:
         # Keep calling the task after DONE/FAILED so long-running interactive
         # sessions can maintain grasps and update their controller state.
         action = self.task.act(self.state)
+        if getattr(self.task, "reset_pose_tracker_requested", False):
+            if self.ros_wrapper is not None:
+                self.ros_wrapper.reset()
+            self.task.reset_pose_tracker_requested = False
+        should_resample = getattr(self.task, "should_resample", None)
+        if should_resample is not None and should_resample():
+            attempt = self.task.object_sample_attempts
+            print(f"trial {self.episode}: rejected sample {attempt} after standing: {self.task.reason}", flush=True)
+            # Telemetry uses the simulation clock of the final attempt.
+            del self.rows[self.attempt_row_start:]
+            self.make_task(sample_attempt=attempt + 1)
+            return
+        stance_target = getattr(self.task, "stance_target", None)
+        if stance_target is not None:
+            self.env.place_standing_robot(stance_target)
+            self.task.stance_target = None
         _, _, _, _, info = self.env.step(action)
         self.state = WorkbenchState(**info["state"])
+        if self.ros_wrapper is not None:
+            # env.step() returns its own legacy RGB-D observation cache. It is
+            # not the ROS service result and must never flow back into vision
+            # planning on an iteration without a new camera request.
+            from dataclasses import replace
+            self.state = replace(self.state, object_observation=None)
+            self.env.observation = None
         self._log_state()
 
     def _update_sensors(self):
@@ -177,7 +240,26 @@ class WorkbenchSimulation:
         if detect is None:
             return
         if self.render_sensors:
-            self.state = self.env.observe(detect=detect, force_camera=force)
+            if self.ros_wrapper is not None and detect == 'object':
+                from dataclasses import replace
+                # Render pixels without running the legacy 3-D estimator.
+                self.env.render_camera(force)
+                self.state = self.env.observe()
+                diagnostic_truth = None
+                if self.config.task.get('pose_only', False) and self.config.task.get('pose_debug', False):
+                    diagnostic_truth = {
+                        'position': self.state.object_position.tolist(),
+                        'quaternion_wxyz': self.state.object_quaternion.tolist(),
+                    }
+                self.ros_wrapper.publish(self.env.last_rgb, self.env.last_depth, diagnostic_truth=diagnostic_truth)
+                self.state = replace(self.state, object_observation=self.ros_wrapper.latest_observation())
+                if self.config.task.get('pose_only', False) and self.config.task.get('pose_debug', False):
+                    observation = self.state.object_observation
+                    if observation is not None:
+                        self.ros_wrapper.save_diagnostic(self.output / f'pose_debug_{self.episode:03d}', observation)
+                self.env.observation = None
+            else:
+                self.state = self.env.observe(detect=detect, force_camera=force)
         elif not self._sensor_warning_shown:
             print(
                 "Task requested camera data, but sensor rendering is disabled; "
@@ -213,8 +295,9 @@ class WorkbenchSimulation:
             self._advance()
             self._capture_frame()
         self.viewer.render()
-        if self.viewer.interactive and self.config.run.realtime and not paused:
-            delay = self.env.control_dt - (time.monotonic() - tick_wall)
+        if self.viewer.interactive and (paused or self.config.run.realtime):
+            interval = 1 / self.config.viewer.render_hz if paused else self.env.control_dt
+            delay = interval - (time.monotonic() - tick_wall)
             if delay > 0:
                 time.sleep(delay)
 
@@ -250,22 +333,20 @@ class WorkbenchSimulation:
             over, timed_out = self._trial_over()
             if over:
                 if not self._finish_trial(timed_out=timed_out):
-                    break
+                    if not (self.viewer.interactive and run.keep_window_open):
+                        break
+                    # A completed trial keeps its final pose while the viewer
+                    # continues polling input. R starts a new trial.
+                    finished_episode = self.episode
+                    while self.episode == finished_episode and self.viewer.is_running():
+                        self._render_tick(paused=True)
                 continue
             self._render_tick(paused=self._pausing())
         return self._finalize()
 
     def _run_finished(self):
-        """Report whether ending the current trial ends the whole run.
-
-        An interactive window may stay open after the last trial, but only that
-        trial can be kept: finished trials are always replaced by a new reset.
-        """
-        if self.episode < self.config.run.episodes:
-            return False
-        if self.viewer.interactive and self.config.run.keep_window_open:
-            return False
-        return True
+        """Report whether the current trial is the last scheduled trial."""
+        return self.episode >= self.config.run.episodes
 
     def _finalize(self):
         """Release media and write the results of whatever trials were recorded."""
@@ -304,6 +385,8 @@ class WorkbenchSimulation:
         env, task, cfg = self.env, self.task, self.config
         result = dict(
             task=cfg.task.name,
+            experiment_mode="pose_only" if cfg.task.get("pose_only", False) else "grasp",
+            grasp_attempted=not bool(cfg.task.get("pose_only", False)),
             backend="newton.solvers.SolverMuJoCo",
             use_mujoco_cpu=True,
             simulated_seconds=float(env.data.time),

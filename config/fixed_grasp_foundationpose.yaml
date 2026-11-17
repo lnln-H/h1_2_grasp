@@ -1,0 +1,22 @@
+defaults:
+  - fixed_grasp_foundationpose_retry
+  - _self_
+
+task:
+  curobo_elbow_path: true
+  curobo_return_seeds: 32
+  curobo_preflight_fallback: true
+  curobo_python: ${oc.env:CUROBO_PYTHON,/home/lnln/miniconda3/envs/Newton/bin/python}
+  outward_hand_yaw_deg: 25.0
+  prefer_opposite_grasp_on_retry: true
+  execution_obstacle_clearance: 0.003
+  curobo_descent_position_limit_m: 0.020
+  curobo_descent_orientation_limit_deg: 25.0
+
+controller:
+  ik:
+    min_elbow_outward_offset: 0.018
+
+run:
+  checkpoint_each_episode: true
+  output_dir: outputs/fixed_grasp_foundationpose

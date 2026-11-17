@@ -15,6 +15,11 @@ class ArmIK:
         self.qadr = model.jnt_qposadr[self.joint_ids]
         self.dofs = model.jnt_dofadr[self.joint_ids]
         self.settings = settings
+        self.tracking_damping = settings.get("tracking_damping")
+        if self.tracking_damping is not None and (
+            not np.isfinite(self.tracking_damping) or self.tracking_damping <= 0
+        ):
+            raise ValueError("controller.ik.tracking_damping must be positive")
         self.data = mujoco.MjData(model)
         self.hand_body = model.body("right_base_link").id
         self.torso_geom = model.geom("torso_collision").id
@@ -110,6 +115,8 @@ class ArmIK:
         site_name,
         orientation_site,
         orientation_weight=None,
+        *,
+        posture_reference=None,
     ):
         """Compute one bounded Jacobian-transpose update from measured qpos."""
         m, d, cfg = self.model, self.data, self.settings
@@ -138,6 +145,13 @@ class ArmIK:
         denominator = float(image @ image)
         alpha = min(float(cfg.transpose_gain), float(direction @ direction) / denominator) if denominator > 1e-15 else 0.0
         dq = alpha * direction
+        damping = self.tracking_damping if orientation_weight is None else None
+        if damping is not None:
+            # Preserve the active joint mask and the elbow checks below.
+            active_jac = jac[:, active]
+            dq[active] = active_jac.T @ np.linalg.solve(
+                active_jac @ active_jac.T + damping**2 * np.eye(error.size), error
+            )
         # SVD is used only to construct the exact null-space projector; no
         # Jacobian inverse or pseudoinverse is used for the primary task.
         active_jac = jac[:, active]
@@ -159,6 +173,10 @@ class ArmIK:
         secondary[self.shoulder_roll] += cfg.shoulder_roll_weight * min(
             0.0, cfg.shoulder_roll_target - q[self.shoulder_roll]
         )
+        if posture_reference is not None:
+            # Favor the validated GPU branch in the arm redundancy while
+            # the Cartesian update corrects for measured torso motion.
+            secondary = 0.25 * (posture_reference - q)
         dq[active] += projector @ secondary[active]
         # ``elbow_clearance`` is a soft posture preference handled in the
         # null space above.  Only the actual safety floor is allowed to modify

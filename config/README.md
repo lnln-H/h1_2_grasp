@@ -7,6 +7,7 @@
 | 文件/目录 | 内容 |
 | --- | --- |
 | `config.yaml` | 整机公共入口、组合默认组、运行时长/界面/输出 |
+| `standing_grasp.yaml` | 站立抓取入口，启用浮动基座、腿部 ONNX 策略和增量 IK |
 | `switch.yaml` | 选择 switch 的实验入口 |
 | `simulation/mujoco.yaml` | Newton 原生 MuJoCo CPU 后端、物理/控制/渲染频率、碰撞参数、CPU 接触标记尺寸、机器人 XML 路径、浮动基座和重力 |
 | `controller/pd.yaml` | PD、关节限速、双臂初始姿态、手型、IK 和末端朝向 |
@@ -39,17 +40,18 @@ Hydra。场景生成器只装配 XML、挂载相机和应用配置，不在 Pyth
 `controller.ik.min_elbow_outward_offset` 是硬下限，会检查终点和整段关节插值路径。
 默认期望为 0.10 m、硬下限为 0.02 m。
 
-`simulation.robot.floating_base=false` 为默认值，在生成场景中移除骨盆 freejoint；
-设为 `true` 可启用浮动基座。不修改官方源模型，也不影响物块的自由关节。
+`simulation.robot.floating_base` 默认跟随 `controller.standing.enabled`，普通抓取仍使用固定基座。
+`--config-name standing_grasp` 会打开骨盆 freejoint 并启用 50 Hz 腿部策略。
+`controller.standing.pelvis_height` 是站立抓取的重置高度，单位为米。
 `simulation.gravity=[0.0,0.0,-9.81]` 同时应用于 grasp、switch 和独立手编辑器；
 所有刚体的 `gravcomp` 为零；整机默认对双臂电机添加重力前馈。基座开关用于整机环境，独立手工具仍通过 mocap/weld
-控制腕部轨迹，并在重力下模拟手指和物块。当前没有站立平衡控制器。
+控制腕部轨迹，并在重力下模拟手指和物块。
 
 ```bash
 uv run --extra newton --extra vision h1-workbench task=grasp run.headless=true run.seconds=1
 uv run --extra newton --extra vision h1-workbench task=switch task.desired_on=false run.headless=true run.render_sensors=true
 uv run h1-build-scene task=switch
-uv run h1-workbench task=grasp simulation.robot.floating_base=true
+uv run --extra newton --extra vision --with onnxruntime python -m experiments.newton_grasp --config-name standing_grasp
 uv run h1-workbench task=switch --cfg job --resolve
 uv run h1-workbench task=grasp run.camera_window=true run.show_contacts=true
 uv run python scripts/hand_grasp_editor.py hand=left show_contacts=true
@@ -91,8 +93,9 @@ Hydra 另存命令行覆盖记录。wheel 内含相同配置，安装后也可�
 分别控制预览宽度与右下边距。
 
 腕部相机的内参与手眼外参标定在 `perception/rgbd.yaml` 的 `camera`、`hand_eye` 块中。
-相机直接挂在左右手掌根节点 `left_base_link` / `right_base_link` 上，感知只用机器人 FK
-乘固定外参求相机位姿，不读取 MuJoCo 相机的全局位姿。重新验证仿真手眼外参可运行：
+相机挂在左右手掌根节点 `left_base_link` / `right_base_link` 上。默认 ROS 仿真配置
+`perception.pose_tracker.use_mujoco_camera_pose=true` 使用渲染该图像的 MuJoCo 相机位姿；
+设为 `false` 时使用机器人 FK 和固定手眼外参。重新验证仿真手眼外参可运行：
 
 ```bash
 uv run python -m experiments.calibrate_hand_eye run.headless=true
@@ -103,8 +106,8 @@ FOV 视锥线框：四个角边长 0.12 m，绿色为右手相机、橙色为左
 光轴的短线。视锥只由查看器生成，不属于物理模型，不影响碰撞与动力学。
 
 `task.initialize_at_target_source` 选择抓取几何的目标定位来源：`sim`（默认，读仿真物块位姿）
-或 `vision`（腕部相机先到俯视观察位，用 RGB-D 顶面轮廓同时估计 XYZ 与 yaw，再返回
-与 `sim` 相同的初始关节姿态执行原抓取序列）。视觉规划不会读取仿真物块的位置或四元数；
+或 `vision`。启用 `perception.pose_tracker.enabled=true` 时，视觉位姿由 FoundationPose
+ROS 服务提供；否则使用本地 RGB-D 估计器。视觉规划不会读取仿真物块的位置或四元数；
 仿真真值仅保留用于随机生成场景和最终成功率评估。`last_run.json` 中的
 `localization_source` 与 `planning_object_position/quaternion` 会明确记录实际规划输入。
 

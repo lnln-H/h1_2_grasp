@@ -15,8 +15,16 @@ Unitree H1-2 + Inspire FTP Hand 的模型、调姿工具与抓取/开关实验�
 已按最新共享架构适配开关任务，开发入口为 `experiments/newton_switch.py`。阅读 [开关开发约定](docs/switch_framework_plan.md) 和 [本次验收记录](docs/switch_validation.md)。安装依赖后可直接打开 `开关控制.code-workspace`，在 VS Code 选择“开启墙面开关”或“关闭墙面开关”后按 F5。
 
 默认 `task.position_source=sim`，读取仿真真实位姿，不依赖 ROS 2 或 FoundationPose。图形窗口定位后等待 **B 开灯 / N 关灯**，伸出食指实际按压；完成后保持状态，可连续下达下一条指令，无需 R。开关在 **8×8 cm** 区域内随机初始化，仅启动或主动 R 重置时采样。设置 `task.position_source=vision` 可切回腕部 RGB-D 定位。肩肘使用 35、腕部 14 的 PD 刚度与重力前馈。`experiments.verify_switch` 验证开启、关闭、偏移面板及目标不可见时禁止按压。Linux Wayland 图形运行需在进程启动前设置 `PYGLFW_LIBRARY_VARIANT=x11`（VS Code 配置已设置）。
+按用途查阅 [docs 文档索引](docs/README.md)。
 
 ## 安装与运行
+
+本项目有两种相互独立的运行方式：下面的 `uv` 命令用于普通 Newton 环境；
+FoundationPose + ROS 2 的双环境运行请使用
+[日常运行命令](docs/run_standing_grasp.txt)或[FoundationPose/ROS 运行手册](docs/foundationpose_newton.md)。不要在 ROS Pixi
+环境 `.pixi/envs/default` 上运行没有 `--inexact` 的 `uv sync`：它可能移除
+Conda 安装的 ROS 包。仓库目录和生成文件说明见
+[项目目录与代码职责](docs/architecture.md)。
 
 ```bash
 uv sync --python 3.12 --extra newton --extra vision
@@ -31,11 +39,15 @@ uv run python -m experiments.newton_grasp
 uv run python -m experiments.newton_switch
 # 用标定腕部 RGB-D 估计物块 XYZ + yaw（默认仍用仿真物块位姿）
 uv run python -m experiments.newton_grasp task.initialize_at_target_source=vision run.render_sensors=true
-# 验证仿真中的手眼外参
+# 运行腕部相机的图像手眼标定仿真
+uv run --extra vision python -m experiments.hand_eye simulate
+# 核对模型 XML 和配置中的手眼外参
 uv run python -m experiments.calibrate_hand_eye run.headless=true
 # 启动时显示实际接触
 uv run python -m experiments.newton_grasp run.show_contacts=true
 ```
+
+手眼标定的仿真、实机采集和外参部署见[手眼标定操作手册](docs/hand_eye.md)。
 
 右臂笛卡尔目标支持两种 IK 执行方式。默认先完整求解一次并缓存目标关节构型，之后只做
 关节空间插补：
@@ -52,6 +64,31 @@ uv run python -m experiments.newton_grasp controller.ik.method=incremental
 
 两种方式共享关节限位、肘部间隙和单步限幅配置。`solve_then_interpolate` 只在笛卡尔目标
 发生变化时重新求解；重复发布完全相同的目标会继续使用缓存解。
+
+### 浮动基座站立抓取
+
+```bash
+uv run --extra newton --extra vision --with onnxruntime python -m experiments.newton_grasp \
+  --config-name standing_grasp run.seed=7
+```
+
+追加 `run.headless=true run.realtime=false run.require_success=true` 可无窗口复现并检查抓取是否成功。
+结果写入 `outputs/standing_grasp`。已有 Python 环境可以直接运行相同的模块命令，环境中需要
+`onnxruntime`，也可用已有的 `onnx` 参考推理后端。
+
+此配置启用骨盆自由关节，以 50 Hz 向 `h1_2_lower_body_mode` 策略输入躯干 IMU、双腿和腰部关节状态。
+策略观测为 354 维，最后一维是站立/走动模式。视觉抓取调整站位后，腿部速度指令根据骨盆位置误差和速度计算，直到该轮结束。其余阶段使用零速度指令。
+ONNX 只控制 12 个腿关节，增量 IK 根据实测基座位姿更新右臂目标，原抓取状态机负责闭手和抬升。
+每次重置恢复策略的默认腿部姿态并清空观测历史。默认加载本项目内的 `src/h1_2_wbc/assets/standing/policy.onnx`，
+这是 `h1_2_lower_body_mode` 从 `model_29999.pt` 导出的权重，运行时只需本项目内的副本。
+可通过 `controller.standing.model_path` 指定同一 354 维观测接口的 ONNX 权重。
+
+#### 固定下半身的 FoundationPose 抓取
+
+日常入口使用 `--config-name fixed_grasp_foundationpose`。cuRobo 优先规划，
+全部候选不通过时，同一份视觉观测交给 MuJoCo IK。站立实验使用
+`--config-name standing_grasp`。环境启动、批量运行和结果说明见
+[运行手册](docs/run_standing_grasp.txt)。
 
 如果使用已有 Conda 环境，必须用将要运行程序的同一个 Python 安装项目；不同
 虚拟环境的包互不共享。推荐 editable 安装，这样修改 `src/` 后立即生效：
@@ -70,7 +107,7 @@ cd /home/lnln/sim/newton_h1_2_scene
 [config/task/grasp.yaml](config/task/grasp.yaml) 的 `object_xy_region` 控制；设置
 `task.randomize_object=false` 可恢复 XML 固定位置。随机化只发生在 reset，抓取过程中
 物块始终是受重力和接触作用的动态刚体。默认在中心 `[0.115,-0.29] m`、半宽
-`[0.10,0.09] m` 的矩形内均匀采样。
+`[0.10,0.09] m` 的椭圆内按面积均匀采样。
 整张物理桌面超过单只固定右臂的可达范围。
 
 若出现 `ModuleNotFoundError`，先用同一个解释器执行
@@ -90,7 +127,7 @@ MuJoCo 自身的碰撞求解。默认 **500 Hz 物理、50 Hz 控制、50 Hz 目
 后端显示黄色接触点、绿色法向和红色接触力；仅有几何接触而无约束力时不显示力箭头。
 `Contact Mode` 控制黄色点，它不区分粘着和滑动；各层可通过 ViewerGL 的选项单独开关。
 MuJoCo-Warp 使用 Newton 原生接触显示。接触显示支持两种数据接口，但当前工作台环境
-仍只实现 MuJoCo CPU 后端；本机无 CUDA，尚未进行 GPU 实机验证。
+仍只实现 MuJoCo CPU 物理后端；FoundationPose 的 GPU 运行另见 ROS 运行手册。
 
 所有入口使用 Hydra 的 `key=value` 覆盖配置，不再使用旧 argparse 参数：
 

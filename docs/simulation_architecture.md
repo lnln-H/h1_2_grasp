@@ -259,7 +259,8 @@ uv run python -m experiments.newton_grasp run.headless=true run.seconds=1 contro
 
 ### 修改浮动基座或后端
 
-默认 `simulation.robot.floating_base=false`：生成场景时固定骨盆。设为 `true` 可启用浮动基座，但当前没有站立/平衡控制器，重力仍然开启，机器人可能倒下。把基座设为浮动不是添加一个平衡策略；若要研究自由站立，必须设计相应控制和评估。
+默认生成场景时固定骨盆。`standing_grasp` 预设同时启用浮动基座和 50 Hz 下肢策略。
+站立视觉抓取的运行步骤见[日常运行命令](run_standing_grasp.txt)。
 
 若以后迁移 GPU 后端，也需要验证模型导入、状态和关节映射、控制信号、接触、传感器和数值结果。替换 Viewer 或接触显示接口不等于已完成物理后端迁移。
 
@@ -289,4 +290,89 @@ uv run python -m experiments.newton_switch run.headless=true run.output_dir=outp
 
 实际开发中先建立可重复的基线，再一次改变一类因素，保留配置与输出，对比结果。这样才能区分策略问题、模型问题、感知问题和数值问题。
 
-更详细的运行命令、最小任务示例和逐步修改场景的方法见[开发指南](student_guide.md)；配置字段见[配置说明](../config/README.md)。
+配置字段见[配置说明](../config/README.md)。
+
+## 10. 动手写一个最小任务
+
+
+在仓库中新建 `experiments/hold_pose.py`。这个任务复用抓取场景和 `TaskMotion`，保持当前控制目标一秒后结束。
+
+```python
+import hydra
+
+from h1_2_wbc.apps.workbench import run_experiment
+from h1_2_wbc.configuration import CONFIG_DIR
+from h1_2_wbc.tasks.motion import TaskMotion
+
+
+class HoldPoseTask:
+    def __init__(self, model, metadata, config):
+        self.motion = TaskMotion(model, metadata, config)
+
+    def reset_options(self, rng):
+        return {}
+
+    def initial_joint_positions(self, state):
+        return self.motion.reset(state)
+
+    def set_hand(self, closure):
+        self.motion.set_hand(closure)
+
+    def reset(self, state):
+        self.motion.update(state)
+        self.start = state.time
+        self.stage = "HOLD"
+        self.finished = False
+        self.success = False
+        self.reason = ""
+        self.events = []
+
+    def camera_request(self, state):
+        return None, False  # 本任务不请求图像
+
+    def act(self, state):
+        self.motion.update(state)
+        if state.time - self.start >= 1.0:
+            self.stage = "DONE"
+            self.finished = self.success = True
+            self.events.append({"time": round(state.time, 3), "stage": self.stage})
+        return self.motion.action()
+
+    def result_details(self, state):
+        return {"hold_time_s": state.time - self.start}
+
+
+@hydra.main(version_base="1.3", config_path=str(CONFIG_DIR), config_name="config")
+def main(config):
+    run_experiment(config, HoldPoseTask)
+
+
+if __name__ == "__main__":
+    main()
+```
+
+运行后查看结果。
+
+```bash
+uv run python -m experiments.hold_pose run.headless=true run.seconds=2 run.output_dir=outputs/hold_pose
+cat outputs/hold_pose/last_run.json
+```
+
+应看到 `stage` 为 `DONE`、`success` 为 `true`，仿真时间约为 1 秒。由于该示例将“运行够一秒”定义为成功，它**不代表**机器人完成了抓取或维持了指定误差。真实任务需要根据目标、测量状态、接触和超时设计判据。
+
+接下来可尝试只改任务侧：在不改变环境的情况下，让手从张开变为闭合，记录状态阶段，再尝试使用 `task.motion.move(...)` 移动右手。IK 目标不可达时会抛出错误；先检查工作空间、目标姿态和关节限制。新建完整场景任务时，还需要提供适合该场景的 `config/task/`、`config/scene/` 和 XML；`experiments/launch.py` 当前只分发 grasp/switch，新任务可先通过 `python -m experiments.<模块名>` 直接运行。
+
+## 11. 动手改场景
+
+以抓取为例，复制 `src/h1_2_wbc/assets/scenes/grasp.xml` 为 `grasp_student.xml`，
+修改桌子位置或物块定义，再通过 Hydra 指定新场景。箱体的 MuJoCo `size` 是半尺寸，
+物块尺寸应与使用的抓姿模板和视觉网格对应。
+
+```bash
+uv run python -m experiments.newton_grasp scene.xml=scenes/grasp_student.xml \
+  run.headless=true run.output_dir=outputs/grasp_student
+```
+
+运行前可追加 `--cfg job --resolve` 查看生效配置。另存输出目录便于比较
+`scene/scene.xml`、接触和任务结果。需要改环境接口时，检查新增观测或动作如何通过
+`WorkbenchState`、`step()` 和任务使用，并运行上面的模型与环境验收。

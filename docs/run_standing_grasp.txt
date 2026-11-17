@@ -1,0 +1,166 @@
+H1-2 日常运行手册 · FoundationPose 抓取
+
+固定下半身的批量主入口是 fixed_grasp_foundationpose。它先用 cuRobo
+为物块上方和闭手点分别求解，每点最多返回 32 个候选，并检查下降、
+试提和抬升路径。当全部 cuRobo 候选未通过时，用同一次视觉观测重新
+尝试 MuJoCo IK。物块在每轮只摆放一次。闭手等阶段失败后可重新观察
+并抓一次，仍计在同一轮里，分母不增加。
+
+standing_grasp 是单独的浮动底座和腿部策略实验。当前 cuRobo 构型执行
+适用于固定下半身。下面的批量主命令、回退策略和已验证的成功率均指
+固定下半身。涉及站立测试时请使用末尾的站立命令并单独记录结果。
+
+一、终端 A · 启动 FoundationPose
+
+cd /home/lnln/pose_tracker_ros2
+source .pixi/envs/default/setup.bash
+source install/setup.bash
+export PATH="$PWD/.pixi/envs/default/bin:$PATH"
+export ROS_DOMAIN_ID=25 RMW_IMPLEMENTATION=rmw_cyclonedds_cpp
+unset ROS_LOCALHOST_ONLY
+export ROS_LOG_DIR="${ROS_LOG_DIR:-/tmp/h1-ros-logs-$UID}"
+export POSE_TRACKER_SAM2_COMPILED=0
+
+ros2 launch pose_tracker_bringup tracker.launch.py \
+  image:=/newton/wrist/image \
+  depth:=/newton/wrist/depth \
+  camera_info:=/newton/wrist/camera_info
+
+等 pose_tracker 和 segmenter 都显示 ready，保持终端 A 运行。
+同一个 ROS 域和话题上一次只运行一个 Newton 抓取进程。
+
+二、终端 B · 初始化 Newton 和 cuRobo
+
+cd /home/lnln/sim/newton_h1_2_scene
+source .pixi/envs/default/setup.bash
+source ros_ws/install/setup.bash
+export PATH="$PWD/.pixi/envs/default/bin:$PATH"
+export PYTHONPATH="$PWD:$PWD/src${PYTHONPATH:+:$PYTHONPATH}"
+export ROS_DOMAIN_ID=25 RMW_IMPLEMENTATION=rmw_cyclonedds_cpp
+unset ROS_LOCALHOST_ONLY
+export ROS_LOG_DIR="${ROS_LOG_DIR:-/tmp/h1-ros-logs-$UID}"
+
+保留 PYTHONPATH。否则 Python 可能加载 Pixi 环境里已安装的旧版本。
+Newton 在 Pixi 环境运行。cuRobo 默认由
+/home/lnln/miniconda3/envs/Newton/bin/python 子进程执行，不必在这里激活
+Conda。安装在其他位置时，先 export CUROBO_PYTHON=/绝对路径/bin/python。
+若报 CUDA、导入或子进程错误，先检查 GPU 和 cuRobo 环境。MuJoCo 回退
+针对没有通过预检的抓取候选，依赖或运行时错误需要单独处理。
+
+三、有窗口 · 先跑一轮看动作
+
+OUT="outputs/fp_hybrid_visual_$(date +%Y%m%d_%H%M%S)"
+.pixi/envs/default/bin/python -u -m experiments.newton_grasp \
+  --config-name fixed_grasp_foundationpose \
+  task.randomize_object=false run.episodes=1 \
+  run.headless=false run.realtime=true run.keep_window_open=true \
+  run.show_contacts=true run.capture.stage_frames=true run.capture.final_frame=true \
+  "run.output_dir=$OUT"
+
+空格暂停或继续，Esc 关闭窗口。结束时默认停在末帧。多轮有窗口运行
+可改 run.episodes=5，前四轮自动切换，第五轮后保留窗口。希望窗口
+自动关闭则设 run.keep_window_open=false。正式统计时不要按 R 重置；
+它会改变实际看到的尝试序列。
+
+四、大批次 · 推荐不打开窗口
+
+OUT="outputs/fp_hybrid_seed2026_n100_$(date +%Y%m%d_%H%M%S)"
+mkdir -p "$OUT"
+set -o pipefail
+.pixi/envs/default/bin/python -u -m experiments.newton_grasp \
+  --config-name fixed_grasp_foundationpose \
+  task.randomize_object=true run.seed=1 run.episodes=50 \
+  run.headless=true run.render_sensors=true run.realtime=false \
+  run.keep_window_open=false run.episode_pause=0 \
+  "run.output_dir=$OUT" 2>&1 | tee "$OUT/console.log"
+
+批量先改成 run.episodes=5 确认视觉和 GPU 正常，再开启长任务。每批用
+不同的 OUT。无窗口时仍要保留 run.render_sensors=true，否则
+FoundationPose 收不到腕部 RGB-D。首次 cuRobo 求解可能等待 CUDA
+初始化，后续轮次复用同一个 CUDA 子进程。默认关闭录屏和截图以省时间、
+磁盘。大量实验可分成若干批次、使用不同 seed 并单独留档。
+
+常用选项
+  run.episodes=N              每批计划轮数。
+  run.seconds=120             每轮仿真时间上限，包括视觉、抓取和重试。
+  run.seed=2026               固定仿真摆放的随机序列。在线估计仍可能波动。
+  task.randomize_object=false 每轮都使用场景默认摆放，适合演示或回归。
+  task.randomize_object=true  每轮开始随机摆放一次。默认采样 XY 椭圆，
+                             并随机物块绕竖轴的朝向。
+  task.randomize_object_yaw=false  固定物块朝向，仍可随机 XY。
+  task.vision_grasp_retries=0  关闭失败后的重新观察和抓取。
+  run.log_hz=10               调整逐步 CSV 的记录频率。
+  run.capture.video=true      录制画面。可搭配 run.capture.fps=25。
+  run.capture.stage_frames=true 保存阶段切换截图。
+  run.capture.final_frame=true  保存最后一帧。
+  run.camera_window=false     有窗口时隐藏腕部相机画面，视觉计算继续运行。
+
+做对照时同一 seed、轮数、摆放范围和时限，使用不同 OUT。仅 cuRobo
+加 task.curobo_preflight_fallback=false。仅 MuJoCo IK 加
+task.curobo_elbow_path=false。两组都保留 task.resample_infeasible_object=false。
+run.require_success=true 只会在全批没有任何成功时返回错误；统计成功率请
+读结果文件。
+
+五、结果在哪里、怎么读
+
+默认目录为
+/home/lnln/sim/newton_h1_2_scene/outputs/fixed_grasp_foundationpose/
+设置 run.output_dir 后以该选项为准。上面的大批次命令还保存完整控制台。
+
+  config.yaml             实际生效的配置，包括求解器、seed 和轮数。
+  scene/scene.xml         本批仿真使用的场景模型。
+  console.log             使用 tee 时生成，包含每轮成功、失败原因和阶段。
+  hydra/                  模块启动时的 Hydra 日志目录。
+  episodes.jsonl          逐轮追加，每行一条完成轮次。固定下半身主预设
+                          默认开启；中断后可读已完成轮次，不自动续跑。
+  episodes.json           正常收尾后的逐轮 JSON 数组。
+  last_run.json           最后一轮明细，加上整批 episodes、成功数、
+                          超时数和 success_rate。提前关闭时 success_rate
+                          的分母仍是计划轮数；实际完成数见 episodes_run。
+  telemetry.csv           正常收尾时输出。每行是某轮某仿真时刻的阶段、
+                          物块 XYZ、手物接触数和最大电机力矩。
+  final.png、frames/、video.mp4
+                          按 capture 选项生成。第 2 轮起文件和目录带
+                          episode_002_ 等前缀。
+
+逐轮结果优先看 success、reason、stage、timed_out 和 lift_height_m。
+planning_observation_source=foundationpose 表明这一轮接受了在线视觉位姿。
+initial_object_position、initial_object_quaternion 是初始摆放；
+planning_object_position、planning_object_quaternion 是视觉规划输入；
+object_sample_attempts=1 表明该轮只摆放了一次。
+grasp_ik_backend 是最后选中抓姿的求解器；curobo_fallback_events 是回退
+发生的时刻；curobo_paths_executed 记录请求执行的 cuRobo 关节目标阶段与
+规划误差。两类日志配合 success 看。grasp_candidate_diagnostics 可查
+模板、对称分支、位置和角度误差、路径间隙。vision_retry_events 与
+test_lift_diagnostics 用于定位重新观察和试提失败。
+
+批量运行时，可以在另一个终端到同一工作目录，使用下面的命令查看当前
+已完成比例。将路径换成本次 OUT。正常结束也可直接读 last_run.json。
+
+python - /实际输出目录/episodes.jsonl <<'PY'
+import json
+import sys
+with open(sys.argv[1], encoding="utf-8") as stream:
+    rows = [json.loads(line) for line in stream if line.endswith("\n") and line.strip()]
+successes = sum(row["success"] for row in rows)
+print(f"已完成 {len(rows)} 轮，成功 {successes} 轮")
+if rows:
+    print(f"已完成轮次成功率 {successes / len(rows):.1%}")
+for row in rows:
+    if not row["success"]:
+        print(row["episode"], row["stage"], row["reason"])
+PY
+
+六、浮动底座站立抓取 · 独立实验
+
+使用同一套终端 A 和终端 B 环境。站立配置加载腿部策略，本命令使用
+当前站立控制器和 MuJoCo IK。日志应出现视觉定位与抓取阶段。结果另存
+一个目录，成功率不要和固定下半身的数据合并。
+
+OUT="outputs/standing_fp_visual_$(date +%Y%m%d_%H%M%S)"
+.pixi/envs/default/bin/python -u -m experiments.newton_grasp \
+  --config-name standing_grasp \
+  task.initialize_at_target_source=vision perception.pose_tracker.enabled=true \
+  task.resample_infeasible_object=false task.randomize_object=false \
+  run.headless=false run.render_sensors=true run.episodes=1 run.seconds=120 \
+  "run.output_dir=$OUT"

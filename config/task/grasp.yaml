@@ -14,17 +14,27 @@ object_yaw_range: [-3.14159265358979, 3.14159265358979]
 # Rejection-sample position/yaw until at least one configured grasp passes the
 # wrist-rotation, IK, elbow, and whole-hand path preflight.
 object_sample_max_attempts: 50
+resample_infeasible_object: true
 initialize_at_target: false
 # Localization input for the saved-pose grasp geometry.
 #   sim    : use the simulator object pose (default, validated behaviour)
 #   vision : use calibrated eye-in-hand RGB-D for both target XYZ and yaw
 # The simulator pose remains available only for scene generation and scoring.
 initialize_at_target_source: sim
+base_reposition:
+  enabled: false  # standing_grasp enables this for vision localization
+  object_standoff_m: 0.56  # provisional pelvis-to-object target normal to table edge
+  min_table_standoff_m: 0.28  # provisional lower bound on planned distance to near edge
+  position_tolerance_m: 0.04
+  settle_speed_m_s: 0.04
+  settle_seconds: 0.5
+  settle_timeout_seconds: 5.0
 initial_hold_seconds: 1.0
 elbow_open_seconds: 1.0
 prepare_arm:
   right_shoulder_roll_joint: -0.4
 safe_transit_clearance: 0.08
+execution_obstacle_clearance: null  # m; null disables the fixed-base arm guard
 safe_lift_seconds: 2.0
 above_object_seconds: 3.0
 descent_seconds: 2.5
@@ -32,7 +42,9 @@ observe: [0.05725309, -0.30413342, 1.00683371]
 # Desired wrist-camera pose for full visual localization. Identity rotation
 # makes the optical -Z axis point vertically down at the whole randomization
 # region. It is converted to a grasp-site IK target through hand-eye geometry.
-vision_camera_position: [0.115, -0.29, 1.35]
+# Keep the viewing wrist above the tabletop/object during the camera approach.
+# A 1.35 m camera target pushed some objects before localization.
+vision_camera_position: [0.115, -0.29, 1.50]
 vision_camera_rotation: [[1, 0, 0], [0, 1, 0], [0, 0, 1]]
 initial_site: grasp_site
 # null compares grasp candidates with the actual wrist orientation after the
@@ -40,15 +52,16 @@ initial_site: grasp_site
 initial_rotation: null
 initial_orientation_site: true
 grasp_pose: null  # non-null: force one pose and bypass automatic candidate selection
+enforce_initial_rotation_gate: true  # legacy template filter, independent of joint limits
+outward_hand_yaw_deg: 0.0  # optional whole-hand yaw fallback about the world vertical
 grasp_poses:  # automatic candidates; ignored when grasp_pose is set explicitly
-  # First require IK reachability and a collision-free thumb path, then enforce
-  # an anatomical wrist-turn limit so a reverse-wrist branch cannot be chosen.
+  # The optional initial rotation gate is a legacy grasp preference.
   - path: grasp_poses/ftp_right_migrated.json
     enabled: true
     selection_bias: 0.0
     approach_thumb_yaw: 1.1641
     max_initial_rotation_error_deg: 75.0
-    # Direct interpolation uses the same anatomical wrist-turn limit.
+    # Direct interpolation uses the same template preference when enabled.
     max_initial_rotation_error_deg_one_shot: 75.0
   - path: grasp_poses/ftp_right_upright.json
     # This editor pose contains deep hand/object penetrations in its saved
@@ -69,6 +82,8 @@ pose_selection_position_weight: 0.0
 # solution is not preferred over a more robust symmetric branch.
 pose_selection_ik_position_tolerance: 0.025
 pose_selection_ik_orientation_tolerance_deg: 30.0
+curobo_descent_position_limit_m: null
+curobo_descent_orientation_limit_deg: null
 pose_selection_ik_quality_weight: 0.25
 # Reject candidates whose nominal open-hand transit/descent brings any hand
 # collision geometry into the object before the final intended contact zone.
@@ -77,9 +92,16 @@ pose_selection_thumb_precontact_height: 0.01  # m above the saved grasp pose
 # Tracking and IK residuals can consume several millimetres, so require a
 # 12 mm buffer for every right-hand collision geom, not just the thumb.
 pose_selection_min_hand_object_clearance: 0.012
+pose_selection_fallback_hand_clearance: null
+vision_grasp_retries: 0
+prefer_opposite_grasp_on_retry: false
 # Default for pose entries that do not specify approach_thumb_yaw.
 approach_thumb_yaw: 0.8  # rad
 use_saved_pose: true
+curobo_preflight_fallback: false
+curobo_elbow_path: false
+curobo_return_seeds: 1
+curobo_python: null  # optional separate CUDA Python for ROS deployments
 symmetry_angle_deg: 180  # 0 or 180 about the object local Z axis
 # null uses both symmetric candidates. A list such as [180] is useful for
 # diagnosing or forcing one branch without changing the saved pose.
