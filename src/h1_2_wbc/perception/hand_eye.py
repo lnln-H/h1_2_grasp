@@ -1,5 +1,6 @@
 """Eye-in-hand calibration from camera images and synchronized robot FK."""
 
+from dataclasses import dataclass
 from itertools import combinations
 
 import cv2
@@ -24,8 +25,81 @@ def grid_board(marker_m=0.030, gap_m=0.008):
     return cv2.aruco.GridBoard((4, 3), marker_m, gap_m, dictionary)
 
 
-def observe_board(image, board, intrinsics, distortion, rng=None, noise_px=0.0):
-    """Return T_optical_target and reprojection RMS, or None for a rejected image."""
+@dataclass(frozen=True)
+class Checkerboard:
+    """DFvision Q12-200-15, with origin at the first inner corner beside a black outer square."""
+
+    columns: int = 11
+    rows: int = 8
+    square_size_m: float = 0.015
+
+    def __post_init__(self):
+        if (self.columns, self.rows) != (11, 8):
+            raise ValueError("DFvision Q12-200-15 requires 11 x 8 inner corners (12 x 9 squares)")
+        if not np.isfinite(self.square_size_m) or self.square_size_m <= 0:
+            raise ValueError("Square size must be positive metres")
+
+    def object_points(self):
+        xy = np.mgrid[:self.columns, :self.rows].T.reshape(-1, 2)
+        return np.column_stack((xy, np.zeros(len(xy)))) * self.square_size_m
+
+    def definition(self):
+        return {
+            "type": "checkerboard",
+            "model": "DFvision Q12-200-15",
+            "inner_corners": [self.columns, self.rows],
+            "square_size_m": self.square_size_m,
+            "origin": "inner_corner_adjacent_to_black_outer_corner",
+        }
+
+
+def board_from_dataset(dataset):
+    """Older ArUco manifests retain their original interpretation."""
+    spec = dataset.get("board")
+    if spec is None:
+        return grid_board(dataset["marker_length_m"], dataset["marker_gap_m"])
+    if spec["type"] != "checkerboard":
+        raise ValueError(f"Unsupported board type: {spec['type']}")
+    columns, rows = spec["inner_corners"]
+    return Checkerboard(columns, rows, spec["square_size_m"])
+
+
+def detect_board_points(image, board):
+    """Return matched 3D/2D points. A checkerboard must have all 88 corners visible."""
+    if isinstance(board, Checkerboard):
+        gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY) if image.ndim == 3 else image
+        found, corners = cv2.findChessboardCornersSB(
+            gray, (board.columns, board.rows),
+            flags=cv2.CALIB_CB_NORMALIZE_IMAGE | cv2.CALIB_CB_EXHAUSTIVE | cv2.CALIB_CB_ACCURACY,
+        )
+        if not found:
+            return None
+        uv = corners.reshape(-1, 2).astype(float)
+        xyz = board.object_points()
+        # A 12 x 9 board has opposite colors at diagonally opposite outer corners.
+        # Anchor the first inner corner next to the BLACK outer corner. This removes
+        # the 180-degree corner-order ambiguity independently in each image.
+        homography, _ = cv2.findHomography(xyz[:, :2] / board.square_size_m, uv)
+        if homography is None:
+            return None
+        offsets = np.array([[x, y] for y in (-0.08, 0, 0.08) for x in (-0.08, 0, 0.08)])
+        cells = np.array([[-0.5, -0.5], [0.5, -0.5], [-0.5, 0.5], [0.5, 0.5]])
+        pixels = cv2.perspectiveTransform(
+            (cells[:, None, :] + offsets).reshape(-1, 1, 2).astype(np.float32), homography,
+        ).reshape(4, len(offsets), 2)
+        if (np.any(pixels < 0) or np.any(pixels > np.array(gray.shape[::-1]) - 1)):
+            return None
+        values = cv2.remap(
+            gray, pixels[:, :, 0].astype(np.float32), pixels[:, :, 1].astype(np.float32),
+            cv2.INTER_LINEAR,
+        ).mean(axis=1)
+        contrast = float((values[1] + values[2] - values[0] - values[3]) / 2)
+        if abs(contrast) < 20:
+            return None
+        if contrast < 0:
+            uv = uv[::-1].copy()
+        return xyz, uv
+
     params = cv2.aruco.DetectorParameters()
     params.cornerRefinementMethod = cv2.aruco.CORNER_REFINE_SUBPIX
     corners, ids, _ = cv2.aruco.ArucoDetector(board.getDictionary(), params).detectMarkers(image)
@@ -37,8 +111,17 @@ def observe_board(image, board, intrinsics, distortion, rng=None, noise_px=0.0):
         return None
     xyz = np.concatenate([object_points[i] for i, _ in detected]).astype(float)
     uv = np.concatenate([corner for _, corner in detected]).astype(float)
+    return xyz, uv
+
+
+def observe_board(image, board, intrinsics, distortion, rng=None, noise_px=0.0):
+    """Return T_optical_target and reprojection RMS, or None for a rejected image."""
+    points = detect_board_points(image, board)
+    if points is None:
+        return None
+    xyz, uv = points
     if noise_px:
-        uv += rng.normal(0, noise_px, uv.shape)
+        uv = uv + rng.normal(0, noise_px, uv.shape)
     ok, rvec, tvec = cv2.solvePnP(xyz, uv, intrinsics, distortion)
     if not ok:
         return None

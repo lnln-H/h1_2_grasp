@@ -43,11 +43,19 @@ def quaternion_wxyz(rotation) -> np.ndarray:
 
 def world_from_camera_pose(camera_position, camera_rotation, position_ros, orientation_xyzw):
     """Convert ``T_ros-optical_object`` into Newton/MuJoCo world coordinates."""
-    R_world_camera = np.asarray(camera_rotation, dtype=float)
+    return world_from_optical_pose(
+        camera_position,
+        np.asarray(camera_rotation, dtype=float) @ _MUJOCO_FROM_ROS_OPTICAL,
+        position_ros, orientation_xyzw,
+    )
+
+
+def world_from_optical_pose(camera_position, camera_rotation, position_ros, orientation_xyzw):
+    """Compose world-to-optical and optical-to-object poses, without axis flips."""
+    R_world_optical = np.asarray(camera_rotation, dtype=float)
     p_world_camera = np.asarray(camera_position, dtype=float)
-    R_camera_object = rotation_from_xyzw(orientation_xyzw)
-    R_world_object = R_world_camera @ _MUJOCO_FROM_ROS_OPTICAL @ R_camera_object
-    p_world_object = p_world_camera + R_world_camera @ _MUJOCO_FROM_ROS_OPTICAL @ np.asarray(position_ros, dtype=float)
+    R_world_object = R_world_optical @ rotation_from_xyzw(orientation_xyzw)
+    p_world_object = p_world_camera + R_world_optical @ np.asarray(position_ros, dtype=float)
     return p_world_object, quaternion_wxyz(R_world_object)
 
 

@@ -83,15 +83,15 @@ placements. The initial red-object detector supplies one 2-D SAM2 prompt;
 the controller uses only the resulting FoundationPose 6-D pose.
 
 For floating-base standing grasps, add `--config-name standing_grasp` after
-`experiments.newton_grasp`. After localization, the arm returns to its initial
-posture and the simulator stages the pelvis along the inward normal of the
-robot-facing table edge. The target edge distance is the larger of 0.28 m and
-0.56 m minus the observed block depth. A simulated horizontal force holds
-this position while the leg policy controls the joints. Candidate preflight
-then uses the measured pelvis pose and the observed block pose.
-`base_reposition` in the run result records the target and measured positions.
-The standing preset writes to `outputs/standing_grasp` and
-`task.base_reposition.enabled=false` disables this placement step.
+`experiments.newton_grasp`. The bundled `h1_2_policy_8287_nominal` controls
+the 12 leg joints at 50 Hz using 339-dimensional observations. Automatic
+base repositioning is disabled by default (`task.base_reposition.enabled=false`),
+so the policy receives zero velocity commands. If repositioning is enabled,
+the host generates velocity commands from pelvis position and velocity errors.
+Candidate preflight uses the measured pelvis pose and observed block pose;
+incremental arm IK tracks world-frame goals as the floating base moves.
+The standing preset writes to `outputs/standing_grasp`. Model details and
+validation scope are documented in [the run guide](run_standing_grasp.txt).
 
 ### Terminal C — live monitor
 

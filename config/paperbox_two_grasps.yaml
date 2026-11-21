@@ -1,0 +1,19 @@
+# Simulation-only candidate comparison; not a real-robot deployment profile.
+defaults:
+  - paperbox_grasp
+  - _self_
+
+task:
+  grasp_pose: null
+  grasp_poses:
+    - path: grasp_poses/ftp_right_paperbox.json
+      enabled: true
+      selection_bias: 0.0
+      approach_thumb_yaw: 1.1641
+    - path: grasp_poses/ftp_right_paperbox_upright.json
+      enabled: true
+      selection_bias: 0.25
+      approach_thumb_yaw: 1.1641
+
+run:
+  output_dir: outputs/paperbox_two_grasps

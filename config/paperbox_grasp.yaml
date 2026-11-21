@@ -1,0 +1,27 @@
+# Carton: 85 mm across the pinch, 140 mm long, 105 mm upright.
+defaults:
+  - standing_grasp
+  - _self_
+
+scene:
+  xml: scenes/paperbox.xml
+
+perception:
+  pose_tracker:
+    mesh_path: assets/foundationpose/paperbox_85x140x105.obj
+  object:
+    half_extents: [0.0425, 0.070, 0.0525]
+
+task:
+  # Start with a repeatable placement while validating this new carton.
+  randomize_object: false
+  randomize_object_yaw: false
+  grasp_pose: grasp_poses/ftp_right_paperbox.json
+  prepare_arm:
+    right_shoulder_pitch_joint: 1.0
+    right_shoulder_roll_joint: -0.55
+    right_elbow_joint: -0.75
+  vision_camera_look_at: [0.115, -0.29, 0.9725]
+
+run:
+  output_dir: outputs/paperbox_grasp

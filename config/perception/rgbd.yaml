@@ -37,16 +37,28 @@ pose_tracker:
   publish_rate_hz: 5.0
   # Simulation only: use the exact MuJoCo camera pose that rendered the image.
   # Set false for a physical camera, which must use the calibrated hand-eye FK.
-  use_mujoco_camera_pose: true
+  use_mujoco_camera_pose: false
 
-# Eye-in-hand result: right_base_link -> wrist_camera optical frame.
-# This fixed transform is applied to robot FK; perception never reads the
-# simulator camera's world pose. Re-verify with
+# Measured T_right_base_link_right_color_optical_frame, session_01.
+# FoundationPose outputs optical-frame poses, so compose directly without
+# an additional MuJoCo/ROS axis conversion.
+hand_eye_optical:
+  reference_body: right_base_link
+  camera_frame: right_color_optical_frame
+  translation: [-0.06648635182082098, 0.05415479946742142, -0.019428904356160855]
+  quaternion_wxyz: [0.720771444213905, -0.11813794027350467, 0.15494742900387665, -0.6652242077065627]
+
+# Real calibration: outputs/hand_eye_real/session_01/result.json,
+# hand_eye_mujoco (right_base_link <- MuJoCo camera frame).
+# ROS optical axes are converted by diag(1, -1, -1); do not use the optical
+# quaternion directly here. Used by local RGB-D geometry and camera targeting;
+# FoundationPose uses hand_eye_optical above.
+# Re-verify model/config consistency with
 #   uv run python -m experiments.calibrate_hand_eye run.headless=true
 hand_eye:
   reference_body: right_base_link
-  translation: [-0.06, 0.06, -0.02]
-  quaternion_wxyz: [0.030844, 0.706434, -0.706434, -0.030844]
+  translation: [-0.06648635182082098, 0.05415479946742142, -0.019428904356160855]
+  quaternion_wxyz: [0.11813794027350467, 0.720771444213905, -0.6652242077065627, -0.15494742900387665]
 
 switch:
   hsv_lower: [98, 110, 45]

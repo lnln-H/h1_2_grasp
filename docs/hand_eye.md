@@ -1,89 +1,175 @@
-# H1-2 右腕相机手眼标定
+# 右腕相机手眼标定：DFvision Q12-200-15
 
-本流程采用 **眼在手上（eye-in-hand）**。相机刚性安装在右腕，ArUco 板固定在基座参考系中。程序使用同一时刻的机器人正运动学位姿和标定板图像，求解相机光学坐标系在手坐标系下的位姿。
+本流程从**真机控制和右腕相机驱动已经运行**开始。相机固定在右腕，标定板固定在桌面；采集真实 RGB、相机内参和机器人反馈，求出 `T_right_base_link_optical`。板为 12×9 方格、11×8 内角点，格长 15 mm。
 
-## 1. 运行仿真
+## 1. 开始前
 
-从仓库根目录运行。已有装好 vision 依赖的 `.venv` 时，可将 `uv run --extra vision python` 换成 `.venv/bin/python`。
+- 保持 bridge、右腕相机驱动和网络连接运行；下面单独启动站立控制器与标定采集。
+- 使用现有站立控制器移动右臂：可以手动示教，也可以切换预设点位。不要同时运行第二个全身命令发布器。
+- 预设的 30 个点位为仿真候选，尚未验证真机碰撞、视野与稳定性；使用前须结合现场逐点及逐段审核。
+- 固定相机和标定板；本流程以 URDF 的右脚 `right_ankle_roll_link` 为参考帧。采集期间**右脚相对标定板必须保持静止**，包括不能滑动、抬起或绕接触点转动；身体可以相对右脚运动，但应在每次采样时停稳。仅脚底接触地面不保证右脚坐标系不动。
+- 右腕相机使用现场提供的彩色图像 `/camera/right/color/image_raw` 和对应内参 `/camera/right/color/camera_info`。
+- 启动相机和采集之前，可在笔记本运行 `bash /home/lnln/sim/sairol_ws/connect_pc5.sh --sync-only`，输入 PC5 sudo 密码，将 PC5 时间对齐笔记本。此操作仅在调用脚本时执行；采集中避免调整系统时间。
+
+## 1.1 启动站立控制
+
+保持 bridge 运行，在笔记本新终端启动控制器：
 
 ```bash
-uv run --extra vision python -m experiments.hand_eye simulate
+export UNITREE_NETWORK_INTERFACE=enp8s0
+bash /home/lnln/sim/sairol_ws/src/humanoid_bridge/deployment/grasp/run.sh --execute --stand-only
 ```
 
-仿真借用当前 H1-2 MuJoCo 模型计算右臂 FK，基座保持初始位姿，在关节限位内采样，用针孔模型将固定标定板投影为相机图片。相机的安装真值用于合成图像和最后计算误差。求解器使用图像中检测到的角点和手部 FK。仿真可无窗口运行，覆盖成像和标定算法，省略三维场景遮挡、接触动力学和相机驱动。
+已有控制器正在运行时不要重复启动；若刚修改过代码，按现场流程停止并重启它。遥控器按 `L2 + START` 进入默认姿态；观察实际姿态，确认双脚落地并稳定承重后，按 `L1 + R1 + A` 使能站立策略。站立策略运行、无抓取任务时，可选择下面任一种方式移动右臂。
 
-| 产物（默认位于 `outputs/hand_eye/`） | 用途 |
-| --- | --- |
-| `board.png` | 可打印的 4×3 ArUco 板，字典 `DICT_4X4_50`，ID 0–11。 |
-| `images/*.png` | 合成腕部图像，可直接打开检查。 |
-| `dataset.json` | 内参、板尺寸和逐帧图像路径及机器人位姿，可作为实机数据格式模板。 |
-| `result.json` | 外参、训练与验证图像、逐帧重投影误差、剔除原因和仿真真值误差。 |
+## 1.2 两种右臂移动方式
 
-下面两条命令分别检查采集后回放，以及角点加入额外高斯噪声后的误差。
+**方式 A：手动示教（本次使用）**
+
+1. 先托住双臂；按住 **L2**，再按住 **Y** 超过 0.5 秒，直到控制终端显示 `Teach ON`。
+2. 保持按键，手动将右臂调整到观察标定板的姿态。此时双臂 Kp=0，仍有阻尼和模型重力补偿；手臂可能下沉。腰和腿保持原控制。
+3. 松开任一键；终端显示 `Teach OFF` 后，控制器用最新实测双臂姿态恢复 PD 并保持。确认机器人及手臂停稳 1–2 秒，再按第 3 节采集。
+4. 重复示教和采集，变化观察位置及朝向。示教不会自动保存点位或拍照。
+
+**方式 B：预设点位**
+
+1. 单按 **Y** 进入标定模式；进入时右臂保持当前位置。
+2. 单按方向键 **上／下**选择下一个／上一个已审核点位，终端显示 `Hand-eye target Pxx`。右臂按每关节不超过 0.10 rad/s 的命令步进移动。
+3. 程序不再检查到位；操作者确认右臂停止后等待 1–2 秒，再按第 3 节采集。看到 `Saved` 后再切换下一点。按 **Y** 或 **B**退出并保持。
+
+两种方式都需要右脚相对标定板静止，并保持全板入镜。预设点位见 `config/calibration/hand_eye_waypoints_sim.json`；其位置和生成依据见 [右臂点位说明](hand_eye_arm_motion.txt)。示教时长按组合键会清除当前预设目标。遥控或反馈过期时控制器会按现有保护处理。`L1 + 上 + A` 或 `L2 + 上 + 左` 是停止身体控制组合；停止可能撤掉身体支撑，不等于硬件急停。
+
+双臂示教和 XR PD 增益尚未真机验证；模型未准确包含相机、支架和线缆负载。采样期间仍须托护并观察机器人。
+
+## 2. 一条 launch 命令启动标定
+
+保持已有 bridge、控制程序、右腕相机驱动和可视化平台运行。在笔记本打开**终端 A**，执行：
 
 ```bash
-uv run --extra vision python -m experiments.hand_eye solve outputs/hand_eye/dataset.json \
-  --result outputs/hand_eye/replay.json
+source /home/lnln/sim/sairol_ws/activate_ros2.sh
+export UNITREE_NETWORK_INTERFACE=enp8s0
+source /home/lnln/sim/sairol_ws/src/humanoid_bridge/setup_unitree.sh
+export ROS_DOMAIN_ID=0
+export ROS_LOCALHOST_ONLY=0
+cd /home/lnln/sim/newton_h1_2_scene
 
+ros2 launch launch/hand_eye.launch.py output:=outputs/hand_eye_real/session_01
+```
+
+`enp8s0` 是本机已有配置；其他电脑使用其机器人网卡。launch 复用 `/lowstate`、`/camera/right/color/image_raw`、`/camera/right/color/camera_info`，自动启动右脚 `right_ankle_roll_link` 到右手 `right_base_link` 的只读 FK 和采集器；不会启动相机、bridge、查看器或运动程序。FK 使用右腿 6 个关节、腰和右臂反馈。已有正确的右脚到右手 TF 时，命令末尾加 `publish_fk:=false`，避免重复发布；若该 TF 不使用反馈接收时间，还应正确设置 `pose_time_source` 和 `tf_query_time`。不得与现有 TF 同时为 `right_base_link` 发布不同父帧。
+
+开始时终端 A 会显示采集目录；看到 `Measured FK received` 代表收到机器人反馈。`session_01` 必须是新的空目录；省略 `output:=...` 会自动创建带时间戳的目录，绝不会覆盖已有数据。实际模型和相机参考帧须与 `right_base_link` 一致。
+
+## 3. 通过已有可视化平台采样
+
+使用 bridge 可视化平台的**右手彩色画面**观察标定板。新建**终端 B**，执行一次环境加载：
+
+```bash
+source /home/lnln/sim/sairol_ws/activate_ros2.sh
+export UNITREE_NETWORK_INTERFACE=enp8s0
+source /home/lnln/sim/sairol_ws/src/humanoid_bridge/setup_unitree.sh
+export ROS_DOMAIN_ID=0
+export ROS_LOCALHOST_ONLY=0
+```
+
+每个姿态按以下步骤执行：
+
+1. 按第 1.2 节选择手动示教或预设点位，将右臂移到一个姿态；确认完整棋盘格及少量白边入镜，右脚和板相对静止。
+2. 等待机器人和手臂停稳 1–2 秒，在**终端 B**执行：
+
+   ```bash
+   ros2 service call /hand_eye/capture std_srvs/srv/Trigger '{}'
+   ```
+
+   此命令请求采集，**成功响应不代表图片已经保存**。可按终端上方向键重新运行该命令。
+3. 保持姿态，直到终端 A 出现 `Saved images/000.png, total 1`；出错则调整后重试。再移动到下一姿态。
+4. 采集约 30 个姿态，包含左右倾斜、俯仰、滚转和远近变化，至少绕两个不同方向旋转。
+5. 采完后在终端 B 执行：
+
+   ```bash
+   ros2 service call /hand_eye/finish std_srvs/srv/Trigger '{}'
+   ```
+
+   如果采样仍在等待，服务会拒绝结束，等该帧完成或报错后再执行一次。
+
+launch 随后自动生成 `corners/` 标注图并求解 `result.json`，终端 A 打印结果路径后退出。至少需要 10 张合格图，建议 25–40 张。求解失败时保留原始数据与角点图，按日志排查；采集器要求使用新目录，补采应另建会话，不能直接追加到旧目录。
+
+也可在启动命令末尾加 `preview:=true`，打开独立相机窗口：在窗口按 **S** 采样、**Q** 结束。此方式需要有图形桌面；不影响原有可视化平台。窗口和 ROS 服务任选其一，不需要安装或重启相机驱动。
+
+`LowState` 没有与相机同步的 ROS 时间戳，本 FK 节点用本机接收反馈的时间标记 TF；现场相机时间戳与笔记本时间基准不同，launch 默认用图像到达笔记本时间查 TF。这只适用于**停稳采样**，不是硬件同步。清单保存相机原始时间、接收时间和 TF 查询时间。
+
+## 4. 查看结果
+
+查看终端 A 的 `Worst held-out closure`，它是留出图片的最大位置和角度闭合误差（mm、度）；是否满足要求取决于抓取公差。打开 `outputs/hand_eye_real/session_01/corners/` 的标注图：绿点应落在交点，0 号应对应实物上的同一角点。结果文件 `result.json` 的主要字段：
+
+- `T_hand_optical`：RGB 光学坐标到 `right_base_link` 的变换。
+- `hand_eye_optical`：相同结果的平移（米）和四元数 `xyzw`；`optical_frame` 是图像光学帧。
+- `validation`、`reprojection_rms_px` 和 `rejected_frames`：求解质量和被拒绝帧。
+
+无法检测时先调整图案完整度、清晰度和反光；提示旋转不足时采集更多不同轴的旋转；TF 查询失败时核对帧名、状态和时间基准。
+
+## 5. 独立复测
+
+保持相机安装、板和右脚位置不变，重新执行第 2 节 launch 命令，将 `output:=` 改为 `outputs/hand_eye_real/session_02`，按第 3 节采集一组新的不同姿态并结束。然后在笔记本新终端运行：
+
+```bash
+cd /home/lnln/sim/newton_h1_2_scene
+uv run --extra vision python - <<'PY'
+import json
+from pathlib import Path
+
+import cv2
+import numpy as np
+
+from h1_2_wbc.perception.hand_eye import board_from_dataset, observe_board, pose_errors, validate_transform
+
+result = json.loads(Path("outputs/hand_eye_real/session_01/result.json").read_text())
+path = Path("outputs/hand_eye_real/session_02/dataset.json")
+dataset = json.loads(path.read_text())
+board = board_from_dataset(dataset)
+intrinsics = np.asarray(dataset["camera_matrix"], dtype=float)
+distortion = np.asarray(dataset["dist_coeffs"], dtype=float)
+hand_optical = np.asarray(result["T_hand_optical"])
+reference = np.asarray(result["T_base_target_from_training"])
+
+for frame in dataset["frames"]:
+    image = cv2.imread(str(path.parent / frame["image"]), cv2.IMREAD_GRAYSCALE)
+    if image is None:
+        raise ValueError(f"读取图片失败 {frame['image']}")
+    observation = observe_board(image, board, intrinsics, distortion)
+    if observation is None or observation[1] > 1.5:
+        print(frame["image"], "图像未通过筛选")
+        continue
+    hand = validate_transform(frame["T_base_hand"])
+    recovered = hand @ hand_optical @ observation[0]
+    print(frame["image"], pose_errors(recovered, reference))
+PY
+```
+
+输出是新图恢复的板位姿与第一组训练参考的偏差。留出帧和新姿态都应满足任务公差；再用已知点进行实际工作距离的独立测量。板若已移动，不能直接与第一组参考比较。
+
+## 6. 将结果用于真机抓取
+
+`session_01` 的结果已填入 `/home/lnln/sim/sairol_ws/src/humanoid_bridge/deployment/grasp/config.yaml`：
+
+```yaml
+hand_eye:
+  reference_body: right_base_link
+  camera_frame: right_color_optical_frame
+  translation: [-0.06648635182082098, 0.05415479946742142, -0.019428904356160855]
+  quaternion_wxyz: [0.720771444213905, -0.11813794027350467, 0.15494742900387665, -0.6652242077065627]
+```
+
+`quaternion_wxyz` 来自 `hand_eye_optical.quaternion_xyzw`，将 `[x, y, z, w]` 调整为 `[w, x, y, z]`；不是 `hand_eye_mujoco`。结果方向为 `T_hand_optical`，使用时 `T_base_object = T_base_hand @ T_hand_optical @ T_optical_object`。该结果尚未独立复测，留出帧最大闭合误差为 7.68 mm、0.46°；首次抓取在可靠支撑、低速、可立即停止的条件下验证。相机或支架拆装后重新标定。
+
+## 可选：仿真练习
+
+首次想先熟悉流程时，可在笔记本离线执行，不需要 ROS 或相机：
+
+```bash
+cd /home/lnln/sim/newton_h1_2_scene
 uv run --extra vision python -m experiments.hand_eye simulate \
-  --samples 30 --seed 7 --noise-px 0.35 --output outputs/hand_eye_noise
+  --samples 30 --seed 7 --output outputs/hand_eye_q12_preflight
 ```
 
-本机默认种子 7 的实测结果，OpenCV 5.0.0。不同版本的角点细化可能使结果略有变化。
-
-| 实验 | 用于求解 / 留出验证 | 外参相对真值误差 | 留出帧最大闭合误差 |
-| --- | --- | --- | --- |
-| 默认，无额外角点噪声 | 24 / 6 | 2.58 mm / 0.475° | 5.29 mm / 1.293° |
-| 额外角点噪声标准差 0.35 px | 24 / 6 | 9.81 mm / 2.574° | 12.44 mm / 2.337° |
-
-## 2. 准备并采集实机数据
-
-1. 将打印好的板粘在平整的硬板上并固定。打印时锁定纵横比，用尺确认黑色标记外边长为 30 mm，相邻黑边间距为 8 mm。黑色阵列整体为 144 × 106 mm。若打印件等比例缩放，在 JSON 中填实测的标记边长和间距，单位用米。
-2. 准备当前 RGB 流的相机内参和畸变系数。原始图像填原始 `K` 和 OpenCV 顺序的畸变系数。已经去畸变的针孔图像填矫正后的内参和零畸变。图片的实际分辨率要与内参匹配。
-3. 固定机器人基座，固定标定板和相机安装。移动右臂到不同位置和姿态，停稳后记录 RGB 图像和对应曝光时刻的 `T_base_hand`。建议采 25–40 帧，绕至少两个不同方向转动腕部，并改变距离和图像中的板位置。尽量让板完整、清晰地出现在画面内。示例中的随机仿真姿态直接写入模型关节，实机使用现场的示教和限位流程。
-4. 用实机关节反馈做 FK，或从 TF 读取手在基座下的变换。ROS 2 中使用 `lookup_transform(base_frame, hand_frame, image_stamp)`，将返回的旋转和平移填入 4×4 矩阵。将取图和取位姿关联到同一时间戳。实机所选手坐标系应与部署外参时使用的坐标系一致。
-5. 按仿真 `dataset.json` 的格式把相机参数、板尺寸和图像/位姿对写入实机清单。下方只展示一条样本的格式，内参和矩阵是示例值。脚本需要至少 10 个通过检测和筛选的样本。
-
-```json
-{
-  "hand_frame": "right_base_link",
-  "image_size": [640, 480],
-  "camera_matrix": [[433, 0, 319.5], [0, 433, 239.5], [0, 0, 1]],
-  "dist_coeffs": [0, 0, 0, 0, 0],
-  "marker_length_m": 0.030,
-  "marker_gap_m": 0.008,
-  "frames": [
-    {
-      "image": "images/000.png",
-      "T_base_hand": [[1, 0, 0, 0.30], [0, 1, 0, -0.20], [0, 0, 1, 0.95], [0, 0, 0, 1]]
-    }
-  ]
-}
-```
-
-`image_size` 的顺序是宽、高，图像路径相对于清单所在目录。每帧使用同一个基座坐标系，平移单位统一为米。相机节点和机器人节点负责记录图像与位姿，求解命令离线读取文件。
-
-```bash
-uv run --extra vision python -m experiments.hand_eye solve /path/to/dataset.json \
-  --result outputs/hand_eye/real_result.json
-```
-
-## 3. 查看结果并部署
-
-约定 `T_A_B` 将 B 坐标系中的点变换到 A。每帧满足：
-
-```text
-T_base_target = T_base_hand @ T_hand_optical @ T_optical_target
-```
-
-`T_optical_target` 来自 ArUco 角点与已知平面坐标的 PnP，`T_hand_optical` 用 Park–Martin 的 `AX = XB` 求解。 [OpenCV PnP 文档](https://docs.opencv.org/4.13.0/d9/d0c/group__calib3d.html) · [Park–Martin 论文](https://doi.org/10.1109/70.326576)
-
-- `reprojection_rms_px` 衡量每张图的角点拟合质量。程序要求识别至少 3 个板上标记，默认过滤 RMS 大于 1.5 px 的图像。图像大量被剔除时，检查运动模糊、反光、板尺寸和内参。
-- `validation` 使用每五张合格图中的第一张作留出验证。每条误差将该帧恢复的板位姿与训练帧恢复的平均板位姿比较，单位为 mm 和度。重投影误差小但闭合误差大时，优先核对图像与 FK 的时间戳、矩阵方向、相机安装刚性和基座是否移动。姿态不足时，补采不同轴向的腕部转动。
-- 实机没有仿真真值。应按任务公差检查留出帧及独立复测中的目标位置和姿态，再决定是否部署。
-
-部署到 ROS 相机光学帧时，使用 `T_hand_optical`。OpenCV 光学帧采用 X 右、Y 下、Z 向前。发布静态 TF 时以选定的手部帧为父帧，以实际 RGB 光学帧为子帧，直接使用 `hand_eye_optical` 提供的平移和 `quaternion_xyzw`。
-
-如果应用使用本仓库腕部感知的 MuJoCo 相机轴约定，把结果中 `hand_eye_mujoco` 的字段复制到 `config/perception/rgbd.yaml` 的 `hand_eye` 下。它通过右乘 `diag(1, -1, -1, 1)` 将光学坐标系转换成 MuJoCo 相机约定，四元数顺序为 `w, x, y, z`。在通过本仓库的 FoundationPose 桥接使用真实相机与 FK 时，还需将 `perception.pose_tracker.use_mujoco_camera_pose` 设为 `false`。
-
-原入口 `experiments.calibrate_hand_eye` 继续用来核对模型 XML 和仓库现有外参配置。完整的图像标定和实机数据回放使用 `experiments.hand_eye`。
+正常可见 `30 accepted frames, 6 held out, 0 rejected`。仿真只检查离线流程；仿真外参不能用于真实相机。

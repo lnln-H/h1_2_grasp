@@ -207,6 +207,10 @@ class WorkbenchSimulation:
         # Keep calling the task after DONE/FAILED so long-running interactive
         # sessions can maintain grasps and update their controller state.
         action = self.task.act(self.state)
+        motion = getattr(self.task, "motion", None)
+        self.env.reaching_active = bool(
+            motion is not None and (motion.arm_goal is not None or motion.arm_joint_goal is not None)
+        )
         if getattr(self.task, "reset_pose_tracker_requested", False):
             if self.ros_wrapper is not None:
                 self.ros_wrapper.reset()

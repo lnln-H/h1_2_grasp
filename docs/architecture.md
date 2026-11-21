@@ -155,6 +155,14 @@ wheel 包含包代码、资产、相同的 Hydra 配置、两个实验任务及�
 
 ## 控制范围与验证边界
 
+站立策略入口是 `config/standing_grasp.yaml`。环境的 `_configure_standing()`
+创建 `controllers/lower_body_policy.py` 中的 `LowerBodyPolicy`，默认加载
+`assets/standing/policy.onnx`（`h1_2_policy_8287_nominal`）。每个控制步由
+`_standing_target()` 组装 IMU、关节历史、速度指令与上半身跟踪信号，
+适配器执行 339 维输入/12 维输出推理，将腿部目标送入 PD 跟踪器。
+腿部默认角和增益从 ONNX 元数据读取；右臂仍由任务 IK 控制，手指由抓取状态机控制。
+模型来源、观测分段和动作缩放见 `assets/standing/README.md`。
+
 默认固定骨盆。`standing_grasp` 启用浮动基座和 50 Hz 下肢策略。整机保持重力开启，
 对配置中的双臂电机添加重力前馈。抓取对照实验应记录初始采样范围、试验次数和各阶段结果。
 开关任务需要在当前控制参数下单独验证，基础环境验收不代表任务成功。

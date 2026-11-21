@@ -34,6 +34,7 @@ elbow_open_seconds: 1.0
 prepare_arm:
   right_shoulder_roll_joint: -0.4
 safe_transit_clearance: 0.08
+grasp_height_offset_m: 0.0  # world-Z wrist offset applied before IK preflight
 execution_obstacle_clearance: null  # m; null disables the fixed-base arm guard
 safe_lift_seconds: 2.0
 above_object_seconds: 3.0
@@ -45,6 +46,10 @@ observe: [0.05725309, -0.30413342, 1.00683371]
 # Keep the viewing wrist above the tabletop/object during the camera approach.
 # A 1.35 m camera target pushed some objects before localization.
 vision_camera_position: [0.115, -0.29, 1.50]
+vision_camera_look_at: null  # optional world XYZ; camera optical -Z points here
+vision_direct_approach: false  # approach from the measured posture after vision preparation
+vision_ready_position: null  # optional world XYZ preparation waypoint after localization
+vision_ready_hand_rotation: null  # desired right_base_link world rotation
 vision_camera_rotation: [[1, 0, 0], [0, 1, 0], [0, 0, 1]]
 initial_site: grasp_site
 # null compares grasp candidates with the actual wrist orientation after the
@@ -114,6 +119,15 @@ observe_timeout: 7.0
 # wrist has reached this tolerance and settled; sim mode does not use it.
 vision_observe_position_tolerance: 0.025
 vision_observe_timeout: 20.0
+# Try the open viewing hand first, then fold the thumb toward the palm.
+# Other fingers keep the normal open targets. Each shape gets its own timeout.
+vision_observation_hand_shapes:
+  - name: open
+    joints: {}
+  - name: thumb_folded
+    joints:
+      right_thumb_1_joint: 1.1641
+      right_thumb_2_joint: 0.50
 vision_return_timeout: 15.0
 pregrasp_height: 0.13
 pregrasp_seconds: 3.0

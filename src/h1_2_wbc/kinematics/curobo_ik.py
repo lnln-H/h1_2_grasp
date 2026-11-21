@@ -7,12 +7,38 @@ from pathlib import Path
 import mujoco
 import numpy as np
 from scipy.spatial.transform import Rotation
+from scipy.stats import qmc
 
 from h1_2_wbc.paths import ASSET_DIR
 
 
 BASE_LINK = "torso_link"
 TOOL_LINK = "right_base_link"
+IK_NUM_SEEDS = 1024
+IK_LOCAL_SEED_FRACTION = 0.1
+IK_LOCAL_RANGE_FRACTION = 0.1
+
+
+def mixed_joint_seeds(current, lower, upper, samples):
+    """Map unit samples to 102 local (including current) and 922 global seeds.
+
+    Bounds and current use solver joint order. Local intervals span +/-10%
+    of each joint's allowed travel, intersected with its position limits.
+    ``samples`` has shape (batch, IK_NUM_SEEDS - 1, dof).
+    """
+    current = np.clip(np.asarray(current, dtype=float), lower, upper)
+    samples = np.asarray(samples, dtype=float)
+    if samples.ndim != 3 or samples.shape[1:] != (IK_NUM_SEEDS - 1, len(current)):
+        raise ValueError("Invalid cuRobo seed sample shape")
+    seeds = np.empty((len(samples), IK_NUM_SEEDS, len(current)), dtype=float)
+    seeds[:, 0] = current
+    seeds[:, 1:] = lower + samples * (upper - lower)
+    local_count = round(IK_NUM_SEEDS * IK_LOCAL_SEED_FRACTION)
+    radius = IK_LOCAL_RANGE_FRACTION * (upper - lower)
+    local_lower = np.maximum(lower, current - radius)
+    local_upper = np.minimum(upper, current + radius)
+    seeds[:, 1:local_count] = local_lower + samples[:, :local_count - 1] * (local_upper - local_lower)
+    return seeds
 
 
 def right_arm_urdf(joint_names, lower, upper):
@@ -43,22 +69,30 @@ def right_arm_urdf(joint_names, lower, upper):
 
 def tool_goals_in_torso(data, positions, rotation):
     """Convert world-frame grasp-site targets into cuRobo's hand-link poses."""
+    positions = np.asarray(positions, dtype=float)
+    rotation = np.asarray(rotation, dtype=float)
+    if positions.ndim != 2 or positions.shape[1] != 3:
+        raise ValueError('positions must have shape (N, 3)')
+    if rotation.shape == (3, 3):
+        rotation = np.broadcast_to(rotation, (len(positions), 3, 3))
+    if rotation.shape != (len(positions), 3, 3):
+        raise ValueError('rotation must have shape (3, 3) or (N, 3, 3)')
     torso, hand, site = data.body(BASE_LINK), data.body(TOOL_LINK), data.site("grasp_site")
     world_from_torso = torso.xmat.reshape(3, 3)
     world_from_hand = hand.xmat.reshape(3, 3)
     hand_from_site = world_from_hand.T @ site.xmat.reshape(3, 3)
     site_offset = world_from_hand.T @ (site.xpos - hand.xpos)
     desired_hand_rotation = rotation @ hand_from_site.T
-    desired_hand_positions = positions - desired_hand_rotation @ site_offset
+    desired_hand_positions = positions - np.einsum('nij,j->ni', desired_hand_rotation, site_offset)
     local_positions = (desired_hand_positions - torso.xpos) @ world_from_torso
     xyzw = Rotation.from_matrix(world_from_torso.T @ desired_hand_rotation).as_quat()
-    return local_positions, np.broadcast_to(xyzw[[3, 0, 1, 2]], (len(positions), 4)).copy()
+    return local_positions, xyzw[:, [3, 0, 1, 2]].copy()
 
 
 class CuroboGraspIK:
     """Solve approach and grasp endpoints together on the GPU."""
 
-    def __init__(self, arm_ik, task_config):
+    def __init__(self, arm_ik, task_config, *, max_batch_size=2):
         try:
             import torch
         except ImportError as error:
@@ -84,6 +118,7 @@ class CuroboGraspIK:
         model = arm_ik.model
         self.data = mujoco.MjData(model)
         self.names = [model.joint(joint_id).name for joint_id in arm_ik.joint_ids]
+        self.seed_sampler = qmc.Halton(d=len(self.names), scramble=True, seed=0)
         limits = model.jnt_range[arm_ik.joint_ids]
         margin = arm_ik.settings.joint_margin
         self.lower, self.upper = limits[:, 0] + margin, limits[:, 1] - margin
@@ -107,8 +142,11 @@ class CuroboGraspIK:
             }
             config = InverseKinematicsCfg.create(
                 robot=robot,
-                num_seeds=32,
-                max_batch_size=2,
+                num_seeds=IK_NUM_SEEDS,
+                # Supply the complete mixed batch to LM; avoid extra global
+                # samples being appended before the main optimization stage.
+                seed_solver_num_seeds=IK_NUM_SEEDS,
+                max_batch_size=max_batch_size,
                 position_tolerance=float(task_config.pose_selection_ik_position_tolerance),
                 orientation_tolerance=float(np.deg2rad(task_config.pose_selection_ik_orientation_tolerance_deg)),
                 self_collision_check=False,
@@ -134,10 +172,17 @@ class CuroboGraspIK:
         )
         goal = self.GoalToolPose.from_poses({TOOL_LINK: pose}, num_goalset=1)
         current = qpos[self.arm_ik.qadr][self.solver_order]
-        seed = self.torch.as_tensor(
-            np.tile(current, (len(positions), 1, 1)), device=device, dtype=dtype
+        samples = self.seed_sampler.random(len(positions) * (IK_NUM_SEEDS - 1)).reshape(
+            len(positions), IK_NUM_SEEDS - 1, len(self.names),
         )
-        state = self.JointState.from_position(seed[:, 0], joint_names=self.solver.joint_names)
+        seed = self.torch.as_tensor(
+            mixed_joint_seeds(
+                current, self.lower[self.solver_order], self.upper[self.solver_order], samples,
+            ), device=device, dtype=dtype,
+        )
+        # A single seed selected from a multi-seed batch has a strided batch
+        # dimension. cuRobo's cspace kernels flatten current_state with view().
+        state = self.JointState.from_position(seed[:, 0].contiguous(), joint_names=self.solver.joint_names)
         result = self.solver.solve_pose(goal, current_state=state, seed_config=seed, return_seeds=return_seeds)
         success = result.success.detach().cpu().numpy().reshape(len(positions), return_seeds)
         solution = result.js_solution
@@ -155,7 +200,7 @@ class CuroboGraspIK:
 class CuroboWorker:
     """Use an existing CUDA Python from a ROS environment with another Python ABI."""
 
-    def __init__(self, python, scene_path, arm_ik, task_config):
+    def __init__(self, python, scene_path, arm_ik, task_config, *, max_batch_size=2):
         self.python = str(Path(python).expanduser())
         self.setup = {
             "scene_path": scene_path,
@@ -163,6 +208,7 @@ class CuroboWorker:
             "joint_margin": float(arm_ik.settings.joint_margin),
             "position_tolerance": float(task_config.pose_selection_ik_position_tolerance),
             "orientation_tolerance": float(task_config.pose_selection_ik_orientation_tolerance_deg),
+            "max_batch_size": int(max_batch_size),
         }
         self.process = None
 
@@ -174,9 +220,12 @@ class CuroboWorker:
         response = self.process.stdout.readline()
         if not response:
             raise RuntimeError(f"cuRobo worker closed its response stream ({self.python}); see worker stderr")
-        return json.loads(response)
+        result = json.loads(response)
+        if isinstance(result, dict) and "error" in result:
+            raise RuntimeError(f"cuRobo worker failed ({self.python}):\n{result['error']}")
+        return result
 
-    def solve(self, qpos, positions, rotation, *, return_seeds=1):
+    def start(self):
         import os
         import subprocess
 
@@ -188,6 +237,9 @@ class CuroboWorker:
                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, env=env,
             )
             self._exchange(self.setup)
+
+    def solve(self, qpos, positions, rotation, *, return_seeds=1):
+        self.start()
         rows = self._exchange([qpos.tolist(), positions.tolist(), rotation.tolist(), return_seeds])
         return [np.asarray(row, dtype=float) for row in rows]
 
@@ -210,28 +262,41 @@ def _worker_main():
     import json
     import os
     import sys
-    from types import SimpleNamespace
+    import traceback
 
     # Reserve the protocol stream. Native CUDA and Python logs go to stderr.
     with os.fdopen(os.dup(sys.stdout.fileno()), "w", buffering=1) as reply:
         os.dup2(sys.stderr.fileno(), sys.stdout.fileno())
-        setup = json.loads(sys.stdin.readline())
-        model = mujoco.MjModel.from_xml_path(setup["scene_path"])
-        joint_ids = np.array([model.joint(name).id for name in setup["joint_names"]])
-        arm = SimpleNamespace(
-            model=model, joint_ids=joint_ids, qadr=model.jnt_qposadr[joint_ids],
-            settings=SimpleNamespace(joint_margin=setup["joint_margin"]),
-        )
-        cfg = SimpleNamespace(
-            pose_selection_ik_position_tolerance=setup["position_tolerance"],
-            pose_selection_ik_orientation_tolerance_deg=setup["orientation_tolerance"],
-        )
-        solver = CuroboGraspIK(arm, cfg)
-        print("null", file=reply, flush=True)
-        for line in sys.stdin:
-            qpos, positions, rotation, return_seeds = json.loads(line)
-            results = solver.solve(np.array(qpos), np.array(positions), np.array(rotation), return_seeds=return_seeds)
-            print(json.dumps([row.tolist() for row in results]), file=reply, flush=True)
+        try:
+            _serve_worker(reply)
+        except Exception:
+            # Report before the parent cleans up the process; stderr alone can
+            # be truncated when selector initialization kills its worker.
+            print(json.dumps({"error": traceback.format_exc()}), file=reply, flush=True)
+
+
+def _serve_worker(reply):
+    import json
+    import sys
+    from types import SimpleNamespace
+
+    setup = json.loads(sys.stdin.readline())
+    model = mujoco.MjModel.from_xml_path(setup["scene_path"])
+    joint_ids = np.array([model.joint(name).id for name in setup["joint_names"]])
+    arm = SimpleNamespace(
+        model=model, joint_ids=joint_ids, qadr=model.jnt_qposadr[joint_ids],
+        settings=SimpleNamespace(joint_margin=setup["joint_margin"]),
+    )
+    cfg = SimpleNamespace(
+        pose_selection_ik_position_tolerance=setup["position_tolerance"],
+        pose_selection_ik_orientation_tolerance_deg=setup["orientation_tolerance"],
+    )
+    solver = CuroboGraspIK(arm, cfg, max_batch_size=setup.get('max_batch_size', 2))
+    print("null", file=reply, flush=True)
+    for line in sys.stdin:
+        qpos, positions, rotation, return_seeds = json.loads(line)
+        results = solver.solve(np.array(qpos), np.array(positions), np.array(rotation), return_seeds=return_seeds)
+        print(json.dumps([row.tolist() for row in results]), file=reply, flush=True)
 
 
 if __name__ == "__main__":

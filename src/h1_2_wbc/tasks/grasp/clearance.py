@@ -69,7 +69,11 @@ class GraspClearanceMixin:
                 # separation, while rejecting deeper or newly created contact.
                 floor = limit if name == "object" and separating else max(0.0, limit)
                 if distance < floor - 1e-5:
-                    raise ObstacleClearanceError(f"{self.stage}: arm motion blocked by {name} clearance guard")
+                    raise ObstacleClearanceError(
+                        f"{self.stage}: arm motion blocked by {name} clearance guard; "
+                        f"part={model.geom(arm).name}, clearance={distance * 1000:.2f} mm, "
+                        f"required={floor * 1000:.2f} mm"
+                    )
 
     def _move_clear_arm_joints(self, positions):
         motion = self.motion
@@ -108,7 +112,7 @@ class GraspClearanceMixin:
         speed = np.max(np.abs(motion.data.qvel[motion.model.jnt_dofadr[motion.jids[indices]]]))
         if (fraction == 1.0 and error <= np.deg2rad(self.cfg.joint_tolerance_deg)
                 and speed <= np.deg2rad(self.cfg.speed_tolerance_deg_s)):
-            if self.stage == "HANDS_LIFT_CLEAR":
+            if self.stage == "HANDS_LIFT_CLEAR" and self.chest_arm is not None:
                 self._move_clear_arm_joints(self.chest_arm)
                 self.transition("HANDS_TO_CHEST")
             else:
@@ -116,4 +120,4 @@ class GraspClearanceMixin:
                 self._begin_grasp(self.state)
         elif elapsed > self.cfg.motion_timeout:
             motion.hold_current()
-            raise RuntimeError("Both arms did not settle at the chest posture")
+            raise RuntimeError("Configured arm joints did not settle at the chest posture")

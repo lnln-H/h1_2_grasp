@@ -45,3 +45,12 @@ uv run python -m experiments.newton_grasp
 The generator writes XML only; provide `meshes/` in an alternative output folder
 if compiling that copy. To regenerate package sources, explicitly use
 `output_dir=src/h1_2_wbc/assets/h1_2`.
+
+
+## Hand mass correction
+
+Runtime left/right hand XMLs each total 0.790 kg, following the manufacturer's
+790 ± 10 g specification. The original URDF remains the provenance reference.
+Finger and sensor masses are retained; palm mass is 0.53436 kg and its inertia
+is scaled by the palm mass ratio. COM positions remain model estimates.
+See ../ASSET_SOURCE.md for the source and assumptions.

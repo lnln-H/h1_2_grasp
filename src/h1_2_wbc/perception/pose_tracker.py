@@ -16,11 +16,12 @@ import numpy as np
 
 # Re-export these helpers here for existing callers of pose_tracker.
 from .pose_geometry import (quaternion_wxyz, rotation_from_xyzw,
-                            upright_cuboid_pose, world_from_camera_pose)
+                            upright_cuboid_pose, world_from_camera_pose, world_from_optical_pose)
 
 
 @dataclass(frozen=True)
 class CameraPose:
+    """World pose of the ROS optical frame at image capture time."""
     position: np.ndarray
     rotation: np.ndarray
 
@@ -130,14 +131,25 @@ class PoseTrackerBridge:
             self._ensure_object(rgb, depth)
 
     def _camera_pose(self):
-        """Camera pose matching the source of the published pixels."""
+        """World optical pose from hand FK and the measured optical extrinsic."""
+        vision = self.wrist_vision
+        optical = getattr(self.settings, "hand_eye_optical", None)
+        if self._mujoco_camera_id is None and optical is not None:
+            hand = vision.data.body(optical.reference_body)
+            hand_rotation = hand.xmat.reshape(3, 3)
+            w, x, y, z = optical.quaternion_wxyz
+            return (
+                hand.xpos + hand_rotation @ np.asarray(optical.translation, dtype=float),
+                hand_rotation @ rotation_from_xyzw([x, y, z, w]),
+            )
+        # Legacy configs and the explicit simulation diagnostic override use
+        # MuJoCo camera axes. Convert once before storing the optical pose.
         if self._mujoco_camera_id is None:
-            return self.wrist_vision.camera_pose()
-        data = self.wrist_vision.data
-        return (
-            np.asarray(data.cam_xpos[self._mujoco_camera_id], dtype=float),
-            np.asarray(data.cam_xmat[self._mujoco_camera_id], dtype=float).reshape(3, 3),
-        )
+            position, rotation = vision.camera_pose()
+        else:
+            position = np.asarray(vision.data.cam_xpos[self._mujoco_camera_id], dtype=float)
+            rotation = np.asarray(vision.data.cam_xmat[self._mujoco_camera_id], dtype=float).reshape(3, 3)
+        return position, rotation @ np.diag([1.0, -1.0, -1.0])
 
     def latest_observation(self):
         """Return the newest trusted object pose in the existing WristVision result shape."""
@@ -188,7 +200,7 @@ class PoseTrackerBridge:
             if tracked.id != self.config.object_id or tracked.trust != tracked.TRUST_OK:
                 continue
             pose = tracked.pose.pose
-            position, quaternion = world_from_camera_pose(
+            position, quaternion = world_from_optical_pose(
                 camera_pose.position,
                 camera_pose.rotation,
                 [pose.position.x, pose.position.y, pose.position.z],
@@ -276,6 +288,7 @@ class PoseTrackerBridge:
         metadata['camera_intrinsics'] = {k: float(getattr(self.settings.camera, k)) for k in ('fx', 'fy', 'cx', 'cy')}
         metadata['camera_world_position'] = camera.position.tolist()
         metadata['camera_world_rotation'] = camera.rotation.tolist()
+        metadata['camera_world_rotation_basis'] = 'ros_optical'
         metadata['simulation_truth_at_capture'] = truth
         (directory / 'pose.json').write_text(json.dumps(metadata, indent=2))
         return True

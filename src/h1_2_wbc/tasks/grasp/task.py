@@ -212,6 +212,7 @@ class GraspTask(
         self.vision_retry_events = []
         self.failed_grasp_rotation = None
         self.reset_pose_tracker_requested = False
+        self.observation_hand_shape_events = []
         self.grasp_candidate_diagnostics = []
         self.grasp_ik_backend = None
         self.grasp_hand_yaw_offset_deg = None
@@ -235,7 +236,15 @@ class GraspTask(
         self.pose_path = None
         self.saved_pose = None
         self.saved_pose_candidates = self._load_pose_candidates() if self.cfg.use_saved_pose else []
-        if self.chest_arm is not None:
+        if self.config.controller.standing.enabled:
+            motion.hold_current()
+            self.transition("STAND_SETTLE")
+            return
+        self._start_arm_preparation(state)
+
+    def _start_arm_preparation(self, state):
+        motion = self.motion
+        if self.chest_arm is not None or self.chest_clearance_arm is not None:
             motion.set_grasp_hand(0)
             try:
                 self._move_clear_arm_joints(self.chest_clearance_arm or self.chest_arm)
@@ -286,7 +295,15 @@ class GraspTask(
 
     def transition(self, stage):
         self.stage, self.start = stage, self.state.time
+        if stage == "VISION_OBSERVE":
+            self._set_observation_hand_shape(0)
         self.events.append({"time": round(self.start, 3), "stage": stage})
+        if self.config.controller.standing.enabled:
+            data = self.motion.data
+            self.events[-1].update(
+                pelvis_position_m=data.body("pelvis").xpos.tolist(),
+                wrist_position_m=data.site("grasp_site").xpos.tolist(),
+            )
         print(f"[{self.start:5.2f}s] grasp: {stage}", flush=True)
 
     def fail(self, reason):
@@ -306,6 +323,14 @@ class GraspTask(
         elapsed = state.time - self.start
         cfg = self.cfg
         try:
+            if self.stage == "STAND_SETTLE":
+                if elapsed >= self.cfg.get("standing_settle_seconds", 2.0):
+                    root = w.model.joint("floating_base_joint").dofadr[0]
+                    if np.linalg.norm(w.data.qvel[root:root + 3]) < 0.05:
+                        self._start_arm_preparation(state)
+                    elif elapsed > cfg.motion_timeout:
+                        self.fail("Floating base did not settle before arm preparation")
+                return
             chest_transit = self.stage in ("HANDS_LIFT_CLEAR", "HANDS_TO_CHEST")
             if self.chest_arm is not None and (chest_transit or self.stage in ("VISION_OBSERVE", "RETURN_INITIAL")):
                 if self._arm_near_table(w.data, 0.015):
@@ -316,6 +341,9 @@ class GraspTask(
                 return
             if self.stage == "VISION_OBSERVE":
                 self._tick_localizing(elapsed)
+                return
+            if self.stage == "VISION_READY":
+                self._tick_vision_ready(elapsed)
                 return
             if self.saved_pose_candidates:
                 self._tick_saved(elapsed)
@@ -375,6 +403,10 @@ class GraspTask(
     def act(self, state):
         """Read one observation and return joint position targets."""
         self.tick(state)
+        if self.cfg.get("hold_left_arm_at_initial", False):
+            for name, position in self.config.controller.initial_arm.items():
+                if name.startswith("left_"):
+                    self.motion.target[self.motion.names.index(name)] = float(position)
         try:
             action = self.motion.action()
             if self.execution_obstacle_clearance is not None and (not self.finished or self.success):
@@ -425,6 +457,7 @@ class GraspTask(
         return {
             "localization_source": self.localization_source,
             "planning_observation_source": self.planning_observation_source,
+            "observation_hand_shape_events": self.observation_hand_shape_events,
             "curobo_paths_executed": self.curobo_paths_executed,
             "grasp_ik_backend": self.grasp_ik_backend,
             "grasp_hand_yaw_offset_deg": self.grasp_hand_yaw_offset_deg,

@@ -155,6 +155,10 @@ class GraspTemplateMixin:
                 + quat_matrix(object_q) @ pose.wrist_position_in_object
                 + world_position_offset
             )
+            height_offset = float(self.cfg.get("grasp_height_offset_m", 0.0))
+            if not np.isfinite(height_offset) or not 0.0 <= height_offset <= 0.05:
+                raise ValueError("task.grasp_height_offset_m must be between 0 and 0.05 metres")
+            position[2] += height_offset
             rotation = quat_matrix(quaternion_multiply(object_q, pose.wrist_quaternion_in_object))
             yield angle % 360.0, position, rotation
 

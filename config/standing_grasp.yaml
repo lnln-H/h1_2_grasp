@@ -1,3 +1,4 @@
+# Bundled h1_2_policy_8287_nominal: 339 observations, 12 leg actions, 50 Hz.
 defaults:
   - config
   - _self_
@@ -24,36 +25,40 @@ controller:
   ik:
     # Recompute from the measured floating-base pose for world-frame goals.
     method: incremental
+    tracking_damping: 0.05
+    min_elbow_outward_offset: 0.018
 
 scene:
-  robot_position: [-0.40, 0.0, "${controller.standing.pelvis_height}"]
+  # Table near edge is X=-0.05 m. Fixed-base pelvis X=-0.35 m gives
+  # 0.30 m standoff. Start at 0.45 m to leave room for forward settling;
+  # the final standoff depends on the policy and simulated dynamics.
+  robot_position: [-0.50, 0.0, "${controller.standing.pelvis_height}"]
 
 task:
-  # Lift the forearms clear of the near edge before bringing the hands forward.
+  standing_settle_seconds: 2.0
+  hold_left_arm_at_initial: true
+  # World-frame camera and pregrasp goals, with extra clearance for base sway.
+  # Retreat toward the robot (-X) while continuing to look at the block.
+  vision_camera_position: [-0.25, -0.29, 1.20]
+  vision_camera_look_at: [0.115, -0.29, 0.955]
+  safe_transit_clearance: 0.12
+  grasp_height_offset_m: 0.010
+  descent_seconds: 4.0
+  execution_obstacle_clearance: 0.005
+  outward_hand_yaw_deg: 25.0
+  enforce_initial_rotation_gate: false
+  pose_selection_fallback_hand_clearance: 0.008
+  vision_direct_approach: true
+  # Retreat to chest height with palm down after acquiring the object pose.
+  vision_ready_position: [-0.18, -0.26, 1.23]
+  vision_ready_hand_rotation: [[0, 0, 1], [-1, 0, 0], [0, -1, 0]]
+  # Raise the forearm clear of the table, then move straight to observation.
   chest_clearance_arm:
-    left_shoulder_pitch_joint: 1.0
-    left_shoulder_roll_joint: 0.55
-    left_elbow_joint: -0.75
     right_shoulder_pitch_joint: 1.0
     right_shoulder_roll_joint: -0.55
     right_elbow_joint: -0.75
-  chest_arm:
-    left_shoulder_pitch_joint: -0.075997
-    left_shoulder_roll_joint: 0.544877
-    left_shoulder_yaw_joint: -0.417355
-    left_elbow_joint: -0.360695
-    left_wrist_roll_joint: 1.018043
-    left_wrist_pitch_joint: -0.102914
-    left_wrist_yaw_joint: -0.169012
-    right_shoulder_pitch_joint: -0.075997
-    right_shoulder_roll_joint: -0.544877
-    right_shoulder_yaw_joint: 0.417355
-    right_elbow_joint: -0.360695
-    right_wrist_roll_joint: -1.018043
-    right_wrist_pitch_joint: -0.102914
-    right_wrist_yaw_joint: 0.169012
   base_reposition:
-    enabled: true
+    enabled: false
 
 run:
   output_dir: outputs/standing_grasp

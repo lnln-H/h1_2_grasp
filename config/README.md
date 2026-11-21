@@ -26,7 +26,8 @@ Hydra。场景生成器只装配 XML、挂载相机和应用配置，不在 Pyth
 
 默认物理 500 Hz、控制 50 Hz、界面 50 Hz，相机采样上限 20 Hz。任务每 20 ms 更新
 关节目标，PD 力矩每个 2 ms 物理子步重新计算。整机的身体、手臂、手腕和手部 PD 增益从 `controller/pd.yaml` 读取，
-每次环境步进固定使用这些增益；动作只包含身体和手部关节目标位置。编辑器和整机直接
+站立模式下，12 个腿关节的 PD 增益由 ONNX 元数据覆盖；其余关节使用配置增益。
+动作只包含身体和手部关节目标位置。编辑器和整机直接
 共用 `controller.hand.kp/kd`；不能用逐关节增益覆盖成不同的手部值。修改频率时，物理频率必须是控制频率的整数倍。
 
 `controller.initial_arm` 定义 grasp 和 switch 共用的双臂重置姿态。当前姿态左右镜像：
@@ -35,13 +36,17 @@ Hydra。场景生成器只装配 XML、挂载相机和应用配置，不在 Pyth
 
 右臂 IK 用手肘相对“肩—手连线”的有符号横向偏移直接判断姿态：正值为向机器人右侧
 外展，负值为向内收。`controller.ik.elbow_outward_target` 是零空间优化的期望外展量，
-`controller.ik.elbow_outward_weight` 控制增量 IK 的损失权重，
-`controller.ik.solve_elbow_outward_weight` 控制一次性求解的损失权重；
+`controller.ik.elbow_outward_weight` 控制雅各比步进的零空间姿态权重，
+一次性 IK 重复使用同一雅各比步进，达到误差阈值、停滞或迭代上限即结束，不再使用 SLSQP；
 `controller.ik.min_elbow_outward_offset` 是硬下限，会检查终点和整段关节插值路径。
 默认期望为 0.10 m、硬下限为 0.02 m。
 
 `simulation.robot.floating_base` 默认跟随 `controller.standing.enabled`，普通抓取仍使用固定基座。
 `--config-name standing_grasp` 会打开骨盆 freejoint 并启用 50 Hz 腿部策略。
+当前默认权重为 `assets/standing/policy.onnx`，来自 `h1_2_policy_8287_nominal`。
+`controller.standing.model_path=null` 使用该内置副本；覆盖路径时须满足相同的
+339 维观测、12 维动作及元数据接口。腿部默认角与 PD 从 ONNX 元数据读取，
+双臂初始角来自 `standing_grasp.yaml` 的 `controller.initial_arm`。
 `controller.standing.pelvis_height` 是站立抓取的重置高度，单位为米。
 `simulation.gravity=[0.0,0.0,-9.81]` 同时应用于 grasp、switch 和独立手编辑器；
 所有刚体的 `gravcomp` 为零；整机默认对双臂电机添加重力前馈。基座开关用于整机环境，独立手工具仍通过 mocap/weld
@@ -94,8 +99,11 @@ Hydra 另存命令行覆盖记录。wheel 内含相同配置，安装后也可�
 
 腕部相机的内参与手眼外参标定在 `perception/rgbd.yaml` 的 `camera`、`hand_eye` 块中。
 相机挂在左右手掌根节点 `left_base_link` / `right_base_link` 上。默认 ROS 仿真配置
-`perception.pose_tracker.use_mujoco_camera_pose=true` 使用渲染该图像的 MuJoCo 相机位姿；
-设为 `false` 时使用机器人 FK 和固定手眼外参。重新验证仿真手眼外参可运行：
+`perception.pose_tracker.use_mujoco_camera_pose=false` 使用机器人 FK 和
+`perception.hand_eye_optical` 中的实机标定结果，直接组合 FoundationPose 光学坐标位姿。
+设为 `true` 时使用渲染相机位姿作为仿真诊断路径，先转换到光学坐标再组合。
+`perception.hand_eye` 保留等价的 MuJoCo 相机外参，供本地 RGB-D 和观察点计算使用。
+重新验证仿真手眼外参可运行：
 
 ```bash
 uv run python -m experiments.calibrate_hand_eye run.headless=true

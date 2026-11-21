@@ -151,16 +151,77 @@ for row in rows:
         print(row["episode"], row["stage"], row["reason"])
 PY
 
-六、浮动底座站立抓取 · 独立实验
+六、站立抓取 · 当前 model_8287_nominal 策略
 
-使用同一套终端 A 和终端 B 环境。站立配置加载腿部策略，本命令使用
-当前站立控制器和 MuJoCo IK。日志应出现视觉定位与抓取阶段。结果另存
-一个目录，成功率不要和固定下半身的数据合并。
+站立入口为 standing_grasp，默认加载项目内
+src/h1_2_wbc/assets/standing/policy.onnx，来源为 h1_2_policy_8287_nominal。
+无需外部策略目录。模型接口为 339 维观测、12 维腿部动作、50 Hz，
+包含上一动作、相位和上半身跟踪信号；默认腿角与腿部 PD 从 ONNX 元数据读取。
+双腿默认角均为 [0,-0.4,0,0.7,-0.45,0] rad，依次为髋 yaw、pitch、roll、
+膝、踝 pitch、roll。模型初始化、相对腿角观测和动作偏置使用同一组值。
 
-OUT="outputs/standing_fp_visual_$(date +%Y%m%d_%H%M%S)"
+右臂采用整机实测状态的 MuJoCo 增量 IK，随浮动基座实时更新世界系目标，
+不使用固定基座专用的 cuRobo 关节路径执行。左臂保持 controller.initial_arm，
+由 task.hold_left_arm_at_initial=true 启用。固定下半身入口不调用腿策略。
+开始抬右臂前至少等待 2 s，并要求基座平移速度低于 0.05 m/s。
+
+使用同一套终端 A 和 B 环境，可视化观察一轮：
+
+OUT="outputs/standing_8287_visual_$(date +%Y%m%d_%H%M%S)"
 .pixi/envs/default/bin/python -u -m experiments.newton_grasp \
   --config-name standing_grasp \
   task.initialize_at_target_source=vision perception.pose_tracker.enabled=true \
   task.resample_infeasible_object=false task.randomize_object=false \
   run.headless=false run.render_sensors=true run.episodes=1 run.seconds=120 \
   "run.output_dir=$OUT"
+
+无窗口随机摆放运行 50 轮：
+
+OUT="outputs/standing_8287_n50_$(date +%Y%m%d_%H%M%S)"
+mkdir -p "$OUT"
+set -o pipefail
+.pixi/envs/default/bin/python -u -m experiments.newton_grasp \
+  --config-name standing_grasp \
+  task.initialize_at_target_source=vision perception.pose_tracker.enabled=true \
+  task.resample_infeasible_object=false task.randomize_object=true \
+  run.headless=true run.render_sensors=true run.realtime=false \
+  run.keep_window_open=false run.episode_pause=0 \
+  run.episodes=50 run.seconds=120 run.seed=2026 \
+  "run.output_dir=$OUT" 2>&1 | tee "$OUT/console.log"
+
+轮数由 run.episodes 设置；可视化随机摆放加 task.randomize_object=true。
+无窗口也保留 run.render_sensors=true，供 FoundationPose 获取图像。
+输出目录名不决定加载哪个模型；controller.standing.model_path=null
+使用内置权重。更换策略可指定 controller.standing.model_path=/绝对路径/策略.onnx，
+但必须满足相同的观测布局、关节顺序及元数据接口，不能仅凭输入维度判断兼容。
+结果文件含义见第五节。站立与固定下半身的成功率分开统计。
+
+七、站立初始位置、观察和下降参数
+
+下列参数来自 config/standing_grasp.yaml，修改配置后以本次输出 config.yaml 为准。
+骨盆初始 X=-0.50 m、高度 0.9895 m；桌面近边 X=-0.05 m，
+初始水平间距 0.45 m。固定下半身的对应间距为 0.30 m。
+站稳后实际间距随策略与动力学变化，不沿用旧策略测得的站位。
+task.base_reposition.enabled=false，默认给腿策略零速度指令，浮动底座仍会漂移。
+
+相机世界位置为 [-0.25,-0.29,1.20] m，看向 [0.115,-0.29,0.955] m，
+从机器人一侧朝桌子斜看。look_at 非空时自动计算观察旋转；
+vision_camera_rotation 仅在清空 look_at 后使用。物块靠近桌边时，
+仍需观察手部是否碰到物块，不能把规划间隙当作物理接触保证。
+
+上方路点高于抓取点 0.12 m，下降时间 4 s，增量 IK 阻尼为 0.05。
+右肘外扩硬下限为 18 mm。候选允许向外转手 25 度，不设初始手腕
+相对转角硬门槛；优先检查 12 mm 手物间隙，全部失败时尝试 8 mm。
+执行时检查手臂与桌面/物块的 5 mm 命令路径间隙，不能继续时报告失败。
+最终闭手高度由视觉物块位姿、模板和配置偏移确定。
+命令路径检查不能保证下一物理步无碰撞，仍需检查实际接触与基座漂移。
+
+八、模型来源和验证范围
+
+模型来源、观测分段和动作缩放见 src/h1_2_wbc/assets/standing/README.md；
+加载与控制调用关系见 docs/architecture.md。metadata.json 和
+policy_model_8287.yaml 保留模型的原始导出记录。
+
+8287 权重已使用附带推理向量校验；站立及抓取表现应在当前配置下独立复测。
+抓取成功率以本次输出的逐轮结果为准；旧策略和旧观察姿态的验证结论
+不作为当前模型的成功率。统计时同时记录模型版本、seed、轮数及实际生效配置。

@@ -20,13 +20,15 @@ class GraspPlanningMixin:
         address = motion.model.joint("object_free").qposadr[0]
         qpos[address : address + 3] = state.object_position
         qpos[address + 3 : address + 7] = state.object_quaternion
-        if use_curobo:
+        direct = self.cfg.get("vision_direct_approach", False) and self.vision_localization
+        if not direct and (use_curobo or self.config.controller.standing.enabled):
             initial_arm = getattr(self, "vision_initial_arm", motion.settings.initial_arm)
             for name, value in initial_arm.items():
                 qpos[motion.qadr[motion.names.index(name)]] = float(value)
-        for name, value in self.cfg.prepare_arm.items():
-            index = motion.names.index(name)
-            qpos[motion.qadr[index]] = float(value)
+        if not direct:
+            for name, value in self.cfg.prepare_arm.items():
+                index = motion.names.index(name)
+                qpos[motion.qadr[index]] = float(value)
         for index in motion.hand:
             qpos[motion.qadr[index]] = float(
                 motion.model.jnt_range[motion.jids[index], 0]
@@ -59,7 +61,9 @@ class GraspPlanningMixin:
                 else:
                     solution = endpoints[index]
                     motion.ik._validate_interpolation_path(qpos, solution)
-            except RuntimeError:
+            except RuntimeError as error:
+                if self.config.controller.standing.enabled:
+                    print(f"standing preflight waypoint {index}: {error}", flush=True)
                 return False, np.inf, np.inf, -np.inf, -np.inf, -np.inf, None
             qpos[motion.ik.qadr] = solution
             arm_solutions.append(solution.copy())
@@ -83,6 +87,13 @@ class GraspPlanningMixin:
             and minimum_clearance >= motion.settings.ik.min_elbow_clearance - 1e-6
             and minimum_outward >= motion.settings.ik.min_elbow_outward_offset - 1e-6
         )
+        if not reachable and self.config.controller.standing.enabled:
+            print(
+                f"standing preflight: position={position_error:.4f} m, "
+                f"rotation={np.degrees(rotation_error):.1f} deg, "
+                f"elbow_clearance={minimum_clearance:.4f} m, outward={minimum_outward:.4f} m",
+                flush=True,
+            )
         # Retain this anatomical value for diagnostics only. It is deliberately
         # not a selection constraint because the useful side depends on object
         # yaw and workspace location.
@@ -232,6 +243,17 @@ class GraspPlanningMixin:
                 if self.execution_obstacle_clearance is not None and self._arm_near_table(
                     data, self.execution_obstacle_clearance,
                 ):
+                    if self.config.controller.standing.enabled:
+                        distances = [
+                            (mujoco.mj_geomDistance(motion.model, data, arm, table, 0.1, None), arm)
+                            for arm, table in self.arm_table_pairs
+                        ]
+                        distance, geom = min(distances)
+                        print(
+                            f"standing preflight table: segment={segment}, phase={fraction:.2f}, "
+                            f"geom={motion.model.geom(geom).name}, clearance={distance:.4f} m",
+                            flush=True,
+                        )
                     return thumb_minimum, hand_minimum, False
                 if segment == 1 and (
                     data.site("grasp_site").xpos[2] - grasp_position[2]

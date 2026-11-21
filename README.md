@@ -39,15 +39,15 @@ uv run python -m experiments.newton_grasp
 uv run python -m experiments.newton_switch
 # 用标定腕部 RGB-D 估计物块 XYZ + yaw（默认仍用仿真物块位姿）
 uv run python -m experiments.newton_grasp task.initialize_at_target_source=vision run.render_sensors=true
-# 运行腕部相机的图像手眼标定仿真
-uv run --extra vision python -m experiments.hand_eye simulate
+# 使用 DFvision Q12-200-15 棋盘格进行手眼标定仿真
+uv run --extra vision python -m experiments.hand_eye simulate --output outputs/hand_eye_q12
 # 核对模型 XML 和配置中的手眼外参
 uv run python -m experiments.calibrate_hand_eye run.headless=true
 # 启动时显示实际接触
 uv run python -m experiments.newton_grasp run.show_contacts=true
 ```
 
-手眼标定的仿真、实机采集和外参部署见[手眼标定操作手册](docs/hand_eye.md)。
+DFvision Q12-200-15 棋盘格的参数、角点检查、实机采集和外参部署见[手眼标定操作手册](docs/hand_eye.md)。
 
 右臂笛卡尔目标支持两种 IK 执行方式。默认先完整求解一次并缓存目标关节构型，之后只做
 关节空间插补：
@@ -76,12 +76,12 @@ uv run --extra newton --extra vision --with onnxruntime python -m experiments.ne
 结果写入 `outputs/standing_grasp`。已有 Python 环境可以直接运行相同的模块命令，环境中需要
 `onnxruntime`，也可用已有的 `onnx` 参考推理后端。
 
-此配置启用骨盆自由关节，以 50 Hz 向 `h1_2_lower_body_mode` 策略输入躯干 IMU、双腿和腰部关节状态。
-策略观测为 354 维，最后一维是站立/走动模式。视觉抓取调整站位后，腿部速度指令根据骨盆位置误差和速度计算，直到该轮结束。其余阶段使用零速度指令。
+此配置启用骨盆自由关节，以 50 Hz 向 `h1_2_policy_8287_nominal` 策略输入躯干 IMU、双腿和腰部关节状态。
+策略观测为 339 维，包括站立/走动模式、上一动作、上半身跟踪信号与相位。当前站立配置关闭自动调整站位，使用零速度指令；显式启用 `task.base_reposition.enabled=true` 后才会根据站位误差生成速度指令。
 ONNX 只控制 12 个腿关节，增量 IK 根据实测基座位姿更新右臂目标，原抓取状态机负责闭手和抬升。
 每次重置恢复策略的默认腿部姿态并清空观测历史。默认加载本项目内的 `src/h1_2_wbc/assets/standing/policy.onnx`，
-这是 `h1_2_lower_body_mode` 从 `model_29999.pt` 导出的权重，运行时只需本项目内的副本。
-可通过 `controller.standing.model_path` 指定同一 354 维观测接口的 ONNX 权重。
+这是 `h1_2_policy_8287_nominal` 从 `model_8287` 导出的权重，运行时只需本项目内的副本。
+可通过 `controller.standing.model_path` 指定同一 339 维观测接口的 ONNX 权重。
 
 #### 固定下半身的 FoundationPose 抓取
 

@@ -3,6 +3,67 @@ from dataclasses import dataclass
 from types import SimpleNamespace
 
 from h1_2_wbc.perception.pose_tracker import CameraPose, PoseTrackerBridge, world_from_camera_pose, upright_cuboid_pose, rotation_from_xyzw
+from h1_2_wbc.perception.pose_geometry import world_from_optical_pose
+
+
+def test_optical_world_pose_does_not_flip_camera_axes():
+    position, quaternion = world_from_optical_pose(
+        [1., 2., 3.], np.eye(3), [.2, .3, .4], [0., 0., 0., 1.],
+    )
+    np.testing.assert_allclose(position, [1.2, 2.3, 3.4])
+    np.testing.assert_allclose(quaternion, [1., 0., 0., 0.])
+
+
+def test_calibrated_optical_fk_and_stamp_matched_object_pose():
+    from pathlib import Path
+    import json
+    from omegaconf import OmegaConf
+    from scipy.spatial.transform import Rotation
+
+    root = Path(__file__).resolve().parents[1]
+    settings = OmegaConf.load(root / 'config/perception/rgbd.yaml')
+    assert not settings.pose_tracker.use_mujoco_camera_pose
+    # Compare with the saved real calibration, not the converted camera config.
+    result_path = root / 'outputs/hand_eye_real/session_01/result.json'
+    if result_path.is_file():
+        measured = json.loads(result_path.read_text())['T_hand_optical']
+    else:
+        q = settings.hand_eye_optical.quaternion_wxyz
+        measured = np.eye(4)
+        measured[:3, :3] = Rotation.from_quat([*q[1:], q[0]]).as_matrix()
+        measured[:3, 3] = settings.hand_eye_optical.translation
+    hand_transform = np.eye(4)
+    hand_transform[:3, :3] = Rotation.from_euler('xyz', [.3, -.5, .8]).as_matrix()
+    hand_transform[:3, 3] = [.2, -.4, 1.1]
+    hand = SimpleNamespace(xpos=hand_transform[:3, 3].copy(), xmat=hand_transform[:3, :3].copy())
+    bridge = object.__new__(PoseTrackerBridge)
+    bridge.settings = settings
+    bridge._mujoco_camera_id = None
+    bridge.wrist_vision = SimpleNamespace(data=SimpleNamespace(body=lambda _: hand))
+    p, r = bridge._camera_pose()
+    expected = hand_transform @ measured
+    np.testing.assert_allclose(p, expected[:3, 3], atol=1e-12)
+    np.testing.assert_allclose(r, expected[:3, :3], atol=1e-12)
+    bridge._camera_poses = {(1, 2): CameraPose(p.copy(), r.copy())}
+    # Moving the hand after capture must not change this image's world pose.
+    hand.xpos[:] += 1.
+    bridge._prompted = True
+    bridge.config = SimpleNamespace(object_id='block', upright_symmetric_cuboid=False)
+    target = np.eye(4)
+    target[:3, :3] = Rotation.from_euler('xyz', [-.2, .1, -.7]).as_matrix()
+    target[:3, 3] = [.15, -.3, .9]
+    optical_target = np.linalg.inv(expected) @ target
+    q = Rotation.from_matrix(optical_target[:3, :3]).as_quat()
+    position = SimpleNamespace(**dict(zip(('x', 'y', 'z'), optical_target[:3, 3])))
+    orientation = SimpleNamespace(**dict(zip(('x', 'y', 'z', 'w'), q)))
+    tracked = SimpleNamespace(id='block', trust=0, TRUST_OK=0, state='tracking',
+                              decision='updated', score=1., visible=1.,
+                              pose=SimpleNamespace(pose=SimpleNamespace(position=position, orientation=orientation)))
+    message = SimpleNamespace(header=SimpleNamespace(stamp=SimpleNamespace(sec=1, nanosec=2)), objects=[tracked])
+    bridge._on_poses(message)
+    np.testing.assert_allclose(bridge._latest['position'], target[:3, 3], atol=1e-12)
+    w, x, y, z = bridge._latest['quaternion']
+    np.testing.assert_allclose(rotation_from_xyzw([x, y, z, w]), target[:3, :3], atol=1e-12)
 
 
 def test_ros_optical_pose_maps_to_mujoco_camera_basis():
@@ -39,8 +100,7 @@ def test_sideways_pose_is_rejected_for_upright_block():
     bridge._tilt_reacquisitions = 0
     bridge._camera_poses = {(1, 2): CameraPose(np.zeros(3), np.eye(3))}
     position = SimpleNamespace(x=0.0, y=0.0, z=1.0)
-    # MuJoCo camera's optical transform is Rx(pi); this rotation yields
-    # a 90-degree tilted object after transformation to world coordinates.
+    # Identity world optical pose leaves this 90-degree object tilt unchanged.
     orientation = SimpleNamespace(x=np.sqrt(0.5), y=0.0, z=0.0, w=np.sqrt(0.5))
     tracked = SimpleNamespace(id='block', trust=0, TRUST_OK=0, pose=SimpleNamespace(pose=SimpleNamespace(position=position, orientation=orientation)))
     bridge._on_poses(SimpleNamespace(header=SimpleNamespace(stamp=SimpleNamespace(sec=1, nanosec=2)), objects=[tracked]))

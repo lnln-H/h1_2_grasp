@@ -1,0 +1,14 @@
+# Physical table-top height 0.75 m, with simulation X/Y placement retained.
+defaults:
+  - paperbox_grasp
+  - _self_
+
+scene:
+  xml: scenes/paperbox_table075.xml
+
+task:
+  vision_camera_position: [-0.25, -0.29, 1.03]
+  vision_camera_look_at: [0.115, -0.29, 0.8025]
+
+run:
+  output_dir: outputs/paperbox_table075_grasp

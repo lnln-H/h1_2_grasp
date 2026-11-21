@@ -26,12 +26,12 @@ def migrated_pose_path(path):
 
 
 class HandEnvironment:
-    def __init__(self, side="right"):
+    def __init__(self, side="right", scene_path=None):
         self.side = side
         if side not in ("left", "right"):
             raise ValueError("Hand side must be left or right")
         self.prefix = side
-        scene_path = ASSET_DIR / f"hand_grasp/{side}_scene.xml"
+        scene_path = scene_path or ASSET_DIR / f"hand_grasp/{side}_scene.xml"
         self.model = mujoco.MjModel.from_xml_path(str(scene_path))
         self.data = mujoco.MjData(self.model)
         self.hand_id = self.model.body(f"{self.prefix}_base_link").id

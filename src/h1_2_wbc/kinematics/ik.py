@@ -2,12 +2,11 @@
 
 import mujoco
 import numpy as np
-from scipy.optimize import minimize
 from scipy.spatial.transform import Rotation
 
 
 class ArmIK:
-    """Advance the wrist toward a pose and use redundancy to open the elbow."""
+    """End-effector Jacobian IK with joint-space null-space posture control."""
 
     def __init__(self, model, joint_ids, settings):
         self.model = model
@@ -15,6 +14,9 @@ class ArmIK:
         self.qadr = model.jnt_qposadr[self.joint_ids]
         self.dofs = model.jnt_dofadr[self.joint_ids]
         self.settings = settings
+        self.elbow_outward_enabled = bool(settings.get("elbow_outward_enabled", True))
+        self.elbow_clearance_enabled = bool(settings.get("elbow_clearance_enabled", True))
+        self.posture_reference_weight = float(settings.get("posture_reference_weight", 0.25))
         self.tracking_damping = settings.get("tracking_damping")
         if self.tracking_damping is not None and (
             not np.isfinite(self.tracking_damping) or self.tracking_damping <= 0
@@ -108,108 +110,79 @@ class ArmIK:
         return direction @ (elbow_jac[:, self.dofs] - torso_jac[:, self.dofs])
 
     def step(
-        self,
-        current_qpos,
-        position,
-        rotation,
-        site_name,
-        orientation_site,
-        orientation_weight=None,
-        *,
-        posture_reference=None,
+        self, current_qpos, position, rotation, site_name, orientation_site,
+        orientation_weight=None, *, posture_reference=None,
     ):
-        """Compute one bounded Jacobian-transpose update from measured qpos."""
+        """End-effector Jacobian update plus joint-space null-space posture.
+
+        Only joint bounds are enforced. Backtracking accepts a step only when
+        the weighted Cartesian error does not increase (within roundoff).
+        """
         m, d, cfg = self.model, self.data, self.settings
         d.qpos[:] = current_qpos
-        mujoco.mj_forward(m, d)
-        q = d.qpos[self.qadr].copy()
-        sid = m.site(site_name).id
-        dp, dr = self._pose_error(d, position, rotation, site_name, orientation_site)
-        jacp = np.zeros((3, m.nv))
-        jacr = np.zeros((3, m.nv))
-        mujoco.mj_jacSite(m, d, jacp, jacr, sid)
-        if not orientation_site:
-            mujoco.mj_jacBody(m, d, None, jacr, self.hand_body)
-        weight = float(
-            cfg.orientation_weight if orientation_weight is None else orientation_weight
-        )
-        jac = np.vstack((jacp[:, self.dofs], weight * jacr[:, self.dofs]))
-        error = np.r_[dp, weight * dr]
         low = m.jnt_range[self.joint_ids, 0] + cfg.joint_margin
         high = m.jnt_range[self.joint_ids, 1] - cfg.joint_margin
-        # Steepest descent uses J transpose, with a bounded adaptive step size.
+        q = np.clip(d.qpos[self.qadr], low, high)
+        d.qpos[self.qadr] = q
+        mujoco.mj_forward(m, d)
+        sid = m.site(site_name).id
+        dp, dr = self._pose_error(d, position, rotation, site_name, orientation_site)
+        weight = float(cfg.orientation_weight if orientation_weight is None else orientation_weight)
+        step_limit = float(cfg.max_step)
+        error = np.r_[dp, weight * dr]
+        initial_cost = float(error @ error)
+        jp, jr = np.zeros((3, m.nv)), np.zeros((3, m.nv))
+        mujoco.mj_jacSite(m, d, jp, jr, sid)
+        if not orientation_site:
+            mujoco.mj_jacBody(m, d, None, jr, self.hand_body)
+        jac = np.vstack((jp[:, self.dofs], weight * jr[:, self.dofs]))
         direction = jac.T @ error
-        active = ~(((q <= low + 0.003) & (direction < 0)) | ((q >= high - 0.003) & (direction > 0)))
-        direction[~active] = 0.0
+        # Freeze primary-task directions that point out of active joint bounds.
+        active = ~(((q <= low + 1e-9) & (direction < 0))
+                   | ((q >= high - 1e-9) & (direction > 0)))
+        direction[~active] = 0.
         image = jac @ direction
         denominator = float(image @ image)
-        alpha = min(float(cfg.transpose_gain), float(direction @ direction) / denominator) if denominator > 1e-15 else 0.0
-        dq = alpha * direction
-        damping = self.tracking_damping if orientation_weight is None else None
-        if damping is not None:
-            # Preserve the active joint mask and the elbow checks below.
-            active_jac = jac[:, active]
-            dq[active] = active_jac.T @ np.linalg.solve(
-                active_jac @ active_jac.T + damping**2 * np.eye(error.size), error
-            )
-        # SVD is used only to construct the exact null-space projector; no
-        # Jacobian inverse or pseudoinverse is used for the primary task.
-        active_jac = jac[:, active]
-        _, singular, vh = np.linalg.svd(active_jac, full_matrices=False)
-        rank = np.count_nonzero(singular > cfg.singular_tolerance)
-        projector = np.eye(np.count_nonzero(active)) - vh[:rank].T @ vh[:rank]
-        clearance = self.elbow_clearance(d)
-        deficit = max(0.0, cfg.elbow_clearance - clearance)
-        secondary = cfg.elbow_clearance_weight * deficit * self._elbow_gradient(d)
-        outward = self.elbow_outward_offset(d)
-        outward_deficit = max(0.0, cfg.elbow_outward_target - outward)
-        outward_scale = max(float(cfg.elbow_outward_target), 1e-9)
-        secondary += (
-            cfg.elbow_outward_weight
-            * outward_deficit
-            / outward_scale**2
-            * self._elbow_outward_gradient(d)
-        )
-        secondary[self.shoulder_roll] += cfg.shoulder_roll_weight * min(
-            0.0, cfg.shoulder_roll_target - q[self.shoulder_roll]
-        )
+        gain = min(float(cfg.transpose_gain), float(direction @ direction) / denominator) if denominator > 1e-15 else 0.
+        primary = gain * direction
+        null_step = np.zeros_like(q)
         if posture_reference is not None:
-            # Favor the validated GPU branch in the arm redundancy while
-            # the Cartesian update corrects for measured torso motion.
-            secondary = 0.25 * (posture_reference - q)
-        dq[active] += projector @ secondary[active]
-        # ``elbow_clearance`` is a soft posture preference handled in the
-        # null space above.  Only the actual safety floor is allowed to modify
-        # the primary Cartesian step; enforcing the preferred 3 cm distance
-        # here can pin the wrist just outside the task's pose tolerance.
-        if clearance < cfg.min_elbow_clearance:
-            gradient = self._elbow_gradient(d)
-            gradient[~active] = 0.0
-            norm_squared = float(gradient @ gradient)
-            minimum_change = 0.1 * (cfg.min_elbow_clearance - clearance)
-            projected_change = float(gradient @ dq)
-            if norm_squared > 1e-12 and projected_change < minimum_change:
-                dq += ((minimum_change - projected_change) / norm_squared) * gradient
-        max_component = np.max(np.abs(dq))
-        if max_component > cfg.max_step:
-            dq *= cfg.max_step / max_component
-        # Reject a step that introduces elbow/torso overlap. If already too
-        # close, require it to avoid decreasing clearance further.
-        required = min(clearance, cfg.min_elbow_clearance)
-        required_outward = min(outward, cfg.min_elbow_outward_offset)
-        for _ in range(int(cfg.clearance_backtracks)):
-            candidate = np.clip(q + dq, low, high)
-            d.qpos[self.qadr] = candidate
-            mujoco.mj_forward(m, d)
-            if (
-                self.elbow_clearance(d) >= required - 1e-6
-                and self.elbow_outward_offset(d) >= required_outward - 1e-6
-            ):
-                return candidate
-            dq *= 0.5
-        return q
+            reference = np.asarray(posture_reference, dtype=float)
+            if reference.shape != q.shape or not np.isfinite(reference).all():
+                raise ValueError("IK posture reference must contain finite arm joint angles")
+            active_jac = jac[:, active]
+            _, singular, vh = np.linalg.svd(active_jac, full_matrices=False)
+            rank = np.count_nonzero(singular > cfg.singular_tolerance)
+            projector = np.eye(np.count_nonzero(active)) - vh[:rank].T @ vh[:rank]
+            null_step[active] = projector @ (
+                self.posture_reference_weight * (np.clip(reference, low, high) - q)
+            )[active]
 
-    def solve(self, current_qpos, position, rotation, site_name, orientation_site):
+        # Retry the primary task alone if nonlinear null-space motion prevents
+        # descent. A null-space preference must not block Cartesian progress.
+        for direction in (primary + null_step, primary):
+            joint_norm = float(np.linalg.norm(direction))
+            delta = direction * min(1., step_limit / joint_norm) if joint_norm > 0 else direction
+            for backtracks in range(int(getattr(cfg, 'solve_backtracks', 12))):
+                candidate = np.clip(q + delta, low, high)
+                d.qpos[self.qadr] = candidate
+                mujoco.mj_forward(m, d)
+                cdp, cdr = self._pose_error(d, position, rotation, site_name, orientation_site)
+                candidate_error = np.r_[cdp, weight * cdr]
+                cost = float(candidate_error @ candidate_error)
+                moving = float(np.max(np.abs(candidate - q))) > 1e-12
+                if np.isfinite(cost) and moving and cost <= initial_cost + 1e-14:
+                    self.last_step_error = (np.sqrt(initial_cost), np.sqrt(cost))
+                    self.last_step_limit = step_limit
+                    return candidate
+                delta *= .5
+        d.qpos[self.qadr] = q
+        mujoco.mj_forward(m, d)
+        self.last_step_error = (np.sqrt(initial_cost), np.sqrt(initial_cost))
+        self.last_step_limit = step_limit
+        return q.copy()
+
+    def solve(self, current_qpos, position, rotation, site_name, orientation_site, *, posture_reference=None):
         """Solve one Cartesian goal completely, without advancing simulation time.
 
         ``step`` remains the observed-state incremental controller.  This method
@@ -221,9 +194,18 @@ class ArmIK:
         working_qpos = np.asarray(current_qpos, dtype=float).copy()
         position = np.asarray(position, dtype=float)
         rotation = np.asarray(rotation, dtype=float)
+        self.last_solve_errors = []
+        self.last_solve_iterations = 0
+        self.last_solve_step_limits = []
         for _ in range(int(cfg.solve_max_iterations)):
             d.qpos[:] = working_qpos
             mujoco.mj_forward(m, d)
+            dp, dr = self._pose_error(d, position, rotation, site_name, orientation_site)
+            self.last_solve_errors.append(float(np.linalg.norm(
+                np.r_[dp, cfg.solve_step_orientation_weight * dr])))
+            if (np.linalg.norm(dp) <= cfg.solve_endpoint_position_tolerance
+                    and np.linalg.norm(dr) <= cfg.solve_endpoint_orientation_tolerance):
+                break
             candidate = self.step(
                 working_qpos,
                 position,
@@ -231,202 +213,24 @@ class ArmIK:
                 site_name,
                 orientation_site,
                 orientation_weight=cfg.solve_step_orientation_weight,
+                posture_reference=posture_reference,
             )
             if np.max(np.abs(candidate - working_qpos[self.qadr])) <= cfg.solve_stall_tolerance:
                 break
             working_qpos[self.qadr] = candidate
+            self.last_solve_step_limits.append(getattr(self, 'last_step_limit', getattr(cfg, 'max_step', 0.)))
+            self.last_solve_iterations += 1
 
-        # Prefer the endpoint produced by the same Jacobian-transpose/null-space
-        # logic as the incremental controller. The nonlinear optimizer is only
-        # a fallback when that endpoint misses the task gate or its direct joint
-        # interpolation is unsafe; otherwise optimization can select a different
-        # redundancy branch for no practical benefit.
-        working_solution = working_qpos[self.qadr].copy()
-        d.qpos[:] = current_qpos
-        d.qpos[self.qadr] = working_solution
+        # Keep only the Jacobian iterate. Callers check its endpoint residual;
+        # a stalled or exhausted iteration never invokes another optimizer.
+        solution = working_qpos[self.qadr].copy()
+        d.qpos[:] = working_qpos
         mujoco.mj_forward(m, d)
-        working_dp, working_dr = self._pose_error(
-            d, position, rotation, site_name, orientation_site
-        )
-        working_pose_ok = (
-            np.linalg.norm(working_dp) <= cfg.solve_endpoint_position_tolerance
-            and np.linalg.norm(working_dr) <= cfg.solve_endpoint_orientation_tolerance
-        )
-        working_path_ok = True
-        try:
-            self._validate_interpolation_path(current_qpos, working_solution)
-        except RuntimeError:
-            working_path_ok = False
-        if working_pose_ok and working_path_ok:
-            return working_solution
-        # The transpose controller is deliberately conservative near limits and
-        # the elbow boundary.  Refine its best endpoint with a bounded,
-        # clearance-constrained optimizer before declaring the goal unreachable.
-        solution = self._optimize_solution(
-            current_qpos,
-            working_qpos[self.qadr],
-            position,
-            rotation,
-            site_name,
-            orientation_site,
-        )
-        d.qpos[:] = current_qpos
-        d.qpos[self.qadr] = solution
-        mujoco.mj_forward(m, d)
-        solution_dp, solution_dr = self._pose_error(
-            d, position, rotation, site_name, orientation_site
-        )
-        solution_pose_ok = (
-            np.linalg.norm(solution_dp) <= cfg.solve_endpoint_position_tolerance
-            and np.linalg.norm(solution_dr) <= cfg.solve_endpoint_orientation_tolerance
-        )
-        solution_path_ok = (
-            self.elbow_clearance(d) >= cfg.min_elbow_clearance - 1e-6
-            and self.elbow_outward_offset(d) >= cfg.min_elbow_outward_offset - 1e-6
-        )
-        if solution_path_ok:
-            try:
-                self._validate_interpolation_path(current_qpos, solution)
-            except RuntimeError:
-                solution_path_ok = False
-        if solution_pose_ok and solution_path_ok:
-            return solution
-        if working_pose_ok and working_path_ok:
-            return working_solution
-        # A pose-inaccurate but safe endpoint is left for the task's shared
-        # timeout logic to judge, matching the incremental controller. Safety,
-        # unlike pose acceptance, is never relaxed.
-        if solution_path_ok:
-            return solution
-        if working_path_ok:
-            return working_solution
-        raise RuntimeError(
-            "One-shot IK could not find an elbow-safe direct joint interpolation"
-        )
-
-    def _optimize_solution(
-        self, current_qpos, initial, position, rotation, site_name, orientation_site
-    ):
-        """Refine a one-shot endpoint subject to joint and elbow constraints."""
-        m, d, cfg = self.model, self.data, self.settings
-        base_qpos = np.asarray(current_qpos, dtype=float).copy()
-        initial = np.asarray(initial, dtype=float).copy()
-        start = base_qpos[self.qadr].copy()
-        sid = m.site(site_name).id
-        d.qpos[:] = base_qpos
-        mujoco.mj_forward(m, d)
-        start_position = d.site_xpos[sid].copy()
-        required_path_clearance = min(self.elbow_clearance(d), cfg.min_elbow_clearance)
-        path_fractions = np.linspace(
-            0.0, 1.0, int(cfg.solve_path_samples) + 1
-        )[1:]
-
-        def update(q):
-            d.qpos[:] = base_qpos
-            d.qpos[self.qadr] = q
-            mujoco.mj_forward(m, d)
-            return self._pose_error(d, position, rotation, site_name, orientation_site)
-
-        def path_metrics(q):
-            clearances = []
-            outward_offsets = []
-            position_cost = 0.0
-            for fraction in path_fractions:
-                d.qpos[:] = base_qpos
-                d.qpos[self.qadr] = start + fraction * (q - start)
-                mujoco.mj_forward(m, d)
-                clearances.append(self.elbow_clearance(d))
-                outward_offsets.append(self.elbow_outward_offset(d))
-                desired = start_position + fraction * (position - start_position)
-                deviation = d.site_xpos[sid] - desired
-                position_cost += float(deviation @ deviation)
-            return (
-                np.asarray(clearances),
-                np.asarray(outward_offsets),
-                position_cost / len(path_fractions),
-            )
-
-        def objective(q):
-            dp, dr = update(q)
-            position_cost = float(dp @ dp) / cfg.solve_position_scale**2
-            rotation_cost = float(dr @ dr) / cfg.solve_orientation_scale**2
-            clearance_deficit = max(0.0, cfg.elbow_clearance - self.elbow_clearance(d))
-            clearance_scale = max(float(cfg.elbow_clearance), 1e-9)
-            clearance_cost = (
-                cfg.solve_elbow_clearance_weight
-                * (clearance_deficit / clearance_scale) ** 2
-            )
-            outward_deficit = max(
-                0.0, cfg.elbow_outward_target - self.elbow_outward_offset(d)
-            )
-            outward_scale = max(float(cfg.elbow_outward_target), 1e-9)
-            outward_cost = (
-                cfg.solve_elbow_outward_weight
-                * (outward_deficit / outward_scale) ** 2
-            )
-            # For the right arm, more-negative shoulder roll opens the elbow
-            # away from the torso. This one-sided cost stops acting once the
-            # configured outward posture has been reached.
-            roll_excess = max(
-                0.0,
-                q[self.shoulder_roll] - cfg.shoulder_roll_target,
-            )
-            roll_cost = (
-                cfg.solve_shoulder_roll_weight
-                * (roll_excess / cfg.solve_shoulder_roll_scale) ** 2
-            )
-            path_position_cost = 0.0
-            if cfg.solve_path_position_weight > 0:
-                _, _, path_position_error = path_metrics(q)
-                path_position_cost = (
-                    cfg.solve_path_position_weight
-                    * path_position_error
-                    / cfg.solve_path_position_scale**2
-                )
-            regularization = cfg.solve_regularization * float((q - initial) @ (q - initial))
-            return (
-                position_cost
-                + rotation_cost
-                + clearance_cost
-                + outward_cost
-                + roll_cost
-                + path_position_cost
-                + regularization
-            )
-
-        def path_clearance_constraint(q):
-            clearances, outward_offsets, _ = path_metrics(q)
-            return np.r_[
-                clearances - required_path_clearance,
-                outward_offsets - cfg.min_elbow_outward_offset,
-            ]
-
-        def endpoint_pose_constraint(q):
-            dp, dr = update(q)
-            return np.array(
-                [
-                    cfg.solve_endpoint_position_tolerance - np.linalg.norm(dp),
-                    cfg.solve_endpoint_orientation_tolerance - np.linalg.norm(dr),
-                ]
-            )
-
-        low = m.jnt_range[self.joint_ids, 0] + cfg.joint_margin
-        high = m.jnt_range[self.joint_ids, 1] - cfg.joint_margin
-        result = minimize(
-            objective,
-            initial,
-            method="SLSQP",
-            bounds=list(zip(low, high)),
-            constraints=[
-                {"type": "ineq", "fun": endpoint_pose_constraint},
-                {"type": "ineq", "fun": path_clearance_constraint},
-            ],
-            options={
-                "maxiter": int(cfg.solve_optimizer_iterations),
-                "ftol": float(cfg.solve_optimizer_tolerance),
-            },
-        )
-        return np.asarray(result.x, dtype=float)
+        dp, dr = self._pose_error(d, position, rotation, site_name, orientation_site)
+        self.last_solve_errors.append(float(np.linalg.norm(
+            np.r_[dp, cfg.solve_step_orientation_weight * dr])))
+        self._validate_interpolation_path(current_qpos, solution)
+        return solution
 
     def interpolate(self, current_qpos, solution, commanded=None):
         """Take one collision-checked joint-space step toward a cached solution."""
@@ -454,8 +258,9 @@ class ArmIK:
             d.qpos[self.qadr] = candidate
             mujoco.mj_forward(m, d)
             if (
-                self.elbow_clearance(d) >= required - 1e-6
-                and self.elbow_outward_offset(d) >= required_outward - 1e-6
+                (not self.elbow_clearance_enabled or self.elbow_clearance(d) >= required - 1e-6)
+                and (not self.elbow_outward_enabled
+                     or self.elbow_outward_offset(d) >= required_outward - 1e-6)
             ):
                 return candidate
             dq *= 0.5
@@ -463,6 +268,8 @@ class ArmIK:
 
     def _validate_interpolation_path(self, current_qpos, solution):
         """Reject a direct joint interpolation that violates elbow clearance."""
+        if not self.elbow_clearance_enabled and not self.elbow_outward_enabled:
+            return
         m, d, cfg = self.model, self.data, self.settings
         start_qpos = np.asarray(current_qpos, dtype=float).copy()
         start = start_qpos[self.qadr].copy()
@@ -481,8 +288,9 @@ class ArmIK:
             d.qpos[self.qadr] = start + fraction * (solution - start)
             mujoco.mj_forward(m, d)
             if (
-                self.elbow_clearance(d) < required - 1e-6
-                or self.elbow_outward_offset(d) < required_outward - 1e-6
+                (self.elbow_clearance_enabled and self.elbow_clearance(d) < required - 1e-6)
+                or (self.elbow_outward_enabled
+                    and self.elbow_outward_offset(d) < required_outward - 1e-6)
             ):
                 raise RuntimeError(
                     "One-shot IK found a pose, but its direct joint-space interpolation "

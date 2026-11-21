@@ -40,6 +40,7 @@ class WorkbenchEnvironment(gym.Env):
         self.renderer = None
         self.apply_external_forces = None
         self._stance_target_xy = None
+        self.reaching_active = False
         self.last_rgb = self.last_depth = None
         self.last_camera = -1.0
         self.switch_state = False
@@ -242,6 +243,7 @@ class WorkbenchEnvironment(gym.Env):
             self._gyro.data,
             self._accelerometer.data,
             command=command,
+            reaching_active=self.reaching_active,
         )
 
     def _configure_spaces(self):
@@ -275,6 +277,7 @@ class WorkbenchEnvironment(gym.Env):
         """Reset and return Gymnasium observation/info; options may set joint_position."""
         super().reset(seed=seed)
         self._stance_target_xy = None
+        self.reaching_active = False
         options = options or {}
         joint_position = options.get("joint_position")
         object_position = options.get("object_position")

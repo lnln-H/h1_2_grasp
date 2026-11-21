@@ -10,15 +10,15 @@ import numpy as np
 from h1_2_wbc.perception.hand_eye import (
     T_GL_OPTICAL,
     calibrate,
-    grid_board,
+    Checkerboard,
+    board_from_dataset,
+    detect_board_points,
     observe_board,
     pose_errors,
     transform,
     validate_transform,
 )
 
-MARKER_M = 0.030
-GAP_M = 0.008
 REFERENCE_BODY = "right_base_link"
 
 
@@ -32,16 +32,15 @@ def write_image(path, image):
         raise OSError(f"Cannot write {path}")
 
 
-def board_image(board, margin=50):
-    marker_px, pitch_px = 150, 190
-    width, height = 3 * pitch_px + marker_px, 2 * pitch_px + marker_px
+def board_image(board):
+    square_px, margin = 80, 80
+    width, height = (board.columns + 1) * square_px, (board.rows + 1) * square_px
     image = np.full((height + 2 * margin, width + 2 * margin), 255, dtype=np.uint8)
-    for index, marker_id in enumerate(board.getIds().ravel()):
-        x = margin + index % 4 * pitch_px
-        y = margin + index // 4 * pitch_px
-        image[y:y + marker_px, x:x + marker_px] = cv2.aruco.generateImageMarker(
-            board.getDictionary(), int(marker_id), marker_px,
-        )
+    for row in range(board.rows + 1):
+        for column in range(board.columns + 1):
+            if (row + column) % 2 == 0:
+                x, y = margin + column * square_px, margin + row * square_px
+                image[y:y + square_px, x:x + square_px] = 0
     edges = np.float32([
         [margin, margin], [margin + width, margin],
         [margin + width, margin + height], [margin, margin + height],
@@ -49,7 +48,7 @@ def board_image(board, margin=50):
     return image, edges
 
 
-def simulate(output, count, seed):
+def simulate(output, count, seed, square_size_m=0.015):
     import mujoco
 
     from h1_2_wbc.configuration import load_config
@@ -78,12 +77,16 @@ def simulate(output, count, seed):
         return transform(data.cam_xmat[camera_id].reshape(3, 3), data.cam_xpos[camera_id]) @ T_GL_OPTICAL
 
     truth = np.linalg.inv(hand_pose()) @ optical_pose()
-    board = grid_board()
+    board = Checkerboard(square_size_m=square_size_m)
     texture, source = board_image(board)
     write_image(output / "board.png", texture)
-    board_w, board_h, _ = board.getRightBottomCorner()
-    outline = np.array([[0, 0, 0], [board_w, 0, 0], [board_w, board_h, 0], [0, board_h, 0]])
-    fixed_target = optical_pose() @ transform(np.eye(3), [-board_w / 2, -board_h / 2, 0.55])
+    size = board.square_size_m
+    board_w, board_h = (board.columns + 1) * size, (board.rows + 1) * size
+    outline = np.array([
+        [-size, -size, 0], [board.columns * size, -size, 0],
+        [board.columns * size, board.rows * size, 0], [-size, board.rows * size, 0],
+    ])
+    fixed_target = optical_pose() @ transform(np.eye(3), [size - board_w / 2, size - board_h / 2, 0.55])
 
     camera = config.perception.camera
     width, height = camera.width, camera.height
@@ -95,8 +98,7 @@ def simulate(output, count, seed):
         "image_size": [width, height],
         "camera_matrix": intrinsics.tolist(),
         "dist_coeffs": distortion.tolist(),
-        "marker_length_m": MARKER_M,
-        "marker_gap_m": GAP_M,
+        "board": board.definition(),
         "frames": [],
     }
     image_dir = output / "images"
@@ -132,7 +134,7 @@ def simulate(output, count, seed):
 
 def solve_dataset(path, noise_px, seed, max_rms_px):
     dataset = json.loads(path.read_text(encoding="utf-8"))
-    board = grid_board(dataset["marker_length_m"], dataset["marker_gap_m"])
+    board = board_from_dataset(dataset)
     intrinsics = np.asarray(dataset["camera_matrix"], dtype=float)
     distortion = np.asarray(dataset["dist_coeffs"], dtype=float).reshape(-1)
     if (intrinsics.shape != (3, 3) or not np.isfinite(intrinsics).all()
@@ -156,7 +158,7 @@ def solve_dataset(path, noise_px, seed, max_rms_px):
             raise ValueError(f"Image resolution differs from image_size: {name}")
         measurement = observe_board(image, board, intrinsics, distortion, rng, noise_px)
         if measurement is None:
-            rejected[name] = "insufficient or duplicate board markers, or invalid PnP"
+            rejected[name] = "board detection/order validation failed, or invalid PnP"
         elif measurement[1] > max_rms_px:
             rejected[name] = f"reprojection RMS {measurement[1]:.3f} px exceeds {max_rms_px:.3f} px"
         else:
@@ -164,7 +166,11 @@ def solve_dataset(path, noise_px, seed, max_rms_px):
     if len(observations) < 10:
         raise ValueError(f"Need 10 accepted frames, got {len(observations)}. Rejected: {rejected}")
     result = calibrate(observations)
+    result["board"] = dataset.get("board", {"type": "aruco_grid_legacy"})
     result["hand_frame"] = dataset["hand_frame"]
+    for key in ("base_frame", "optical_frame", "pose_time_source", "tf_query_time"):
+        if key in dataset:
+            result[key] = dataset[key]
     result["hand_eye_mujoco"]["reference_body"] = dataset["hand_frame"]
     result["rejected_frames"] = rejected
     return result
@@ -174,23 +180,54 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
     sim = sub.add_parser("simulate", help="Generate and solve a synthetic H1-2 dataset")
-    sim.add_argument("--output", type=Path, default=Path("outputs/hand_eye"))
+    sim.add_argument("--output", type=Path, default=Path("outputs/hand_eye_q12"))
+    sim.add_argument("--square-size-m", type=float, default=0.015)
     sim.add_argument("--samples", type=int, default=30)
     sim.add_argument("--seed", type=int, default=7)
     sim.add_argument("--noise-px", type=float, default=0.0, help="Additional corner noise standard deviation")
     solve = sub.add_parser("solve", help="Solve from camera images and robot FK in a JSON manifest")
     solve.add_argument("dataset", type=Path)
-    solve.add_argument("--result", type=Path, default=Path("outputs/hand_eye/result_real.json"))
+    solve.add_argument("--result", type=Path, default=Path("outputs/hand_eye_q12/result_real.json"))
     for command in (sim, solve):
         command.add_argument("--max-rms-px", type=float, default=1.5)
+    inspect = sub.add_parser("inspect", help="Write annotated board corners for every dataset image")
+    inspect.add_argument("dataset", type=Path)
+    inspect.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
+    if args.command == "inspect":
+        dataset = json.loads(args.dataset.read_text(encoding="utf-8"))
+        board = board_from_dataset(dataset)
+        args.output.mkdir(parents=True, exist_ok=True)
+        report = {}
+        for index, frame in enumerate(dataset["frames"]):
+            image = cv2.imread(str(args.dataset.parent / frame["image"]))
+            if image is None:
+                parser.exit(1, f"Cannot read {frame['image']}\n")
+            points = detect_board_points(image, board)
+            report[frame["image"]] = {"detected": points is not None}
+            if points is not None:
+                _, uv = points
+                for number, pixel in enumerate(uv):
+                    center = tuple(np.rint(pixel).astype(int))
+                    cv2.circle(image, center, 2, (0, 255, 0), -1)
+                    if number in (0, 1, len(uv) - 1):
+                        offset = {0: (-10, -12), 1: (2, 20), len(uv) - 1: (6, 3)}[number]
+                        label_position = (center[0] + offset[0], center[1] + offset[1])
+                        cv2.putText(image, str(number), label_position, cv2.FONT_HERSHEY_SIMPLEX,
+                                    0.6, (0, 0, 255), 2)
+                report[frame["image"]]["corner_count"] = len(uv)
+            write_image(args.output / f"{index:03}.png", image)
+        write_json(args.output / "detection.json", report)
+        print(f"{sum(row['detected'] for row in report.values())}/{len(report)} boards detected")
+        print(args.output)
+        return
     if not np.isfinite(args.max_rms_px) or args.max_rms_px <= 0:
         parser.error("--max-rms-px must be positive and finite")
     try:
         if args.command == "simulate":
             if args.samples < 10 or args.seed < 0 or not np.isfinite(args.noise_px) or args.noise_px < 0:
                 parser.error("need at least 10 samples, a nonnegative seed and finite nonnegative noise")
-            dataset, truth = simulate(args.output, args.samples, args.seed)
+            dataset, truth = simulate(args.output, args.samples, args.seed, args.square_size_m)
             result = solve_dataset(dataset, args.noise_px, args.seed, args.max_rms_px)
             estimate = np.asarray(result["T_hand_optical"])
             result["simulation_truth_error"] = pose_errors(estimate, truth)

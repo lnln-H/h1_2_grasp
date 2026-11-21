@@ -200,11 +200,14 @@ class GraspExecutionMixin:
                 self.fail(f"Safe lift pose did not converge: {pos_error:.3f} m, {np.degrees(rot_error):.1f} deg")
         elif self.stage == "ABOVE_OBJECT":
             if elapsed > cfg.above_object_seconds and self._motion_ready(self.above_object):
-                self._move_saved(self.grasp)
+                if w.ik_method == "solve_then_interpolate":
+                    self._move_saved(self.grasp)
                 self.transition("DESCEND")
             elif elapsed > cfg.motion_timeout:
                 self.fail("Above-object pose did not converge")
         elif self.stage == "DESCEND":
+            if w.ik_method == "incremental":
+                self._ramp_move_saved(self.above_object, self.grasp, elapsed, cfg.descent_seconds)
             if elapsed > cfg.descent_seconds and self._motion_ready(self.grasp):
                 self.contact_frames = 0
                 self.transition("CLOSE")

@@ -1,0 +1,83 @@
+H1-2 右腕手眼标定：候选点位与运行说明
+
+一、文件与适用范围
+
+候选点位：/home/lnln/sim/newton_h1_2_scene/config/calibration/hand_eye_waypoints_sim.json
+完整标定教程：/home/lnln/sim/newton_h1_2_scene/docs/hand_eye.md
+已有站立控制操作：/home/lnln/sim/sairol_ws/src/humanoid_bridge/deployment/grasp/README.md
+
+点位 P01～P30 按水平朝上的板中心相对骨盆 X=0.50 m、Y=+0.25 m、地面高度 0.75 m
+生成；默认站姿及双脚接触水平地面时模型骨盆高度约 0.9901 m。右腕安装使用仿真外参。
+点位由 MuJoCo 投影、模型射线及合成图像角点检测筛选，单位 rad，
+顺序为右肩 pitch、roll、yaw，右肘，右腕 roll、pitch、yaw（LowState 索引 20～26）。
+仿真中的板与相机位姿是虚拟的，并不代表现场。它们不是经过真机验证的安全轨迹。
+点位的关节角均在当前 H1_2_config.yaml 的关节范围内，但这不证明点与点之间
+无碰撞、机器人稳定或实际棋盘格可见。不要将候选数组直接发送到机器人。
+
+当前 hand_eye.launch.py 负责真实反馈 FK、采样和求解。右臂运动由现有站立控制
+脚本的手眼标定模式执行，使用同一个全身命令通道；不要另起右臂命令发布器。
+模式已离线测试，尚未真机运动验证；仿真候选点及其之间路径须先按现场审核。
+
+二、查看候选点位（笔记本终端）
+
+cd /home/lnln/sim/newton_h1_2_scene
+python - <<'PY'
+import json
+from pathlib import Path
+p = Path('config/calibration/hand_eye_waypoints_sim.json')
+data = json.loads(p.read_text())
+print('单位:', data['unit'])
+print('关节顺序:', ', '.join(data['joint_names']))
+for point in data['waypoints']:
+    print(point['id'], point['right_arm_q_rad'])
+PY
+
+三、实际标定的准备
+
+1. 保持已经运行的 bridge、站立/支撑控制及相机、可视化平台。不要重复启动控制器。
+2. 棋盘板固定桌面、右腕相机固定，右脚相对桌面保持静止，不滑动、抬起或转动；
+   每次采样时身体和手臂停稳。确保实际控制方式可由操作者低速移动右臂。
+3. 实际使用这些候选点位前，由熟悉该机器人的人员基于真实支架、相机、桌面、障碍物和
+   关节反馈逐点及逐段确认，检查碰撞、线缆、可见性和稳定性，并建立真机可用的点位集。
+   尚未取得这些现场信息时，不要执行候选点位。
+4. 使用已有站立控制器 --execute --stand-only。策略接管后可长按 L2+Y 手动示教，
+   松开后保持实际姿态；也可按 Y 进入预设点位模式，用上/下选点。标定 launch
+   只采样，不控制右臂；详细操作见完整教程第 1.2 节。
+
+四、采样和求解（已具备安全的右臂示教方式后）
+
+笔记本终端 A：
+source /home/lnln/sim/sairol_ws/activate_ros2.sh
+export UNITREE_NETWORK_INTERFACE=enp8s0
+source /home/lnln/sim/sairol_ws/src/humanoid_bridge/setup_unitree.sh
+export ROS_DOMAIN_ID=0
+export ROS_LOCALHOST_ONLY=0
+cd /home/lnln/sim/newton_h1_2_scene
+ros2 launch launch/hand_eye.launch.py output:=outputs/hand_eye_real/session_01
+
+已有正确 right_ankle_roll_link → right_base_link TF 时，在 launch 命令末尾加 publish_fk:=false，
+避免重复发布。session_01 必须不存在或为空；换组使用 session_02。
+
+笔记本终端 B：
+source /home/lnln/sim/sairol_ws/activate_ros2.sh
+export UNITREE_NETWORK_INTERFACE=enp8s0
+source /home/lnln/sim/sairol_ws/src/humanoid_bridge/setup_unitree.sh
+export ROS_DOMAIN_ID=0
+export ROS_LOCALHOST_ONLY=0
+
+使用 L2+Y 手动示教，或用 Y 标定模式及上下键移动到已确认姿态。每次观察右腕
+彩色画面，保证板完整可见；身体和手臂停稳 1～2 秒后，在终端 B 执行：
+ros2 service call /hand_eye/capture std_srvs/srv/Trigger '{}'
+保持姿态直到终端 A 显示 Saved，再移动到下一姿态。采集约 30 个姿态，且绕至少
+两个方向转动。采样服务返回成功只代表已请求，并不代表图片已经保存。
+
+采完后执行：
+ros2 service call /hand_eye/finish std_srvs/srv/Trigger '{}'
+
+终端 A 自动输出角点检查结果和求解结果，数据保存在 session_01。查看 corners/ 中
+绿色角点及 0 号角点的一致性，并根据 result.json 的留出误差及任务公差判断质量。
+换新姿态在 session_02 独立复测，方法见完整标定教程第 5 节。复测通过后才把真实
+result.json 的 hand_eye_optical 写入真机抓取配置，四元数按 xyzw → wxyz 转换。
+
+相机时间戳与笔记本时钟不同，本流程按图像和机器人反馈到达笔记本的时间近似配对，
+仅适合停稳采样，不代表硬件同步。不要用仿真外参代替真机结果。

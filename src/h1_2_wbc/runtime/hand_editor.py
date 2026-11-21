@@ -3,7 +3,7 @@
 import mujoco
 import numpy as np
 
-from h1_2_wbc.configuration import load_config, timing
+from h1_2_wbc.configuration import asset_path, load_config, timing
 from h1_2_wbc.controllers.finger_ik import FingerIK
 from h1_2_wbc.controllers.hand_pd import HandPD
 from h1_2_wbc.envs.hand import HandEnvironment
@@ -14,7 +14,8 @@ class GraspEditor(HandEnvironment):
     def __init__(self, side="right", config=None):
         self.settings = config if config is not None else load_config(config_name="editor")
         _, self.control_dt, _ = timing(self.settings)
-        super().__init__(side)
+        scene = self.settings.get("scene_xml")
+        super().__init__(side, scene_path=asset_path(scene) if scene else None)
         simulation = self.settings.simulation
         self.model.opt.gravity[:] = simulation.gravity
         self.model.body_gravcomp[:] = 0

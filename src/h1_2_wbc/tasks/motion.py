@@ -23,19 +23,9 @@ class TaskMotion:
             or self.settings.ik.interpolation_max_step > self.settings.ik.max_step
             or not np.isfinite(self.settings.ik.solve_step_orientation_weight)
             or self.settings.ik.solve_step_orientation_weight <= 0
-            or not np.isfinite(self.settings.ik.solve_elbow_clearance_weight)
-            or self.settings.ik.solve_elbow_clearance_weight < 0
-            or not np.isfinite(self.settings.ik.solve_elbow_outward_weight)
-            or self.settings.ik.solve_elbow_outward_weight < 0
-            or not np.isfinite(self.settings.ik.solve_shoulder_roll_weight)
-            or self.settings.ik.solve_shoulder_roll_weight < 0
-            or not np.isfinite(self.settings.ik.solve_shoulder_roll_scale)
-            or self.settings.ik.solve_shoulder_roll_scale <= 0
-            or int(self.settings.ik.solve_path_samples) <= 0
-            or not np.isfinite(self.settings.ik.solve_path_position_weight)
-            or self.settings.ik.solve_path_position_weight < 0
-            or not np.isfinite(self.settings.ik.solve_path_position_scale)
-            or self.settings.ik.solve_path_position_scale <= 0
+            or int(self.settings.ik.solve_max_iterations) <= 0
+            or not np.isfinite(self.settings.ik.solve_stall_tolerance)
+            or self.settings.ik.solve_stall_tolerance < 0
             or not np.isfinite(self.settings.ik.solve_endpoint_position_tolerance)
             or self.settings.ik.solve_endpoint_position_tolerance <= 0
             or not np.isfinite(self.settings.ik.solve_endpoint_orientation_tolerance)

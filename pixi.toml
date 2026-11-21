@@ -29,3 +29,25 @@ ros-humble-rosidl-default-runtime = "*"
 ros-humble-rosidl-typesupport-fastrtps-c = "*"
 ros-humble-rosidl-typesupport-fastrtps-cpp = "*"
 colcon-common-extensions = "*"
+# Shared with ../sairol_ws: Unitree H1-2 bridge build and client dependencies.
+# Keep ROS C++/Python packages in the same Humble/Python 3.12 environment.
+ros-humble-rclcpp = "*"
+ros-humble-ament-cmake-python = "*"
+ros-humble-rosbag2-cpp = "*"
+ros-humble-rosidl-generator-dds-idl = "*"
+ros-humble-rmw-cyclonedds-cpp = "*"
+ros-humble-ament-lint-auto = "*"
+ros-humble-ament-lint-common = "*"
+ros-humble-ros2run = "*"
+ros-humble-ros2service = "*"
+scipy = "*"
+numpy = "*"
+pyyaml = "*"
+# Match RoboStack's C++ ABI instead of linking through Ubuntu's GCC 11.
+c-compiler = "*"
+cxx-compiler = "*"
+onnxruntime = "*"
+pip = ">=26.2.2,<27"
+# D435i: use the same SDK for the ROS wrapper and CPython 3.12 bindings.
+ros-humble-realsense2-camera = "*"
+librealsense = { version = "==2.56.5", build = "*py312*cpu" }
