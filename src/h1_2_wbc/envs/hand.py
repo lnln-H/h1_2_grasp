@@ -26,13 +26,21 @@ def migrated_pose_path(path):
 
 
 class HandEnvironment:
-    def __init__(self, side="right", scene_path=None):
+    def __init__(self, side="right", *, block_size_m=None):
         self.side = side
         if side not in ("left", "right"):
             raise ValueError("Hand side must be left or right")
         self.prefix = side
-        scene_path = scene_path or ASSET_DIR / f"hand_grasp/{side}_scene.xml"
-        self.model = mujoco.MjModel.from_xml_path(str(scene_path))
+        scene_path = ASSET_DIR / f"hand_grasp/{side}_scene.xml"
+        if block_size_m is None:
+            self.model = mujoco.MjModel.from_xml_path(str(scene_path))
+        else:
+            size = np.asarray(block_size_m, dtype=float)
+            if size.shape != (3,) or not np.isfinite(size).all() or np.any(size <= 0):
+                raise ValueError("block_size_m must contain three positive finite lengths")
+            spec = mujoco.MjSpec.from_file(str(scene_path))
+            spec.geom("block_collision").size[:] = size / 2
+            self.model = spec.compile()
         self.data = mujoco.MjData(self.model)
         self.hand_id = self.model.body(f"{self.prefix}_base_link").id
         self.mocap_id = int(self.model.body_mocapid[self.model.body("hand_target").id])

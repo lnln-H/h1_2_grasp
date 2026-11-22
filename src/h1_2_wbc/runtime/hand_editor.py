@@ -11,11 +11,10 @@ from h1_2_wbc.tasks.hand_grasp import HandGraspTask
 
 
 class GraspEditor(HandEnvironment):
-    def __init__(self, side="right", config=None):
+    def __init__(self, side="right", config=None, *, block_size_m=None):
         self.settings = config if config is not None else load_config(config_name="editor")
         _, self.control_dt, _ = timing(self.settings)
-        scene = self.settings.get("scene_xml")
-        super().__init__(side, scene_path=asset_path(scene) if scene else None)
+        super().__init__(side, block_size_m=block_size_m)
         simulation = self.settings.simulation
         self.model.opt.gravity[:] = simulation.gravity
         self.model.body_gravcomp[:] = 0
