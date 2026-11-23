@@ -54,7 +54,7 @@ hand_eye_optical:
 # quaternion directly here. Used by local RGB-D geometry and camera targeting;
 # FoundationPose uses hand_eye_optical above.
 # Re-verify model/config consistency with
-#   uv run python -m experiments.calibrate_hand_eye run.headless=true
+#   uv run python -m scripts.calibration.calibrate_hand_eye run.headless=true
 hand_eye:
   reference_body: right_base_link
   translation: [-0.06648635182082098, 0.05415479946742142, -0.019428904356160855]

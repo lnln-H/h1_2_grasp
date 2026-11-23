@@ -1,0 +1,9 @@
+{
+  "archive": "/home/lnln/文档/xwechat_files/wxid_l16o5ldy10q611_1a36/msg/file/2026-11/h1_2_real_deploy_20261119.zip",
+  "archive_sha256": "cf46a904088805f6c815088c4080292672d4fa32a66703a80ac66864db6f75d9",
+  "checked_files": 20,
+  "reference_controller_sha256": "463f57b92ca54400a95ef41b53366e2e4221c0732c7df4df44cac6e53dc129d1",
+  "startup": "WAIT_START -> L2+START -> reference transition timer -> WAIT_POLICY -> L1+R1+A -> POLICY_STILL",
+  "remote_topic": "/lf/lowstate",
+  "adaptation": "X toggles FoundationPose/ArmIK grasp instead of fixed reaching. Reference timed startup, A/B/X teleop, L1/R1 auxiliary controls and control/status log order retained. User-requested debug ownership errors wait indefinitely and require fresh manual keys after recovery. No automatic policy enable or added damping."
+}

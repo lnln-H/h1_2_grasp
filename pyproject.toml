@@ -25,15 +25,14 @@ h1-build-scene = "h1_2_wbc.envs.build_scene:cli"
 h1-build-model = "h1_2_wbc.models:main"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/h1_2_wbc", "experiments"]
-exclude = ["experiments/verify_model.py", "experiments/verify_workbench.py", "experiments/verify_switch.py", "experiments/verify_switch_randomization.py", "experiments/verify_switch_sim_pose.py"]
+packages = ["src/h1_2_wbc", "experiments", "deployment", "scripts"]
 
 [tool.hatch.build.targets.wheel.force-include]
 "config" = "h1_2_wbc/config"
 
 [tool.hatch.build.targets.sdist]
 include = [
-    "/src", "/experiments", "/scripts", "/docs", "/config",
+    "/src", "/experiments", "/scripts", "/docs", "/config", "/deployment", "/visualization",
     "/README.md", "/pyproject.toml", "/uv.lock", "/.python-version",
 ]
 

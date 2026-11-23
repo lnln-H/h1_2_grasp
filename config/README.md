@@ -106,7 +106,7 @@ Hydra 另存命令行覆盖记录。wheel 内含相同配置，安装后也可�
 重新验证仿真手眼外参可运行：
 
 ```bash
-uv run python -m experiments.calibrate_hand_eye run.headless=true
+uv run python -m scripts.calibration.calibrate_hand_eye run.headless=true
 ```
 
 `viewer.show_camera_frustums`（默认 `true`）在两台腕部相机处按当前位姿实时绘制

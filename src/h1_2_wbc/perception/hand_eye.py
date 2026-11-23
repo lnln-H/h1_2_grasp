@@ -7,15 +7,10 @@ import cv2
 import numpy as np
 from scipy.spatial.transform import Rotation
 
+from h1_2_wbc.transforms import pose_matrix as transform
+
 # T_a_b maps coordinates from b to a. This rotation is its own inverse.
 T_GL_OPTICAL = np.diag([1.0, -1.0, -1.0, 1.0])
-
-
-def transform(rotation, translation):
-    matrix = np.eye(4)
-    matrix[:3, :3] = rotation
-    matrix[:3, 3] = translation
-    return matrix
 
 
 def grid_board(marker_m=0.030, gap_m=0.008):
@@ -51,6 +46,22 @@ class Checkerboard:
             "square_size_m": self.square_size_m,
             "origin": "inner_corner_adjacent_to_black_outer_corner",
         }
+
+
+def board_image(board):
+    square_px, margin = 80, 80
+    width, height = (board.columns + 1) * square_px, (board.rows + 1) * square_px
+    image = np.full((height + 2 * margin, width + 2 * margin), 255, dtype=np.uint8)
+    for row in range(board.rows + 1):
+        for column in range(board.columns + 1):
+            if (row + column) % 2 == 0:
+                x, y = margin + column * square_px, margin + row * square_px
+                image[y:y + square_px, x:x + square_px] = 0
+    edges = np.float32([
+        [margin, margin], [margin + width, margin],
+        [margin + width, margin + height], [margin, margin + height],
+    ]) - 0.5
+    return image, edges
 
 
 def board_from_dataset(dataset):

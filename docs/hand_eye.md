@@ -9,7 +9,7 @@
 - 预设的 30 个点位为仿真候选，尚未验证真机碰撞、视野与稳定性；使用前须结合现场逐点及逐段审核。
 - 固定相机和标定板；本流程以 URDF 的右脚 `right_ankle_roll_link` 为参考帧。采集期间**右脚相对标定板必须保持静止**，包括不能滑动、抬起或绕接触点转动；身体可以相对右脚运动，但应在每次采样时停稳。仅脚底接触地面不保证右脚坐标系不动。
 - 右腕相机使用现场提供的彩色图像 `/camera/right/color/image_raw` 和对应内参 `/camera/right/color/camera_info`。
-- 启动相机和采集之前，可在笔记本运行 `bash /home/lnln/sim/sairol_ws/connect_pc5.sh --sync-only`，输入 PC5 sudo 密码，将 PC5 时间对齐笔记本。此操作仅在调用脚本时执行；采集中避免调整系统时间。
+- 启动相机和采集之前，可在笔记本运行 `bash /home/lnln/sim/newton_h1_2_scene/deployment/connect_pc5.sh --sync-only`，输入 PC5 sudo 密码，将 PC5 时间对齐笔记本。此操作仅在调用脚本时执行；采集中避免调整系统时间。
 
 ## 1.1 启动站立控制
 
@@ -17,7 +17,7 @@
 
 ```bash
 export UNITREE_NETWORK_INTERFACE=enp8s0
-bash /home/lnln/sim/sairol_ws/src/humanoid_bridge/deployment/grasp/run.sh --execute --stand-only
+bash /home/lnln/sim/newton_h1_2_scene/deployment/grasp/run.sh --execute --stand-only
 ```
 
 已有控制器正在运行时不要重复启动；若刚修改过代码，按现场流程停止并重启它。遥控器按 `L2 + START` 进入默认姿态；观察实际姿态，确认双脚落地并稳定承重后，按 `L1 + R1 + A` 使能站立策略。站立策略运行、无抓取任务时，可选择下面任一种方式移动右臂。
@@ -37,7 +37,7 @@ bash /home/lnln/sim/sairol_ws/src/humanoid_bridge/deployment/grasp/run.sh --exec
 2. 单按方向键 **上／下**选择下一个／上一个已审核点位，终端显示 `Hand-eye target Pxx`。右臂按每关节不超过 0.10 rad/s 的命令步进移动。
 3. 程序不再检查到位；操作者确认右臂停止后等待 1–2 秒，再按第 3 节采集。看到 `Saved` 后再切换下一点。按 **Y** 或 **B**退出并保持。
 
-两种方式都需要右脚相对标定板静止，并保持全板入镜。预设点位见 `config/calibration/hand_eye_waypoints_sim.json`；其位置和生成依据见 [右臂点位说明](hand_eye_arm_motion.txt)。示教时长按组合键会清除当前预设目标。遥控或反馈过期时控制器会按现有保护处理。`L1 + 上 + A` 或 `L2 + 上 + 左` 是停止身体控制组合；停止可能撤掉身体支撑，不等于硬件急停。
+两种方式都需要右脚相对标定板静止，并保持全板入镜。预设点位见 `config/calibration/hand_eye_waypoints_sim.json`，生成入口为 `scripts/calibration/generate_hand_eye_waypoints.py`。示教时长按组合键会清除当前预设目标。遥控或反馈过期时控制器会按现有保护处理。`L1 + 上 + A` 或 `L2 + 上 + 左` 是停止身体控制组合；停止可能撤掉身体支撑，不等于硬件急停。
 
 双臂示教和 XR PD 增益尚未真机验证；模型未准确包含相机、支架和线缆负载。采样期间仍须托护并观察机器人。
 
@@ -46,14 +46,14 @@ bash /home/lnln/sim/sairol_ws/src/humanoid_bridge/deployment/grasp/run.sh --exec
 保持已有 bridge、控制程序、右腕相机驱动和可视化平台运行。在笔记本打开**终端 A**，执行：
 
 ```bash
-source /home/lnln/sim/sairol_ws/activate_ros2.sh
+source /home/lnln/sim/newton_h1_2_scene/deployment/bridge/activate_ros2.sh
 export UNITREE_NETWORK_INTERFACE=enp8s0
-source /home/lnln/sim/sairol_ws/src/humanoid_bridge/setup_unitree.sh
+source /home/lnln/sim/newton_h1_2_scene/deployment/bridge/setup_unitree.sh
 export ROS_DOMAIN_ID=0
 export ROS_LOCALHOST_ONLY=0
 cd /home/lnln/sim/newton_h1_2_scene
 
-ros2 launch launch/hand_eye.launch.py output:=outputs/hand_eye_real/session_01
+ros2 launch deployment/calibration/hand_eye.launch.py output:=outputs/hand_eye_real/session_01
 ```
 
 `enp8s0` 是本机已有配置；其他电脑使用其机器人网卡。launch 复用 `/lowstate`、`/camera/right/color/image_raw`、`/camera/right/color/camera_info`，自动启动右脚 `right_ankle_roll_link` 到右手 `right_base_link` 的只读 FK 和采集器；不会启动相机、bridge、查看器或运动程序。FK 使用右腿 6 个关节、腰和右臂反馈。已有正确的右脚到右手 TF 时，命令末尾加 `publish_fk:=false`，避免重复发布；若该 TF 不使用反馈接收时间，还应正确设置 `pose_time_source` 和 `tf_query_time`。不得与现有 TF 同时为 `right_base_link` 发布不同父帧。
@@ -65,9 +65,9 @@ ros2 launch launch/hand_eye.launch.py output:=outputs/hand_eye_real/session_01
 使用 bridge 可视化平台的**右手彩色画面**观察标定板。新建**终端 B**，执行一次环境加载：
 
 ```bash
-source /home/lnln/sim/sairol_ws/activate_ros2.sh
+source /home/lnln/sim/newton_h1_2_scene/deployment/bridge/activate_ros2.sh
 export UNITREE_NETWORK_INTERFACE=enp8s0
-source /home/lnln/sim/sairol_ws/src/humanoid_bridge/setup_unitree.sh
+source /home/lnln/sim/newton_h1_2_scene/deployment/bridge/setup_unitree.sh
 export ROS_DOMAIN_ID=0
 export ROS_LOCALHOST_ONLY=0
 ```
@@ -150,7 +150,7 @@ PY
 
 ## 6. 将结果用于真机抓取
 
-`session_01` 的结果已填入 `/home/lnln/sim/sairol_ws/src/humanoid_bridge/deployment/grasp/config.yaml`：
+`session_01` 的结果已填入 `/home/lnln/sim/newton_h1_2_scene/deployment/grasp/config.yaml`：
 
 ```yaml
 hand_eye:
@@ -168,8 +168,32 @@ hand_eye:
 
 ```bash
 cd /home/lnln/sim/newton_h1_2_scene
-uv run --extra vision python -m experiments.hand_eye simulate \
+uv run --extra vision python -m scripts.calibration.hand_eye simulate \
   --samples 30 --seed 7 --output outputs/hand_eye_q12_preflight
 ```
 
 正常可见 `30 accepted frames, 6 held out, 0 rejected`。仿真只检查离线流程；仿真外参不能用于真实相机。
+
+## 标定工具分工与独立命令
+
+所有命令从项目根目录执行。算法与棋盘格几何统一由
+`src/h1_2_wbc/perception/hand_eye.py` 提供。
+
+| 模块 | 用途 |
+| --- | --- |
+| `deployment.calibration.record_hand_eye` | 真机静止姿态下采集图像、CameraInfo 和机器人 TF。 |
+| `deployment.calibration.hand_eye_robot_tf` | 读取 LowState，发布基座到手的 FK/TF，不发运动命令。 |
+| `scripts.calibration.hand_eye` | 仿真生成数据、角点查看及离线外参求解。 |
+| `scripts.calibration.calibrate_hand_eye` | 校验仿真 XML 相机安装外参与配置的一致性。 |
+| `scripts.calibration.generate_hand_eye_waypoints` | 模型中生成候选标定点并检查视野、采样碰撞。 |
+
+```bash
+python -m deployment.calibration.record_hand_eye --help
+python -m deployment.calibration.hand_eye_robot_tf --help
+python -m scripts.calibration.hand_eye inspect outputs/hand_eye_real/session_01/dataset.json --output outputs/hand_eye_real/session_01/corners
+python -m scripts.calibration.hand_eye solve outputs/hand_eye_real/session_01/dataset.json --result outputs/hand_eye_real/session_01/result.json
+python -m scripts.calibration.calibrate_hand_eye run.headless=true
+python -m scripts.calibration.generate_hand_eye_waypoints --output outputs/calibration/waypoints.json
+```
+
+候选标定点不会自动下发到真机；模型视野和采样碰撞结果不代替实际路径验证。

@@ -34,4 +34,4 @@ policy_model_8287.yaml，完整关节顺序和默认角度见 metadata.json。
 
 使用 config/standing_grasp.yaml 启用，固定下半身配置不调用该策略。
 当前配置默认关闭自动调整站位，腿策略接收零速度指令。
-运行和验证范围见 [日常运行手册](../../../../docs/run_standing_grasp.txt)。
+运行和验证范围见 [日常运行手册](../../../../docs/simulation.md)。

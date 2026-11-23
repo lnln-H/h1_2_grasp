@@ -1,1 +1,1 @@
-"""Standalone task controllers, launchers, and source-only verification scripts."""
+"""Hydra launchers for grasp and switch simulation experiments."""

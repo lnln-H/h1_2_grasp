@@ -12,18 +12,20 @@ src/h1_2_wbc/
   envs/                    XML 场景装配、Newton 物理环境、独立手环境
   controllers/             环境关节 PD 追踪、独立手 PD 与耦合手指 IK
   perception/              腕部 RGB-D 物块/开关定位
-  tasks/                   任务侧 IK 与目标生成、独立手闭指抬升状态机
+  tasks/                   抓取、开关、独立手任务状态机及运动目标生成
   runtime/                 整机仿真循环与独立手调姿运行时
   apps/                    Hydra 应用入口和显示
 scripts/                    独立手交互工具
-experiments/                独立的 grasp/switch 任务控制脚本及验收
+experiments/                grasp/switch 的 Hydra 启动入口
 ```
 
 ## 仓库目录与运行产物
 
 | 目录 | 用途 | 清理时注意 |
 | --- | --- | --- |
-| `experiments/` | 抓取、开关、标定和模型验证入口 | 任务代码，不是实验输出 |
+| `experiments/` | 抓取与开关仿真启动入口 | 状态机在 `src/h1_2_wbc/tasks/` |
+| `deployment/calibration/` | 真机标定采集、反馈 FK/TF 和 ROS launch | 不发布运动命令 |
+| `scripts/calibration/` | 离线标定、模型外参校验和点位生成 | 共用 `perception/hand_eye.py` 算法 |
 | `src/h1_2_wbc/` | 仿真、控制、感知、ROS wrapper 和模型资源 | 运行必需，勿按文件类型批量删除 |
 | `config/` | Hydra 场景、控制器、感知和任务参数 | 运行必需 |
 | `grasp_poses/` | 抓取姿态模板 | 与物块尺寸对应，需保留 |
@@ -87,10 +89,9 @@ experiments/                独立的 grasp/switch 任务控制脚本及验收
 | `tasks/grasp/templates.py`、`selection.py` | 加载手部模板、生成候选姿态，排序并选择通过检查的候选。 |
 | `tasks/grasp/planning.py`、`clearance.py` | 求解及复核关节路径、检查执行中的桌面和物块间隙。 |
 | `tasks/grasp/execution.py` | 进手、闭手、试提、重新观察、抬升与保持。 |
-| `experiments/newton_switch.py` | 开关任务的主要开发脚本：观察、视觉定位、对准、接近、按压、撤回和视觉复核，以及食指接触判据。 |
+| `experiments/newton_switch.py` | 开关仿真的 Hydra 配置入口，设置初始开关角度并启动运行器。 |
+| `tasks/switch.py` | `SwitchTask` 状态机：观察、对准、按压、撤回和状态复核，以及食指接触判据。 |
 | `experiments/launch.py` | `h1-workbench` 兼容入口，根据配置选择并启动对应实验。 |
-| `experiments/verify_model.py` | 官方 URDF、网格、惯性、关节、mimic、浮动基座和 FK/导出一致性校验。 |
-| `experiments/verify_workbench.py` | Newton 实际参数、官方电机/mimic、自由基座、物块支撑、控制/物理步数、有限状态和重置校验；支持 `task=grasp/switch`。 |
 | `experiments/__init__.py` | 允许以 `python -m experiments...` 启动。 |
 
 ## 物理、控制与观测
@@ -143,7 +144,7 @@ Newton 会将极小但有效的传感器框架惯量加上约 1e-6；由于源 X
 不存在兼容姿态时提示先保存抓姿，默认使用仿真真值定位。
 任务的 `reset_options(rng)` 按配置采样物块位置和 yaw，再由环境应用。抓姿预检会检查
 保存模板的对称分支、腕部转角、IK 和整手路径净空。视觉定位与站位流程见
-[FoundationPose 运行手册](foundationpose_newton.md)。
+[FoundationPose 运行手册](simulation.md)。
 
 生成场景位于 `outputs/<task>/scene/scene.xml`，每次从 XML 和配置重新生成。
 同目录上级保存 `config.yaml`、`last_run.json`、`telemetry.csv` 和 Hydra 覆盖记录；
@@ -168,3 +169,44 @@ wheel 包含包代码、资产、相同的 Hydra 配置、两个实验任务及�
 开关任务需要在当前控制参数下单独验证，基础环境验收不代表任务成功。
 旧程序化 Newton 环境、重复右臂控制器、旧直接 MuJoCo 工作台构建器及其 JSON
 参数已删除，两项任务共享同一物理入口和 Hydra 配置。
+
+## 真机部署与 bridge 边界
+
+真机入口在 `deployment/grasp/real_grasp.py`，通过同目录 `run.sh` 启动。
+项目可视化在 `visualization/`；相机和 ROS 环境脚本在 `deployment/`。
+`../sairol_ws/src/humanoid_bridge` 仅保留原始 bridge。CRC 修复保存在
+`deployment/bridge/overrides/`，构建时应用到 `outputs/bridge_ws/` 的独立副本，
+编译输出也只写入该副本。独立测试文件已移除，运行时状态、限位和命令检查仍保留。
+
+## 共同架构与依赖方向
+
+```text
+experiments（配置与启动） → runtime（仿真循环） → tasks（动作阶段）
+                                      ↕              ↓
+                                  envs（物理）  motion / IK / perception
+
+deployment（真机状态与ROS接口） → 共享 joints / transforms / IK / perception
+                               → 原始 bridge
+visualization（只读显示） ← ROS状态、图像、目标、TF 或 JSONL
+```
+
+模型与场景描述几何和动力学；任务决定何时观察、接近、闭手、按压和退出；
+控制器把目标变为 PD 力矩或策略动作；运行器管理步进、显示和输出。
+任务接收 `WorkbenchState` 快照，通过 `act(state)` 返回目标，不自行推进物理时间。
+真机入口读取实测状态并下发命令，不调用仿真运行循环。
+
+共享实现的位置：
+
+- `joints.py`：27 个身体关节顺序、motor 索引和右臂关节名；标定、控制和候选选择共用。
+- `transforms.py`：有限向量验证、齐次变换及四元数工具；调用端的单位和范围检查继续保留。
+- `perception/hand_eye.py`：棋盘格几何、图像生成和标定算法；命令行工具只负责输入输出。
+- `tasks/base.py`：初始化目标、任务失败和不可达动作处理；抓取与开关继承相同实现。
+
+可视化保持独立的 `h1_2_viewer` 包：ROS 适配转换消息，模型管理 URDF，renderer
+负责显示，Blueprint 负责布局。空间数据接口见
+[查看器接口](../visualization/docs/INTERFACES.md)。
+查看器不发运动命令，不改变控制器状态；可视化卡顿和关闭不构成停控。
+
+新增任务时实现 `WorkbenchTask`、增加配置，并用薄入口传入运行器。
+修改模型、步长、关节顺序或坐标约定时，应检查受影响的数据链和结果。
+运行产物写入 `outputs/`，不覆盖资产和配置；站立与固定基座的运行结果分别记录。

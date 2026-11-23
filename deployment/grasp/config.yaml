@@ -1,0 +1,70 @@
+# All distances are metres, body angles radians, quaternions wxyz.
+policy: src/h1_2_wbc/assets/standing/policy.onnx
+policy_config: src/h1_2_wbc/assets/standing/policy_model_8287.yaml
+grasp_pose: grasp_poses/ftp_right_paperbox.json
+bridge_params: ../../../sairol_ws/src/humanoid_bridge/robot_bridge/params/H1_2_config.yaml
+control_hz: 50
+ik_hz: 20
+startup_timeout: 10.0
+sync_tolerance: 0.050
+# PC5 now follows the control computer via NTP. Verify the camera timestamp
+# domain and image age before using a physical grasp.
+camera_stamp_offset_sec: 0.0
+service_timeout: 3.0
+max_arm_speed: 0.45
+max_hand_speed: 0.25
+# Unitree XR Teleoperate H1-2 dual-arm position-control gains. Applies only
+# after the standing policy is enabled; bridge startup transition uses its own gains.
+arm_pd:
+  shoulder_elbow: {kp: 140.0, kd: 3.0}
+  wrist: {kp: 50.0, kd: 2.0}
+# Start/default transition follows bridge duration; never auto-enables policy.
+position_tolerance: 0.015
+rotation_tolerance_deg: 12.0
+pregrasp_clearance: 0.06
+# Signed vertical correction to template-derived grasp targets before IK.
+grasp_height_offset_m: -0.03
+# Translation in the estimated object's local axes, before symmetry selection.
+grasp_object_offset_m: [-0.02, 0.0, 0.0]
+descent_seconds: 4.0
+pre_close_wait_seconds: 2.0
+close_seconds: 3.0
+lift_height: 0.10
+pose_topic: /pose_tracker/object_poses
+object_id: block
+# Automatically initialise the existing tracker from the wrist RGB-D view.
+auto_prompt_enabled: false
+auto_prompt_mesh: assets/foundationpose/paperbox_85x140x105.obj
+auto_prompt_image_topic: /camera/right/color/image_raw
+auto_prompt_depth_topic: /camera/right/aligned_depth_to_color/image_raw
+auto_prompt_info_topic: /camera/right/color/camera_info
+# Dimensions of the object mesh registered with FoundationPose, in mesh-axis order.
+object_size_m: [0.085, 0.140, 0.105]
+# Measured 2026-11-20 from real /lowstate and the configured wrist hand-eye.
+# Full optical orientation takes precedence over the legacy look-at target.
+observation_camera_position_pelvis: [0.173982251, -0.359295174, 0.309382113]
+observation_camera_quaternion_wxyz: [-0.357921222, 0.780515139, -0.436546008, 0.268544409]
+observation_look_at_pelvis: [0.615, -0.29, -0.1870]
+# Same chest-clearance arm preparation as standing_grasp.yaml in simulation.
+observation_prepare_arm:
+  right_shoulder_pitch_joint: 1.0
+  right_shoulder_roll_joint: -0.55
+  right_elbow_joint: -0.75
+# Real right-wrist calibration: newton_h1_2_scene/outputs/hand_eye_real/session_01/result.json.
+# T_right_base_link_right_color_optical_frame; independent recheck not performed.
+hand_eye:
+  reference_body: right_base_link
+  camera_frame: right_color_optical_frame
+  translation: [-0.06648635182082098, 0.05415479946742142, -0.019428904356160855]
+  quaternion_wxyz: [0.720771444213905, -0.11813794027350467, 0.15494742900387665, -0.6652242077065627]
+# Inclusive object-centre workspace in the current pelvis frame, not sim world.
+object_workspace:
+  lower: [0.05, -0.65, -0.55]
+  upper: [0.85, 0.05, 0.50]
+# Direct Inspire values, NOT simulated finger joint radians. These are initial
+# targets to tune for the object; closing to these values does not prove a grip.
+right_open: [1, 1, 1, 1, 1, 1]
+right_closed: [0.5, 0.5, 0.5, 0.5, 0.5, 0.5]
+# Default angles and leg/waist PD come from the bound policy_config; arm PD is
+# overridden above. Remote defaults to deployment.remote_topic=/lf/lowstate.
+# Left hand holds measured initial positions while a grasp is active.

@@ -37,7 +37,6 @@ The torso collision box has half-size `[0.12, 0.16, 0.28]` m and center
 
 ```bash
 uv run python -m h1_2_wbc.envs.build_robot output_dir=/tmp/h1-sources
-uv run python -m experiments.verify_model
 uv run h1-build-model
 uv run python -m experiments.newton_grasp
 ```

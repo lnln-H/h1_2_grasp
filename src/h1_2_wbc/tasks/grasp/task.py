@@ -7,6 +7,7 @@ from scipy.spatial.transform import Rotation
 from h1_2_wbc.poses import quaternion_multiply, yaw_quaternion
 from h1_2_wbc.tasks.grasp_sampling import sample_xy
 from h1_2_wbc.tasks.motion import TaskMotion
+from h1_2_wbc.tasks.base import WorkbenchTask
 from .errors import ObstacleClearanceError
 from .vision import VisionGraspMixin
 from .templates import GraspTemplateMixin
@@ -23,11 +24,14 @@ class GraspTask(
     GraspPlanningMixin,
     GraspClearanceMixin,
     GraspExecutionMixin,
+    WorkbenchTask,
 ):
     def __init__(self, model, metadata, config):
         self.motion = TaskMotion(model, metadata, config)
         self.config = config
         self.cfg = config.task
+        # Random-placement preflight runs before reset() on a fresh task.
+        self.failed_grasp_rotation = None
         self.outward_hand_yaw_deg = float(self.cfg.get("outward_hand_yaw_deg", 0.0))
         if not 0.0 <= self.outward_hand_yaw_deg <= 90.0:
             raise ValueError("task.outward_hand_yaw_deg must be between 0 and 90")
@@ -180,12 +184,6 @@ class GraspTask(
             return False
         return True
 
-    def initial_joint_positions(self, state):
-        return self.motion.reset(state)
-
-    def set_hand(self, closure):
-        self.motion.set_hand(closure)
-
     def reset(self, state):
         self.motion.update(state)
         motion = self.motion
@@ -305,12 +303,6 @@ class GraspTask(
                 wrist_position_m=data.site("grasp_site").xpos.tolist(),
             )
         print(f"[{self.start:5.2f}s] grasp: {stage}", flush=True)
-
-    def fail(self, reason):
-        self.finished = True
-        self.success = False
-        self.reason = reason
-        self.transition("FAILED")
 
     def tick(self, state):
         self.state = state

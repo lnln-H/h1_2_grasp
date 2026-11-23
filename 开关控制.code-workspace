@@ -44,36 +44,6 @@
             "PYGLFW_LIBRARY_VARIANT": "x11"
           }
         }
-      },
-      {
-        "name": "开关任务自动验收",
-        "type": "debugpy",
-        "request": "launch",
-        "module": "experiments.verify_switch",
-        "python": "${workspaceFolder}/.venv/bin/python",
-        "cwd": "${workspaceFolder}",
-        "console": "integratedTerminal",
-        "args": [],
-        "linux": {
-          "env": {
-            "PYGLFW_LIBRARY_VARIANT": "x11"
-          }
-        }
-      },
-      {
-        "name": "官方模型验收",
-        "type": "debugpy",
-        "request": "launch",
-        "module": "experiments.verify_model",
-        "python": "${workspaceFolder}/.venv/bin/python",
-        "cwd": "${workspaceFolder}",
-        "console": "integratedTerminal",
-        "args": [],
-        "linux": {
-          "env": {
-            "PYGLFW_LIBRARY_VARIANT": "x11"
-          }
-        }
       }
     ]
   }
