@@ -42,7 +42,7 @@ class IKResult:
 
 
 class UpperBodyIK:
-    """Solve one or both palm poses in world coordinates, in the given side order.
+    """Solve palm poses in the requested world or pelvis frame, in side order.
 
     The requested seven-joint arm chains and optionally the shared torso yaw
     can move. The root, legs, fingers, and any unrequested arm keep their seed qpos.
@@ -89,13 +89,19 @@ class UpperBodyIK:
         self, seed_qpos, positions, quaternions_wxyz, *,
         position_tol_m=POSITION_TOL_M, orientation_tol_rad=np.deg2rad(ORIENTATION_TOL_DEG),
         orientation_scale_m=ORIENTATION_SCALE_M_PER_RAD, max_iterations=2500, posture_qpos=None,
+        target_frame="world",
     ):
         """Minimize weighted pose error, optionally biasing posture in its nullspace.
 
         posture_qpos is a full-model reference configuration. Only the selected
         arm joints take part in the secondary task.
+        target_frame selects the axes and origin of positions/quaternions.
+        The common grasp adapter always selects pelvis; world is retained for
+        standalone callers. Seed and returned qpos keep the model's root pose.
         """
         started_at = perf_counter()
+        if target_frame not in ("world", "pelvis"):
+            raise ValueError("target_frame must be world or pelvis")
         qpos = np.asarray(seed_qpos, dtype=float)
         positions = np.asarray(positions, dtype=float)
         quaternions = np.asarray(quaternions_wxyz, dtype=float)
@@ -122,6 +128,13 @@ class UpperBodyIK:
 
         model, data = self.model, self.data
         data.qpos[:] = qpos
+        mujoco.mj_kinematics(model, data)
+        pelvis = model.body("pelvis").id
+        # The selected arm/waist DOFs do not move the pelvis. Express both
+        # residuals and Jacobians in this fixed frame throughout the solve.
+        frame_rotation = (data.xmat[pelvis].reshape(3, 3).copy()
+                          if target_frame == "pelvis" else np.eye(3))
+        frame_position = data.xpos[pelvis].copy() if target_frame == "pelvis" else np.zeros(3)
         q = np.clip(qpos[self.qpos_ids], self.low, self.high)
         weights = np.array([1.0, orientation_scale_m])[None, :, None]
         jacobian = np.empty((count, 2, 3, model.nv))
@@ -132,10 +145,13 @@ class UpperBodyIK:
             mujoco.mj_kinematics(model, data)
             error = np.empty((count, 2, 3))
             for i, body in enumerate(self.body_ids):
-                error[i, 0] = positions[i] - data.xpos[body]
+                error[i, 0] = positions[i] - frame_rotation.T @ (data.xpos[body] - frame_position)
                 # mju_subQuat returns the local logarithm. mj_jacBody uses world axes.
-                mujoco.mju_subQuat(rotation_error, quaternions[i], data.xquat[body])
-                error[i, 1] = data.xmat[body].reshape(3, 3) @ rotation_error
+                body_rotation = frame_rotation.T @ data.xmat[body].reshape(3, 3)
+                body_quaternion = np.empty(4)
+                mujoco.mju_mat2Quat(body_quaternion, body_rotation.ravel())
+                mujoco.mju_subQuat(rotation_error, quaternions[i], body_quaternion)
+                error[i, 1] = body_rotation @ rotation_error
             return error, (error * weights).ravel()
 
         error, residual = evaluate(q)
@@ -152,6 +168,7 @@ class UpperBodyIK:
             mujoco.mj_comPos(model, data)
             for i, body in enumerate(self.body_ids):
                 mujoco.mj_jacBody(model, data, jacobian[i, 0], jacobian[i, 1], body)
+                jacobian[i] = np.einsum('ab,kbn->kan', frame_rotation.T, jacobian[i])
             weighted_jacobian = (jacobian[..., self.dof_ids] * weights[..., None]).reshape(6 * count, -1)
             direction = weighted_jacobian.T @ residual
             # Remove gradient components pointing out of an active joint limit.

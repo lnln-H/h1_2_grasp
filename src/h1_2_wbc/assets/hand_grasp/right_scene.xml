@@ -21,7 +21,7 @@
       <attach model="right_hand" body="right_base_link" prefix="" />
     </body>
     <body name="hand_target" mocap="true" pos="0 0 .18" quat=".707106781 0 .707106781 0" />
-    <body name="block" pos=".13 0 .035" quat=".32391741819814956 0 0 .9460853588275453">
+    <body name="block" pos=".13 0 0" quat=".32391741819814956 0 0 .9460853588275453">
       <freejoint name="block_free" />
       <geom name="block_collision" class="grasp_object" />
     </body>

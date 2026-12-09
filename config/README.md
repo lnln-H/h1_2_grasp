@@ -1,149 +1,82 @@
-# 运行配置
+# 配置说明
 
-所有入口使用 Hydra；不再使用 argparse 的 `--task`、`--headless` 等选项。
-用 `key=value` 覆盖 YAML，用 `--cfg job --resolve` 查看最终配置，用 `--multirun` 批量运行。
-不认识的字段会报错；不必用 `+` 绕过检查。
+真机微调入口是 [realworld/grasp/tuning.yaml](../realworld/grasp/tuning.yaml)，单位、坐标系和作用写在注释中，使用方式见[真机抓取调参](../docs/grasp_tuning.md)。仿真使用原有 profile 和 Hydra `key=value`，不加载真机微调文件。`realworld/grasp/config.yaml` 保留硬件、标定、话题和微调文件路径。
+完整启动命令见[仿真](../docs/simulation.md)与[真机](../realworld/README.md)，本页只解释参数。
 
-| 文件/目录 | 内容 |
+## 文件位置
+
+| 路径 | 内容 |
 | --- | --- |
-| `config.yaml` | 整机公共入口、组合默认组、运行时长/界面/输出 |
-| `standing_grasp.yaml` | 站立抓取入口，启用浮动基座、腿部 ONNX 策略和增量 IK |
-| `switch.yaml` | 选择 switch 的实验入口 |
-| `simulation/mujoco.yaml` | Newton 原生 MuJoCo CPU 后端、物理/控制/渲染频率、碰撞参数、CPU 接触标记尺寸、机器人 XML 路径、浮动基座和重力 |
-| `controller/pd.yaml` | PD、关节限速、双臂初始姿态、手型、IK 和末端朝向 |
-| `viewer/default.yaml` | 整机 ViewerGL 开关、尺寸、视角、刷新率、相机/接触显示和按键 |
-| `task/grasp.yaml` | 观察、接近、闭指、试抬、抬升、保持及成功判据 |
-| `task/switch.yaml` | ON/OFF 目标、按压路径、阶段时长和视觉确认 |
-| `scene/grasp.yaml`、`scene/switch.yaml` | 场景 XML、传感器附件 XML、机器人初始位姿、相机分辨率、ViewerGL 地面颜色；switch 场景还配置双稳态机构 |
-| `perception/rgbd.yaml` | 颜色、深度、平面拟合和开关状态识别参数 |
-| `editor.yaml`、`task/hand.yaml` | 独立手编辑器启动选项、引用共享手部 PD 增益及闭指/抬升测试 |
-| `model.yaml`、`export.yaml` | 官方 URDF 转换和整机 XML 导出的输入输出路径 |
-| `verify.yaml` | 环境导入、接触、时序和重置的验收参数 |
+| `config.yaml`、`paperbox_upper_body_foundationpose.yaml` | 公共整机配置、新 IK＋视觉纸盒 profile |
+| `standing_grasp.yaml`、`paperbox_grasp.yaml` | 浮动基座/站立策略、纸盒站立实验 |
+| `fixed_grasp_foundationpose.yaml`、`switch.yaml` | 旧视觉抓取对照、开关任务 |
+| `shared/arm_ik.yaml` | IK 与插补默认值 |
+| `../realworld/grasp/tuning.yaml` | 仅真机的位姿微调、手型、时长、IK及执行设置，不影响仿真 |
+| `shared/real_observation_pose.yaml`、`grasp_ready_pose.yaml` | 仿真参考观察位/胸前位；真机的可调副本独立放在 tuning.yaml |
+| `controller/`、`task/` | PD、策略、任务阶段与成功判据 |
+| `simulation/`、`scene/`、`perception/`、`viewer/` | 物理、场景、相机/识别、显示 |
+| `editor.yaml`、`paperbox_editor.yaml`、`task/hand.yaml` | 独立手编辑器和闭合/抬升测试 |
+| `calibration/`、`model.yaml`、`export.yaml` | 标定点、模型转换与导出 |
 
-几何、质量、惯量、关节、mimic 和碰撞掩码来自资产 XML；运行策略和可调参数来自
-Hydra。场景生成器只装配 XML、挂载相机和应用配置，不在 Python 中创建桌子、物块
-或开关。相对资产路径相对于包内 assets；输出路径相对于工作目录，绝对路径也可用。
+## 常用开关
 
-默认物理 500 Hz、控制 50 Hz、界面 50 Hz，相机采样上限 20 Hz。任务每 20 ms 更新
-关节目标，PD 力矩每个 2 ms 物理子步重新计算。整机的身体、手臂、手腕和手部 PD 增益从 `controller/pd.yaml` 读取，
-站立模式下，12 个腿关节的 PD 增益由 ONNX 元数据覆盖；其余关节使用配置增益。
-动作只包含身体和手部关节目标位置。编辑器和整机直接
-共用 `controller.hand.kp/kd`；不能用逐关节增益覆盖成不同的手部值。修改频率时，物理频率必须是控制频率的整数倍。
-
-`controller.initial_arm` 定义 grasp 和 switch 共用的双臂重置姿态。当前姿态左右镜像：
-双掌位于胸前约 35 cm、横向 `±0.16 m`、高度约 `1.175 m`，掌面朝下；肘与掌处于同一高度。
-任务规划从这个姿态开始，但后续仍可按各自状态机移动右臂。
-
-右臂 IK 用手肘相对“肩—手连线”的有符号横向偏移直接判断姿态：正值为向机器人右侧
-外展，负值为向内收。`controller.ik.elbow_outward_target` 是零空间优化的期望外展量，
-`controller.ik.elbow_outward_weight` 控制雅各比步进的零空间姿态权重，
-一次性 IK 重复使用同一雅各比步进，达到误差阈值、停滞或迭代上限即结束，不再使用 SLSQP；
-`controller.ik.min_elbow_outward_offset` 是硬下限，会检查终点和整段关节插值路径。
-默认期望为 0.10 m、硬下限为 0.02 m。
-
-`simulation.robot.floating_base` 默认跟随 `controller.standing.enabled`，普通抓取仍使用固定基座。
-`--config-name standing_grasp` 会打开骨盆 freejoint 并启用 50 Hz 腿部策略。
-当前默认权重为 `assets/standing/policy.onnx`，来自 `h1_2_policy_8287_nominal`。
-`controller.standing.model_path=null` 使用该内置副本；覆盖路径时须满足相同的
-339 维观测、12 维动作及元数据接口。腿部默认角与 PD 从 ONNX 元数据读取，
-双臂初始角来自 `standing_grasp.yaml` 的 `controller.initial_arm`。
-`controller.standing.pelvis_height` 是站立抓取的重置高度，单位为米。
-`simulation.gravity=[0.0,0.0,-9.81]` 同时应用于 grasp、switch 和独立手编辑器；
-所有刚体的 `gravcomp` 为零；整机默认对双臂电机添加重力前馈。基座开关用于整机环境，独立手工具仍通过 mocap/weld
-控制腕部轨迹，并在重力下模拟手指和物块。
-
-```bash
-uv run --extra newton --extra vision h1-workbench task=grasp run.headless=true run.seconds=1
-uv run --extra newton --extra vision h1-workbench task=switch task.desired_on=false run.headless=true run.render_sensors=true
-uv run h1-build-scene task=switch
-uv run --extra newton --extra vision --with onnxruntime python -m experiments.newton_grasp --config-name standing_grasp
-uv run h1-workbench task=switch --cfg job --resolve
-uv run h1-workbench task=grasp run.camera_window=true run.show_contacts=true
-uv run python scripts/hand_grasp_editor.py hand=left show_contacts=true
-```
-
-`task=switch` 自动选择 `scene/switch.yaml`；各任务的 `initial_site` 和 `initial_rotation`
-配置控制器的初始观测姿态。开关初始状态默认与目标相反。
-显式设置 `task.initial_angle` 可覆盖该规则；任务入口将计算出的初始角写入场景配置，环境只读取场景物理参数。`run.require_success=true` 会在任务未完成
-或失败时返回非零退出状态。`run.seed` 可复现随机物块位置；
-`run.episodes` 设置连续试验次数，每次试验完成或到达 `run.seconds` 后自动重置环境并
-重新采样物块；`run.episode_pause` 是试验之间停留的墙钟秒数。`run.episodes=1` 时行为与
-单次运行一致。`run.keep_window_open=true` 使图形窗口在最后一次试验完成或超时后
-继续保留，直到手动关闭；已完成的其他试验会自动重置进入下一次。
-
-抓取任务的物块采样由 `task/grasp.yaml` 控制：
-
-| 键 | 含义 |
+| 参数 | 含义 |
 | --- | --- |
-| `task.object_xy_region.shape` | `ellipse`（默认，去除机械臂难以稳定到达的矩形角点）或 `rectangle` |
-| `task.object_xy_region.center` | 平面区域中心，默认 `[0.115, -0.29]` |
-| `task.object_xy_region.half_extents` | 矩形的 x/y 半宽，默认 `[0.10, 0.09]` |
-| `task.object_xy_region.radii` | `ellipse` 时的 x/y 半径，按面积均匀采样 |
-| `task.randomize_object_yaw` | 是否采样物块朝向，默认 `true` |
-| `task.object_yaw_range` | 竖直轴 yaw 采样范围（弧度），默认 `[-π, π]` |
-| `task.object_sample_max_attempts` | 随机位置/yaw 没有通过手腕转角、IK、肘部和拇指路径预检时的最大重采样次数，默认 `50` |
-| `task.grasp_poses` | 自动候选列表；每项可设 `path`、评分偏置和接近拇指 yaw，显式 `task.grasp_pose` 时忽略 |
-| `task.pose_selection_position_weight` | 抓姿评分中腕部移动距离的权重（rad/m）；默认 `0.0`，仅记录距离、不参与选择 |
-| `task.pose_selection_min_thumb_object_clearance` | 候选路径进入最终接触区前，张开拇指与物块的最小间距 |
-| `task.symmetry_angle_deg` | 基准抓姿对称角，默认 `180` |
-| `task.transit_tolerance` | `SAFE_LIFT` 传输点的位置容差，默认 `0.06` m |
-| `task.transit_orientation_tolerance_deg` | 传输点朝向容差，默认 `75`° |
+| `controller.ik.method` | `solve_then_interpolate` 关节空间；`cartesian_interpolate` 任务空间（仅 upper_body）；`incremental` 原单步迭代 |
+| `controller.ik.allow_waist` | 仿真由 profile 控制；真机使用 tuning.yaml 的同名键，当前 false，两者独立 |
+| `task.randomize_object` / `randomize_object_yaw` | `true` 随机位置/朝向；`false` 保留场景值，朝向不一定为零 |
+| `task.execute_unconverged_ik` | 是否执行有限且限位内的未收敛结果；两端各自配置，当前均 true |
+| `task.grasp_pose` / `grasp_poses` | 非空 `grasp_pose` 强制单模板；否则自动选择候选列表 |
+| `task.vision_return_arm` | 观察后的返回关节位；`null` 直接从观察位接近 |
+| `run.episodes` / `seconds` / `seed` | 轮数、每轮仿真时间上限、采样种子 |
+| `run.headless` / `realtime` / `keep_window_open` | 无窗口、实时运行、结束后保留窗口 |
+| `run.render_sensors` | 在线识别必须显式为 `true`，包括无窗口模式 |
+| `run.show_contacts` / `capture.stage_frames` / `capture.final_frame` | 接触显示、阶段截图、最终截图 |
+| `run.output_dir` | 结果目录；启动时自动保存解析配置 |
 
-每次运行保存完整解析配置、生成场景、结果和遥测；
-Hydra 另存命令行覆盖记录。wheel 内含相同配置，安装后也可以覆盖。
+任务空间速度为 `controller.ik.cartesian_linear_speed`（m/s）、`cartesian_angular_speed`（rad/s）；路点精度为 `cartesian_position_tolerance`（m）、`cartesian_orientation_tolerance`（rad）。关节每步上限为 `interpolation_max_step`。
 
-图形窗口均使用 Newton ViewerGL；腕部 RGB-D 图像默认固定显示在 ViewerGL 右下角，
-设置 `run.camera_window=false` 可将其关闭。相机图像仍由 MuJoCo 离屏传感器生成，
-用于 RGB-D 任务感知。`viewer.camera_overlay_width` 和 `viewer.camera_overlay_margin`
-分别控制预览宽度与右下边距。
+## 当前纸盒 profile
 
-腕部相机的内参与手眼外参标定在 `perception/rgbd.yaml` 的 `camera`、`hand_eye` 块中。
-相机挂在左右手掌根节点 `left_base_link` / `right_base_link` 上。默认 ROS 仿真配置
-`perception.pose_tracker.use_mujoco_camera_pose=false` 使用机器人 FK 和
-`perception.hand_eye_optical` 中的实机标定结果，直接组合 FoundationPose 光学坐标位姿。
-设为 `true` 时使用渲染相机位姿作为仿真诊断路径，先转换到光学坐标再组合。
-`perception.hand_eye` 保留等价的 MuJoCo 相机外参，供本地 RGB-D 和观察点计算使用。
-重新验证仿真手眼外参可运行：
+- 物体 `paperbox`，完整尺寸 0.085×0.140×0.105 m，桌高 0.75 m；尺寸只改[物体目录](../assets/objects/README.md)。
+- 固定骨盆、UpperBodyArmIK；仿真腰部默认参与。观察位为保存的七关节目标，`vision_return_arm=null`。
+- 骨盆相对矩形中心 `[0.425,-0.20]`、半宽 `[0.125,0.15]` m，即 X=0.30～0.55 m、Y=−0.35～−0.05 m；Z 由桌面生成。
+- 仿真 migrated/upright 双模板的位置偏移均为零，额外 X 退让、面法线接近量、抓取高度补偿也均为零；直接使用保存抓姿。真机的 −35 mm Z、2 cm接近、5 cm预抓取退让独立保存在 `realworld/grasp/tuning.yaml`，不用于仿真。
+- 最终端点 IK 为 2 cm/15°，接近端点 3 cm/20°，试提位置 2 mm；任务空间路点另用严格容差。
+- 规划位姿来自 FoundationPose；真值仅用于场景与物理评估。不开启不可达位置重采样。
+- 仿真保留3 mm物块间隙检查，关闭物体绕行重规划。真机关闭这些检查及实测到位等待，设置独立保存在 `realworld/grasp/tuning.yaml`；改动真机文件不改变仿真。两端使用同一任务与IK实现，不复制算法。
+- `contact_and_lift` 验证接触和物体抬升；真机适配为 `attempt_only`，到 `HOLD_UNVERIFIED`，不报告抓牢。
 
-```bash
-uv run python -m scripts.calibration.calibrate_hand_eye run.headless=true
-```
+普通物理/控制频率为 500/50 Hz；站立腿部默认角、PD 与接口来自 ONNX 元数据。资产 XML 管几何及关节，参数文件管任务和运行；代码分工见[架构](../docs/architecture.md)。
 
-`viewer.show_camera_frustums`（默认 `true`）在两台腕部相机处按当前位姿实时绘制
-FOV 视锥线框：四个角边长 0.12 m，绿色为右手相机、橙色为左手相机，并带一条指向
-光轴的短线。视锥只由查看器生成，不属于物理模型，不影响碰撞与动力学。
+## 物块绕行参数
 
-`task.initialize_at_target_source` 选择抓取几何的目标定位来源：`sim`（默认，读仿真物块位姿）
-或 `vision`。启用 `perception.pose_tracker.enabled=true` 时，视觉位姿由 FoundationPose
-ROS 服务提供；否则使用本地 RGB-D 估计器。视觉规划不会读取仿真物块的位置或四元数；
-仿真真值仅保留用于随机生成场景和最终成功率评估。`last_run.json` 中的
-`localization_source` 与 `planning_object_position/quaternion` 会明确记录实际规划输入。
+`task.object_replanning.enabled=false`：当前纸盒仿真和真机均关闭绕行。仿真仍保留 `execution_object_clearance=0.003` 的原定路径检查；真机几何检查保持关闭。下面列出显式启用绕行时的参数，当前不会运行搜索。
 
-`run.show_contacts=true` 为整机 ViewerGL 启动时启用接触，手部工具使用
-`show_contacts=true`；也可在界面中切换。`simulation.contact_visualization` 的点半径、
-法向长度和力箭头缩放用于原生 MuJoCo CPU；MuJoCo-Warp 使用 ViewerGL 原生缩放。
+| 参数 | 默认值 | 用途 |
+| --- | --- | --- |
+| `max_iterations` | 600 | 每次搜索的迭代上限 |
+| `max_replans` | 3 | 同一阶段/目标因实测路径再次受阻而重规划的次数上限 |
+| `time_limit_s` | 2.0 | 搜索时间预算；预算内无解时停止该次尝试 |
+| `extension_step_rad` | 0.15 | 搜索树单次关节扩展步长 |
+| `collision_step_rad` | 0.005 | 关节路径的离散碰撞采样步长 |
+| `seed` | 20261125 | 搜索随机种子 |
 
-整机 ViewerGL 由 `viewer/default.yaml` 构建。`viewer.enabled=false` 或
-`run.headless=true` 都会关闭窗口；显示刷新率默认继承 `simulation.render_hz`。
-`viewer.camera_window` 和 `viewer.show_contacts` 默认分别继承原有的
-`run.camera_window`、`run.show_contacts`，也可直接覆盖 viewer 配置。
-`viewer.keys.reset`、`viewer.keys.open_hand`、`viewer.keys.close_hand` 使用 pyglet
-键名；空格和 Escape 保留给暂停和关闭，不能重复绑定。
+仅显式启用时，在 `VISION_READY/SAFE_LIFT/ABOVE_OBJECT/DESCEND` 自动绕行；闭手、带载抬升和释放保留原接触规则与失败处理。
+绕行使用关节空间，即使主运动方式选择任务空间插补，受阻后的替代路径也不再要求 XYZ 直线。
+物体位置未知时不对虚拟默认纸盒规划；真机使用已接受视觉规划位姿。
+`execution_obstacle_clearance` 仍为 `null`，没有新增桌面或全身自碰撞规划，也没有环境地图或动态障碍跟踪。
+该功能只针对配置模型中的纸盒，3 mm 是离散几何判据，不保证实机真实间隙或连续无碰撞。
 
-`run.render_sensors=null` 根据是否显示窗口自动决定：窗口模式启用传感器，无窗口模式关闭。
-依赖视觉的无窗口任务应显式设置 `run.render_sensors=true`，需要可用的离屏图形上下文。
-`run.capture.video=true` 保存 `video.mp4`，`run.capture.final_frame=true` 保存 `final.png`，
-`run.capture.stage_frames=true` 在 `frames/` 保存任务阶段变化时的截图；这些功能按需启用
-Newton ViewerGL 无窗口渲染。`run.capture.fps` 不得超过控制频率；宽高须为正偶数。
-总览视角由场景配置 `config/scene/<task>.yaml` 的 `viewer_camera_focus`、
-`viewer_camera_direction` 和 `viewer_camera_distance` 描述，并由工作台解析成
-`viewer.camera_position`、`viewer.camera_lookat` 的绝对值，窗口、录制和截帧共用该视角；
-它反映的是启动时的取景，不是交互窗口实时调整后的视角。`config/viewer/default.yaml`
-仅保留这两个绝对坐标作为兜底，实际值来自场景。
-`run.snapshot=true` 单独保存 MuJoCo 腕部 RGB-D 相机的 `wrist.png`。
 
-```bash
-uv run python -m experiments.newton_grasp viewer.width=1000 viewer.height=800
-uv run python -m experiments.newton_grasp viewer.keys.reset=X viewer.keys.open_hand=J viewer.keys.close_hand=K
-uv run python -m experiments.newton_grasp viewer.enabled=false
-```
+抓姿排序由真机、仿真共同使用 `planning/grasp/selection.py`：先按抓取终点 IK 是否收敛排序，收敛候选优先；同组内先比较超限量，再取总分最小者。总分保留原姿态变化、IK残差及模板偏置，再加关节运动量与关节极限软惩罚。这些项仅影响排序，不新增检查、不淘汰候选；全部未收敛时仍按原有未收敛执行配置参与选择。
+
+关节运动量为每个求解关节相对当前实测角度的变化除以该关节活动范围，取均值加最大值，权重 `pose_selection_joint_motion_weight=1.0`。极限惩罚对落在上下限附近10%区间内的关节，以归一化接近程度的平方求均值，权重 `pose_selection_joint_limit_weight=2.0`；到边界仍是有限分数。可动腰部启用时纳入同一评分。候选及选中日志打印 `converged`、`joint_motion`、`joint_limit`，详细诊断另保存各项加权贡献。
+
+
+抓姿排序现为：①已收敛优先；②同一收敛组内按关节超限量升序（未超限为0）；③再按总评分升序。超限量为各关节超出下限/上限的角度除以对应活动范围，再求和，不作淘汰或停止条件。真机评分使用IK限位与现有bridge命令限位的交集，仿真使用IK限位；不改变求解限位或发送前clip。关节极限软惩罚权重由0.5提高至2.0（4倍），其余公式不变；若IK已保证候选在范围内，超限量均为0，继续比较强化后的总评分。日志新增 `limit_excess`。
+
+当前平腕偏好：`migrated` 模板偏置为0，`upright` 为0.25；条件接近时倾向选择平腕，保留两组模板各自的原姿态、Z180°、X180°、Y180°候选，共8个。收敛和超限量仍先于总分排序，不强制选择平腕。
+
+
+纸盒候选现在每个模板生成4种物体局部对称变换：Z轴0°（原姿态）、Z轴180°、X轴180°、Y轴180°，两组模板共8个。`task.symmetry_flip_axes=[x,y]` 控制新增分支；设置为空列表可恢复仅Z轴候选。X/Y旋转同时作用于保存的物体局部抓取位置和手掌旋转，从物体+Z侧生成−Z侧抓取；不增加90°换尺寸面候选。真机和仿真共用生成与评分代码，继续按收敛、超限量、总评分排序，平腕模板偏好不变。日志标记 `symmetry_axis=x/y/z` 和角度；仿真结果新增 `object_grasp_symmetry_axis/degrees`，旧 `object_z_symmetry_degrees` 对X/Y分支留空，避免误标。

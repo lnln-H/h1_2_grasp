@@ -1,0 +1,93 @@
+# Full-robot experiment: fixed pelvis, online perception, no ground-truth planning.
+defaults:
+  - fixed_grasp_foundationpose
+  - shared/real_observation_pose
+  - shared/grasp_ready_pose
+  - _self_
+
+object_asset: paperbox
+
+perception:
+  object:
+    # Brown/yellow carton; saturation/depth filters still reject the pale table.
+    hue_ranges: [[10, 35]]
+
+scene:
+  xml: scenes/paperbox_table075.xml
+  # Include the full rotated-box footprint at the closest sampling boundary.
+  tabletop_xy_bounds: [[-0.16, 0.95], [-0.45, 0.40]]
+
+# Simulation settings remain independent of realworld/grasp/tuning.yaml.
+controller:
+  hand:
+    kp: 12.0
+  ik:
+    backend: upper_body
+    allow_waist: true
+    method: solve_then_interpolate
+    solve_max_iterations: 2500
+    solve_step_orientation_weight: 0.08
+    solve_endpoint_position_tolerance: 0.02
+    solve_endpoint_orientation_tolerance: 0.2617993877991494
+    solve_approach_position_tolerance: 0.03
+    solve_approach_orientation_tolerance: 0.3490658503988659
+    solve_test_lift_position_tolerance: 0.002
+    elbow_clearance_enabled: false
+    elbow_outward_enabled: false
+
+task:
+  position_tolerance: 0.03
+  execute_unconverged_ik: true
+  vision_camera_look_at: null
+  vision_return_arm: null
+  vision_direct_approach: true
+  vision_ready_position: null
+  object_xy_region:
+    frame: pelvis
+    shape: rectangle
+    center: [0.425, -0.20]
+    half_extents: [0.125, 0.15]
+  randomize_object: true
+  randomize_object_yaw: true
+  resample_infeasible_object: false
+  curobo_elbow_path: false
+  # Keep this upper-body backend's previous settings independent of cuRobo defaults.
+  curobo_return_seeds: 1
+  curobo_preflight_fallback: false
+  curobo_python: null
+  outward_hand_yaw_deg: 0.0
+  prefer_opposite_grasp_on_retry: false
+  execution_obstacle_clearance: null
+  execution_object_clearance: 0.003
+  object_replanning:
+    enabled: false  # Keep the 3 mm check; do not search for joint-space detours.
+  curobo_descent_position_limit_m: null
+  curobo_descent_orientation_limit_deg: null
+  grasp_pose: null
+  symmetry_flip_axes: [x, y]
+  # Simulation uses saved grasp geometry directly. Real-only offsets live in tuning.yaml.
+  grasp_object_x_retreat_m: 0.0
+  above_object_x_retreat_m: 0.0
+  grasp_face_approach_m: 0.0
+  grasp_height_offset_m: 0.0
+  grasp_poses:
+    - path: grasp_poses/ftp_right_paperbox_migrated.json
+      enabled: true
+      world_position_offset_m: [0.0, 0.0, 0.0]
+      selection_bias: 0.0  # 条件接近时优先平腕。
+      approach_thumb_yaw: 1.1641
+    - path: grasp_poses/ftp_right_paperbox_upright.json
+      enabled: true
+      world_position_offset_m: [0.0, 0.0, 0.0]
+      selection_bias: 0.25
+      approach_thumb_yaw: 1.1641
+
+run:
+  seed: 20261124
+  episodes: 30
+  headless: true
+  realtime: false
+  keep_window_open: false
+  episode_pause: 0
+  checkpoint_each_episode: true
+  output_dir: outputs/paperbox_upper_body_foundationpose_30

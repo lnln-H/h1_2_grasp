@@ -25,7 +25,7 @@ from omegaconf import OmegaConf
 from scipy.spatial.transform import Rotation
 
 from h1_2_wbc.configuration import load_config
-from h1_2_wbc.envs.build_scene import build_scene
+from h1_2_wbc.model_builders.scene import build_scene
 from h1_2_wbc.kinematics.ik import ArmIK
 
 TARGETS = [
@@ -179,7 +179,7 @@ def main():
         parser.error("Iteration count and tolerances must be positive and finite")
     output = args.output_dir.resolve()
     output.mkdir(parents=True, exist_ok=True)
-    cfg = load_config(config_name="paperbox_two_grasps", overrides=(
+    cfg = load_config(config_name="paperbox_grasp", overrides=(
         "controller.standing.enabled=false", "simulation.robot.floating_base=false",
         "scene.robot_position=[0,0,1]", "scene.robot_quaternion=[1,0,0,0]"))
     settings = cfg.controller.ik

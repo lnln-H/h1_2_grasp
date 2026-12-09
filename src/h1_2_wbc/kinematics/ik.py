@@ -56,26 +56,6 @@ class ArmIK:
         line_y = shoulder[1] + fraction * span[1]
         return float(line_y - elbow[1])
 
-    def _elbow_outward_gradient(self, data):
-        """Approximate gradient of outward offset with the line fraction fixed."""
-        m = self.model
-        shoulder = data.xpos[self.shoulder_body]
-        elbow = data.xpos[self.elbow_body]
-        hand = data.xpos[self.hand_body]
-        span = hand - shoulder
-        denominator = float(span @ span)
-        if denominator < 1e-12:
-            return np.zeros(len(self.dofs))
-        fraction = float(np.clip((elbow - shoulder) @ span / denominator, 0.0, 1.0))
-        shoulder_jac = np.zeros((3, m.nv))
-        elbow_jac = np.zeros((3, m.nv))
-        hand_jac = np.zeros((3, m.nv))
-        mujoco.mj_jacBody(m, data, shoulder_jac, None, self.shoulder_body)
-        mujoco.mj_jacBody(m, data, elbow_jac, None, self.elbow_body)
-        mujoco.mj_jacBody(m, data, hand_jac, None, self.hand_body)
-        line_jac = (1.0 - fraction) * shoulder_jac + fraction * hand_jac
-        return line_jac[1, self.dofs] - elbow_jac[1, self.dofs]
-
     def _pose_error(self, data, position, rotation, site_name, orientation_site):
         """Return translational and rotational errors for one Cartesian goal."""
         sid = self.model.site(site_name).id
@@ -87,27 +67,6 @@ class ArmIK:
         )
         dr = Rotation.from_matrix(rotation @ current_rotation.T).as_rotvec()
         return dp, dr
-
-    def _elbow_gradient(self, data):
-        """Gradient of signed clearance using closest-point Jacobians."""
-        m = self.model
-        segment = np.zeros(6)
-        distance = mujoco.mj_geomDistance(
-            m, data, self.torso_geom, self.elbow_geom,
-            max(0.2, float(self.settings.elbow_clearance)), segment,
-        )
-        if distance >= self.settings.elbow_clearance:
-            return np.zeros(len(self.dofs))
-        direction = segment[3:] - segment[:3]
-        length = np.linalg.norm(direction)
-        if length < 1e-9:
-            return np.zeros(len(self.dofs))
-        direction *= (1.0 if distance >= 0 else -1.0) / length
-        elbow_jac = np.zeros((3, m.nv))
-        torso_jac = np.zeros((3, m.nv))
-        mujoco.mj_jac(m, data, elbow_jac, None, segment[3:], self.elbow_body)
-        mujoco.mj_jac(m, data, torso_jac, None, segment[:3], self.torso_body)
-        return direction @ (elbow_jac[:, self.dofs] - torso_jac[:, self.dofs])
 
     def step(
         self, current_qpos, position, rotation, site_name, orientation_site,

@@ -1,9 +1,0 @@
-<mujocoinclude>
-  <default>
-    <default class="grasp_object">
-      <!-- Local X is the 85 mm pinch width; Y=140 mm, Z=105 mm. -->
-      <!-- Mass/friction remain the simulation baseline; not measured carton properties. -->
-      <geom type="box" size=".0425 .070 .0525" mass=".1" rgba=".66 .45 .25 1" />
-    </default>
-  </default>
-</mujocoinclude>

@@ -1,0 +1,26 @@
+# Simplified measured cuboid; small protrusion omitted.
+# Units: metres. mesh_scale: 1.0.
+# Origin: geometric centre. X: 100 mm, Y: 45 mm, Z: 73 mm.
+# Uniform grey is an approximation; no measured appearance or reflectance.
+o silver_block_100x45x73
+v -0.0500 -0.0225 -0.0365
+v  0.0500 -0.0225 -0.0365
+v  0.0500  0.0225 -0.0365
+v -0.0500  0.0225 -0.0365
+v -0.0500 -0.0225  0.0365
+v  0.0500 -0.0225  0.0365
+v  0.0500  0.0225  0.0365
+v -0.0500  0.0225  0.0365
+s off
+f 1 3 2
+f 1 4 3
+f 5 6 7
+f 5 7 8
+f 1 2 6
+f 1 6 5
+f 4 8 7
+f 4 7 3
+f 1 5 8
+f 1 8 4
+f 2 3 7
+f 2 7 6

@@ -1,7 +1,7 @@
 """Common lifecycle operations shared by workbench tasks."""
 
 
-class WorkbenchTask:
+class TaskController:
     def initial_joint_positions(self, state):
         return self.motion.reset(state)
 

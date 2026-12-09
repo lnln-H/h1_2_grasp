@@ -1,0 +1,7 @@
+# Current real-world paperbox. X is pinch width; Z is upright height.
+# Physical values remain the simulation baseline, not measured carton properties.
+shape: box
+size_m: [0.085, 0.140, 0.105]
+mass_kg: 0.1
+friction: [2.5, 0.01, 0.001]
+rgba: [0.66, 0.45, 0.25, 1.0]

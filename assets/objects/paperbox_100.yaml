@@ -1,0 +1,6 @@
+# Distinct 100 mm IK demonstration box; not the 105 mm real-world paperbox.
+shape: box
+size_m: [0.085, 0.140, 0.100]
+mass_kg: 0.1
+friction: [2.5, 0.01, 0.001]
+rgba: [0.92, 0.12, 0.06, 1.0]

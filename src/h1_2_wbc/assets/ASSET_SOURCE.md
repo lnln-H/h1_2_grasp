@@ -1,52 +1,26 @@
-# H1-2 + Inspire FTP Hand provenance
+# 模型与策略来源
 
-## Standing policy
+## 机器人和手
 
-`standing/policy.onnx` is an unchanged copy of `policy_model_8287.onnx` from
-`/home/lnln/sim/h1_2_policy_8287_nominal`, exported from `model_8287.pt` in
-`2026-11-17_23-13-53_walking_v2_resume_stage1_500m_stage2_500m`.
-SHA256: `a97387273a78888e6716444cc782490b2aeebb89a738fd5c3ed8ad74685392e4`.
-Its metadata and export configuration are kept in `standing/metadata.json` and
-`standing/policy_model_8287.yaml`.
-See `standing/README.md` for the 339-observation/12-action deployment interface.
+来源：[unitreerobotics/unitree_ros](https://github.com/unitreerobotics/unitree_ros)，文件 `robots/h1_2_description/h1_2_with_FTP_hand.urdf`，固定提交 `c0b722ba32084e2d75305014fdcc33b1d907ec4a`。
+本地原始 URDF 字节不变；88 个网格哈希在 `h1_2/source.json`，来源及许可证随资产保留。
+装配保留 92 个 link、51 个转动关节、12 个 mimic、位置/力矩限位及轴；速度限位作为 metadata。躯干碰撞简化为盒子，不改惯量。
+双腕 D345I 支架为项目附件，左支架为镜像；相机挂于手根 `base_link`，相机帧本身不增加碰撞几何。
 
-## Robot and hands
+## 手部质量修正
 
-- Official repository: https://github.com/unitreerobotics/unitree_ros
-- File: `robots/h1_2_description/h1_2_with_FTP_hand.urdf`
-- Pinned commit: `c0b722ba32084e2d75305014fdcc33b1d907ec4a` (`add h1_2_with_FTP_hand`).
-- Local original: `h1_2/h1_2_with_FTP_hand.urdf`, unchanged bytes.
-- All 88 mesh blobs match this official revision; hashes are in `h1_2/source.json`.
-- Hand designation: Inspire FTP Hand.
+原 URDF 每手合计 3.2783 kg；运行 XML 按 [Inspire 规格](https://www.inspire-robots.com/dexterous%20hands/rh56dftp-series/)采用每手 0.790 kg（原产品规格 790±10 g，页面名称曾更新）。
+保留手指/传感器 0.25564 kg，掌根由 3.02266 改为 0.53436 kg，掌惯量按相同比例缩放；质心为模型估计，不是厂家实测值。
+整机修正后总质量 74.5640 kg，不含额外场景负载；相机/支架/线缆没有单独准确质量。
+原 URDF 只作来源参考；仿真使用修正 XML。关节力矩限位沿用 URDF，手主动关节为 ±10 Nm。
 
-The `right_d345i_support.stl` / `left_d345i_support.stl` wrist-support accessories
-are project additions; the left one is a mirror of the right across the y axis.
-MuJoCo `wrist_camera` / `left_wrist_camera` sensors are mounted on the right and
-left palm `base_link` frames; they add no collision or rendered geometry.
+## 下肢策略
 
-The official FTP URDF already specifies a 23.789 kg torso and a 3.02266 kg base
-link for each hand. Those original URDF values sum to 3.2783 kg per hand.
-The runtime hand XMLs now use 0.790 kg per hand, matching Inspire's published
-790 ± 10 g specification on the original RH56DFTP product URL:
-https://www.inspire-robots.com/dexterous%20hands/rh56dftp-series/
-(The current page labels the product RH56E2.)
+`standing/policy_model_15919.onnx` 为 `/home/lnln/sim/h1_2_policy_15919_nominal/policy_model_15919.onnx` 原样副本，来自 `2026-12-01_18-10-11_walking_v2_domain_workspace_extra500m` 的 `model_15919.pt`。
+SHA256：`97382ed091476b1f03942b44159c118f4295c01c3009d902cf8da6dc146d7315`。
+绑定配置和元数据在 `standing/policy_model_15919.yaml`、`metadata.json`；接口见[策略说明](standing/README.md)。
 
-The existing finger/sensor masses total 0.25564 kg per hand and are retained.
-Palm-root mass is corrected from 3.02266 kg to 0.53436 kg. Its inertia tensor
-is multiplied by 0.53436 / 3.02266, assuming unchanged palm geometry and
-mass distribution. Link COM positions are retained estimates, not measured
-manufacturer COM data. Cameras and supports have no separately measured
-payload mass in this model. The original URDF remains an unchanged provenance
-reference; simulation uses the corrected left_hand.xml/right_hand.xml.
-Whole-robot mass is consequently 74.5640 kg before other scene payloads.
+## 任务物体
 
-`h1_2_wbc.envs.build_robot` preserves the 92 link frames and the source COMs; hand mass/inertia
-corrections are described above. It preserves 51 revolute joints, position/effort limits, axes and 12 mimic relations.
-URDF velocity limits are retained as joint user metadata. The pelvis is floating.
-Only torso collision is simplified to a box; its inertia remains unchanged.
-
-Simulator damping/armature/frictionloss are explicit shared classes, avoiding
-attachment-dependent inheritance. Motor effort limits exactly match the URDF,
-including 10 N m per active hand joint. Old ordinary-Inspire and separately
-edited FTP variants are removed. Assembly exports are writable caches, not a
-second authoritative robot asset.
+主配置在根目录[assets/objects](../../../assets/objects/README.md)，为仿真基线长方体，不是实测 CAD；识别 OBJ 由尺寸生成到 `outputs/`。
+装配导出和安装包副本不作为第二套可编辑模型来源。

@@ -23,14 +23,14 @@ from functools import partial
 from h1_2_wbc.transforms import finite_vector as _finite_vector
 from h1_2_wbc.configuration import load_config
 from h1_2_wbc.joints import JOINT_NAMES
-from h1_2_wbc.envs.build_scene import build_scene
-from h1_2_wbc.tasks.grasp.task import GraspTask
+from h1_2_wbc.model_builders.scene import build_scene
+from h1_2_wbc.simulation.tasks.grasp.task import GraspTask
 
 
 finite_vector = partial(_finite_vector, error_template="{name} must contain {size} finite values")
 
 def preview(data):
-    cfg = load_config(config_name='paperbox_two_grasps')
+    cfg = load_config(config_name='paperbox_grasp')
     q = finite_vector(data['joint_positions_rad'], 27, 'joint_positions_rad')
     position = finite_vector(data['object_position_world'], 3, 'object_position_world')
     quat = finite_vector(data['object_quaternion_wxyz'], 4, 'object_quaternion_wxyz')
@@ -64,6 +64,7 @@ def preview(data):
             task.curobo_fallback_events = []
             task._select_saved_pose(SimpleNamespace(object_position=position, object_quaternion=quat, time=0.0))
             return {'selected_template': str(task.pose_path), 'symmetry_deg': task.symmetry_angle,
+                    'symmetry_axis': task.symmetry_axis,
                     'position_world': task.grasp.tolist(), 'rotation_world': task.grasp_rotation.tolist(),
                     'candidates': task.grasp_candidate_diagnostics}
         finally:

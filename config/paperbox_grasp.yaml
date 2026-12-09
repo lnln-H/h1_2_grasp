@@ -1,27 +1,37 @@
-# Carton: 85 mm across the pinch, 140 mm long, 105 mm upright.
+# Unified paperbox grasp: 0.75 m table and two selectable grasp templates.
 defaults:
   - standing_grasp
   - _self_
 
-scene:
-  xml: scenes/paperbox.xml
+object_asset: paperbox
 
 perception:
-  pose_tracker:
-    mesh_path: assets/foundationpose/paperbox_85x140x105.obj
   object:
-    half_extents: [0.0425, 0.070, 0.0525]
+    hue_ranges: [[10, 35]]
+
+scene:
+  xml: scenes/paperbox_table075.xml
 
 task:
   # Start with a repeatable placement while validating this new carton.
   randomize_object: false
   randomize_object_yaw: false
-  grasp_pose: grasp_poses/ftp_right_paperbox.json
+  grasp_pose: null
+  grasp_poses:
+    - path: grasp_poses/ftp_right_paperbox_migrated.json
+      enabled: true
+      selection_bias: 0.0
+      approach_thumb_yaw: 1.1641
+    - path: grasp_poses/ftp_right_paperbox_upright.json
+      enabled: true
+      selection_bias: 0.25
+      approach_thumb_yaw: 1.1641
   prepare_arm:
     right_shoulder_pitch_joint: 1.0
     right_shoulder_roll_joint: -0.55
     right_elbow_joint: -0.75
-  vision_camera_look_at: [0.115, -0.29, 0.9725]
+  vision_camera_position: [-0.25, -0.29, 1.03]
+  vision_camera_look_at: [0.115, -0.29, 0.8025]
 
 run:
   output_dir: outputs/paperbox_grasp

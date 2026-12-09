@@ -1,0 +1,204 @@
+# 仅真机抓取调参：由 realworld/grasp/config.yaml 的 tuning_file 指定。
+# 修改后重启真机抓取程序；--ik-method 显式参数优先。
+# 坐标约定：O=纸盒中心系，X/Y/Z 对应 85/140/105 mm 三条边；XY 面法线为 ±Z。
+# W=真机 task_ground 任务场景系，Z 沿重力反方向；IK 内部转换到 pelvis。
+# pelvis=骨盆系，X 向前、Y 向左、Z 向上。关节角 rad；姿态四元数顺序 wxyz。
+
+# 排列：常用位姿/手型/时长 → 其余任务参数 → 真机速度 → IK → 胸前保存位。
+
+scene:
+  # Relative to src/h1_2_wbc/assets; real tabletop is 0.90 m above the floor.
+  xml: ../../../realworld/assets/scenes/grasp_table090.xml
+
+task:
+  # ===== 常用调参 =====
+  grasp_object_x_retreat_m: 0.02  # m，O 系 ±X 中朝骨盆一侧；调整最终抓取位。
+  above_object_x_retreat_m: 0.10 # m，O 系 ±X 中远离纸盒中心一侧；仅预抓取位。
+  grasp_face_approach_m: 0.02    # m，沿 O 系 ±Z 朝纸盒内部；平放下降、立放侧向接近。
+  # 只改最终抓取位，不移动 ABOVE_OBJECT，增加最后接近行程。
+  grasp_height_offset_m: 0.0     # m，W 系 +Z；两模板共用的额外高度修正。
+  safe_transit_clearance: 0.08   # m，W 系 +Z；预抓取位相对原抓姿抬高量。
+
+  # 可用 right_thumb_1_joint / right_thumb_2_joint / right_index_1_joint /
+  # right_middle_1_joint / right_ring_1_joint / right_little_1_joint。
+  # 例如 grasp_hand_closed_targets_rad: {right_index_1_joint: 1.2}。
+  # 角度必须在模型关节范围内；真机接口的0~1归一化值由适配器统一转换。
+  grasp_hand_open_targets_rad:     # 转向沿用候选抓姿，只将屈曲最大张开。
+    right_thumb_2_joint: 0.0       # 屈曲最大伸直；Inspire归一化目标1。
+  grasp_hand_closed_targets_rad: {} # 闭合沿用原抓姿目标。
+  close_seconds: 3.0          # s，从准备手型插值到闭合终点的时长。
+  above_object_seconds: 3.0 # s，ABOVE_OBJECT 的最短保持。
+  pregrasp_dwell_seconds: 4.0 # s，预抓取运动指令完成后保持，再继续到抓取位。
+  descent_close_timeout: 8.0 # s，即使未到上述距离，达到该时间也进入闭合。
+
+  test_lift_height: 0.03     # m，W 系 +Z，从闭合结束时的实测 grasp_site 再抬高。
+  lift_height: 0.10         # m，W 系 +Z，相对最终抓取位的正式抬升高度。
+  test_lift_seconds: 1.2     # s，试提插值/最短等待。
+  lift_seconds: 3.5         # s，正式抬升时长。
+
+  grasp_pose: null  # 路径；非 null 时强制单个模板，否则使用下方候选列表。
+  grasp_poses:
+    - path: grasp_poses/ftp_right_paperbox_migrated.json
+      enabled: true
+      world_position_offset_m: [0.0, 0.0, -0.035]  # m，W 系 XYZ；历史向下35 mm修正。
+      selection_bias: 0.0  # 条件接近时优先平腕。
+      approach_thumb_yaw: 1.1641  # rad，接近与闭合时的默认拇指转向。
+    - path: grasp_poses/ftp_right_paperbox_upright.json
+      enabled: true
+      world_position_offset_m: [0.0, 0.0, -0.035]  # W 系，不随纸盒旋转。
+      selection_bias: 0.25
+      approach_thumb_yaw: 1.1641
+
+  # ===== 其他参数 =====
+  vision_observation_arm:  # rad，/lowstate 实测右臂7关节；与末端坐标系无关。
+    right_shoulder_pitch_joint: 0.19667315483093262
+    right_shoulder_roll_joint: -1.1775176525115967
+    right_shoulder_yaw_joint: 0.19647419452667236
+    right_elbow_joint: -0.39890336990356445
+    right_wrist_roll_joint: 0.8615622520446777
+    right_wrist_pitch_joint: 0.05035507678985596
+    right_wrist_yaw_joint: 0.14304247498512268
+  vision_camera_look_at: null  # m，W 系；已有观察关节位时不使用相机 look-at IK。
+  vision_return_arm: null     # 当前跳过胸前位；可改为 ${grasp_tuning.chest_ready_arm}。
+  vision_ready_position: null # m，W 系；当前不插入额外末端准备位。
+  vision_direct_approach: true  # 从观察/准备后的姿态直接到预抓取位。
+  prepare_arm:
+    right_shoulder_roll_joint: -0.4 # rad，非直接接近流程中的打开肘部姿态。
+  vision_observe_timeout: 90.0  # s，给首次位姿初始化及一次退避重试留出时间。
+  vision_observe_position_tolerance: 0.025  # m，观察位实测误差；到位检查启用时生效。
+  vision_return_timeout: 15.0  # s，返回准备位的最长时间。
+  vision_grasp_retries: 1      # 次，失败后重新观测/抓取的次数。
+  prefer_opposite_grasp_on_retry: false
+  vision_observation_hand_shapes:
+    - name: open
+      joints: {}              # rad，空映射使用张开下限；不覆盖其余手指。
+    - name: thumb_folded
+      joints:
+        right_thumb_1_joint: 1.1641  # rad，拇指转向。
+        right_thumb_2_joint: 0.50    # rad，拇指屈曲。
+  symmetry_candidates_deg: null  # deg，绕纸盒局部 Z；null 使用当前角度与+180°。
+  symmetry_angle_deg: 180        # deg，对称候选的起始角度。
+  symmetry_flip_axes: [x, y]     # 增加绕物体局部X/Y轴180°，可选择相反面。
+  outward_hand_yaw_deg: 0.0      # deg，W 系竖直轴的额外手腕偏航候选。
+  close_timeout: 15.0         # s，启用反馈时等待闭合到位的最长时间。
+  grip_preload_rad: 0.05     # rad，接触验证模式的初始夹持预载。
+  max_grip_preload_rad: 0.10 # rad，最大预载。
+  grip_recovery_step_rad: 0.0025 # rad，每次夹持补偿增量；contact_and_lift 模式。
+  grip_recovery_interval: 0.5 # s，补偿间隔；attempt_only 不据此认定抓牢。
+
+  initial_hold_seconds: 1.0  # s，初始姿态保持。
+  elbow_open_seconds: 1.0    # s，打开肘部姿态的最短保持。
+  safe_lift_seconds: 2.0     # s，SAFE_LIFT 的最短保持。
+  descent_seconds: 2.5       # s，incremental 模式的下降插值时长。
+  descent_close_position_tolerance: 0.01 # m，实测距最终抓取位达到该值即开始闭合。
+  motion_timeout: 30.0       # s，单个运动阶段/指令轨迹的最长等待时间。
+  position_tolerance: ${controller.ik.solve_approach_position_tolerance} # m，同一个3 cm来源。
+  orientation_tolerance_deg: 40.0 # deg，实测姿态误差；到位检查启用时生效。
+  joint_tolerance_deg: 5.0        # deg，实测关节跟踪误差。
+  speed_tolerance_deg_s: 20.0     # deg/s，实测关节速度。
+  finish_open_seconds: 2.0   # s，结束流程张手等待；真机还受手部限速所需时间约束。
+  finish_return_arm: null    # rad关节名映射；null时使用默认右臂位；启用腰部时归位也返回默认腰角。
+  hold_seconds: 1.5         # s，稳定保持时间。
+  hold_timeout: 10.0        # s，等待稳定夹持的最长时间。
+  grasp_contact_force: 0.05 # N，contact_and_lift 下的接触力门槛。
+  min_finger_contacts: 2    # 个，至少接触的非拇指手指数。
+  contact_confirm_seconds: 0.4   # s，接触连续确认。
+  min_close_fraction_before_lift: 0.90 # 0~1，接触模式中允许开始试提前的最小闭合比例。
+  test_lift_confirm_seconds: 0.3 # s，试提连续确认。
+  min_test_lift: 0.01       # m，纸盒实际最小试提高度，沿 W 系 +Z。
+  min_lift: 0.06            # m，纸盒实际最小正式抬升高度，沿 W 系 +Z。
+  maintenance_lift: 0.07   # m，完成后保持夹持时的最低物体抬升高度。
+  test_lift_retry_delay_seconds: 1.5 # s，判断试提未建立夹持前的等待。
+  max_test_lift_retries: 1   # 次，试提失败后重新夹持次数。
+  test_lift_retry_preload_rad: 0.01 # rad，重试预载增量。
+  regrasp_lower_seconds: 1.2 # s，重新夹持前放低时长。
+  regrasp_open_seconds: 0.8  # s，重新张手时长。
+  regrasp_timeout: 5.0       # s，重新夹持最长等待。
+
+  pose_selection_position_weight: 0.0    # 对手腕平移距离(m)的评分权重。
+  pose_selection_ik_quality_weight: 0.25 # 无量纲，对归一化IK残差的权重。
+  pose_selection_joint_motion_weight: 1.0 # 无量纲，关节运动量评分权重。
+  pose_selection_joint_limit_weight: 2.0  # 无量纲，关节靠近极限的评分权重（原0.5）。
+
+  verification_mode: attempt_only
+  execute_unconverged_ik: true       # 是否允许执行有限且限位内的未收敛结果。
+  geometry_checks_enabled: false
+  motion_feedback_checks_enabled: false
+  hand_feedback_checks_enabled: false
+  execution_obstacle_clearance: null # m，null 关闭桌面/机器人几何间距门槛。
+  execution_object_clearance: null  # m，当前不启用几何间距门槛。
+  object_replanning:
+    enabled: false
+
+real_grasp_tuning:
+  # ===== 常用调参 =====
+  max_arm_speed: 0.45         # rad/s，真实身体指令中腰臂限速。
+  max_hand_speed: 0.25        # 归一化0~1/s，真实Inspire指令限速，不是rad/s。
+  arm_pd:
+    shoulder_elbow: {kp: 140.0, kd: 3.0} # kp=N·m/rad，kd=N·m·s/rad。
+    wrist: {kp: 50.0, kd: 2.0}
+
+  # ===== 其他参数 =====
+  # 真机接口设置；引用上方算法开关，不维护第二个数值。
+  allow_waist: ${controller.ik.allow_waist}
+  grasp_verification: ${task.verification_mode} # Inspire反馈不足以证明物体被抓牢。
+  execute_unconverged_ik: ${task.execute_unconverged_ik}
+  hand_feedback_checks_enabled: ${task.hand_feedback_checks_enabled}
+  motion_feedback_checks_enabled: ${task.motion_feedback_checks_enabled} # 按指令插值和计时推进。
+  interface_checks_enabled: false       # 不以驱动就绪/发布者数量/所有权阻断。
+  runtime_error_policy: hold_last       # 异常周期保留上一有效目标，下周期重试。
+  geometry_checks_enabled: ${task.geometry_checks_enabled}
+  execution_obstacle_clearance: ${task.execution_obstacle_clearance}
+  execution_object_clearance: ${task.execution_object_clearance}
+  object_replanning_enabled: ${task.object_replanning.enabled}
+  auto_prompt_enabled: false  # 暂停旧纸盒自动识别；恢复 block 时改回 true 并重启抓取程序。
+  auto_prompt_initial_wait_sec: 30.0  # SAM2成功后等待可信位姿，不每5秒重置跟踪。
+  auto_prompt_retry_wait_sec: 60.0    # 后续提示的等待间隔；短暂丢失不会立即重置。
+  sync_tolerance: 0.050       # s，图像时刻与关节反馈的最大匹配差。
+  vision_max_age_sec: 1.5     # s，允许使用的视觉帧最大年龄；包含时钟偏差。
+  object_workspace:          # m，pelvis系，允许接受的纸盒中心 XYZ 范围。
+    lower: [0.05, -0.65, -0.55]
+    upper: [0.85, 0.05, 0.50]
+  startup_timeout: 10.0      # s，启动等待日志的重试周期。
+  service_timeout: 3.0       # s，bridge控制服务响应的最长等待。
+
+controller:
+  ik:
+    backend: upper_body  # 真机使用 UpperBodyArmIK -> UpperBodyIK。
+    method: solve_then_interpolate  # 或 cartesian_interpolate / incremental。
+    allow_waist: true  # 允许腰 yaw 参与真机抓取 IK。
+    solve_max_iterations: 2500  # 次，单次端点 IK 的最大迭代数。
+    solve_step_orientation_weight: 0.08  # 无量纲，IK 的姿态误差相对权重。
+    solve_endpoint_position_tolerance: 0.02  # m，最终抓取位 IK 的位置容差。
+    solve_endpoint_orientation_tolerance: 0.2617993877991494  # rad，15°。
+    solve_approach_position_tolerance: 0.03  # m，ABOVE_OBJECT IK；实际位置标准引用此值。
+    solve_approach_orientation_tolerance: 0.3490658503988659  # rad，20°。
+    solve_test_lift_position_tolerance: 0.002  # m，闭手后试提目标的 IK 容差。
+    interpolation_max_step: 0.008  # rad/控制步，关节空间插值的每关节最大增量。
+    cartesian_linear_speed: 0.04  # m/s，任务空间插值的目标平移速度。
+    cartesian_angular_speed: 0.35  # rad/s，任务空间插值的目标旋转速度。
+    cartesian_position_tolerance: 0.0005  # m，逐个任务空间路点 IK 容差。
+    cartesian_orientation_tolerance: 0.008726646259971648  # rad，0.5°，路点姿态容差。
+    elbow_clearance_enabled: false  # UpperBodyIK 不使用旧版肘部几何约束。
+    elbow_outward_enabled: false
+  initial_arm:
+    # rad，右臂初始参考与观察位共用一组值，避免只修改其中一个。
+    right_shoulder_pitch_joint: ${task.vision_observation_arm.right_shoulder_pitch_joint}
+    right_shoulder_roll_joint: ${task.vision_observation_arm.right_shoulder_roll_joint}
+    right_shoulder_yaw_joint: ${task.vision_observation_arm.right_shoulder_yaw_joint}
+    right_elbow_joint: ${task.vision_observation_arm.right_elbow_joint}
+    right_wrist_roll_joint: ${task.vision_observation_arm.right_wrist_roll_joint}
+    right_wrist_pitch_joint: ${task.vision_observation_arm.right_wrist_pitch_joint}
+    right_wrist_yaw_joint: ${task.vision_observation_arm.right_wrist_yaw_joint}
+
+grasp_tuning:
+  # rad，实测右臂胸前准备位；仅保存，不自动启用。
+  # 启用方式：将上方 task.vision_return_arm 改为 ${grasp_tuning.chest_ready_arm}。
+  chest_ready_arm:
+    right_shoulder_pitch_joint: -1.2182111740112305
+    right_shoulder_roll_joint: -1.1885197162628174
+    right_shoulder_yaw_joint: 1.165980339050293
+    right_elbow_joint: 0.1139063835144043
+    right_wrist_roll_joint: 0.19540739059448242
+    right_wrist_pitch_joint: -0.1323564052581787
+    right_wrist_yaw_joint: 0.26546135544776917

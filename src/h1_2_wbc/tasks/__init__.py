@@ -1,1 +1,1 @@
-"""H1-2 tasks."""
+"""Robot tasks shared by physical and simulated execution adapters."""

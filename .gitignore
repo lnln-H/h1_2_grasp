@@ -11,12 +11,7 @@ __pycache__/
 *.usdc
 .vscode/
 
-# MuJoCo wrist vision switch runtime
-.venv-switch/
 outputs/
-.switch_robot_flat.xml
-wall_switch_scene.xml
-wall_switch_robot.json
 
 # Python package build products and viewer preferences
 dist/
@@ -27,6 +22,3 @@ MUJOCO_LOG.TXT
 
 # Local ROS/Pixi environments and generated build products.
 .pixi/
-ros_ws/build/
-ros_ws/install/
-ros_ws/log/

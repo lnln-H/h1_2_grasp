@@ -9,10 +9,10 @@ import hydra
 import numpy as np
 
 from h1_2_wbc.configuration import CONFIG_DIR
-from h1_2_wbc.envs.hand import migrated_pose_path
+from h1_2_wbc.simulation.envs.hand import migrated_pose_path
 from h1_2_wbc.paths import PROJECT_DIR as ROOT
 from h1_2_wbc.poses import latest_migrated_pose
-from h1_2_wbc.runtime.hand_editor import GraspEditor
+from h1_2_wbc.simulation.runtime.hand_editor import GraspEditor
 
 
 @hydra.main(version_base="1.3", config_path=str(CONFIG_DIR), config_name="editor")
@@ -69,7 +69,7 @@ def main(args):
         if args.grasp_test:
             print(json.dumps({"phase": editor.grasp_phase, "grasp_test": editor.grasp_result}, indent=2))
     else:
-        from h1_2_wbc.apps.hand_viewer import HandViewer
+        from h1_2_wbc.simulation.apps.hand_viewer import HandViewer
 
         HandViewer(editor, pose, fps=args.simulation.render_hz).run(args.frames)
 

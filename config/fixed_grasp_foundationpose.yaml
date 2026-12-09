@@ -1,8 +1,12 @@
 defaults:
-  - fixed_grasp_foundationpose_retry
+  - config
   - _self_
 
 task:
+  initialize_at_target_source: vision
+  resample_infeasible_object: false
+  vision_grasp_retries: 1
+  pose_selection_fallback_hand_clearance: 0.008
   curobo_elbow_path: true
   curobo_return_seeds: 32
   curobo_preflight_fallback: true
@@ -17,6 +21,12 @@ controller:
   ik:
     min_elbow_outward_offset: 0.018
 
+perception:
+  pose_tracker:
+    enabled: true
+
 run:
+  render_sensors: true
+  seconds: 120.0
   checkpoint_each_episode: true
   output_dir: outputs/fixed_grasp_foundationpose

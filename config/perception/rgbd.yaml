@@ -18,11 +18,12 @@ pose_tracker:
   frame_id: wrist_camera_optical
   object_id: block
   # Resolve this from the repository, or replace it with an absolute CAD path.
-  mesh_path: assets/foundationpose/grasp_block.obj
+  mesh_path: ${object_field:${object_asset},mesh_path}
   mesh_scale: 1.0
   symmetry_json: ''
-  # This simulation block is a homogeneous cuboid resting upright on the
-  # table. Choose the upward-Z equivalent of FoundationPose's cuboid pose.
+  # Homogeneous cuboid: shared real/simulation grasp generation chooses the
+  # upward-Z symmetry equivalent, preserving measured tilt and object centre.
+  # The simulation tracker also uses the same geometry helper for its output.
   # Disable for objects with distinct opposite faces or non-upright poses.
   upright_symmetric_cuboid: true
   # A real 90-degree roll can be caused by contact while observing. Do not
@@ -84,6 +85,8 @@ switch:
   min_rocker_points: 12
   state_depth_threshold: 0.005
 object:
+  # Optional inclusive OpenCV hue intervals; null preserves the red-block mask.
+  hue_ranges: null
   hue_low: 12
   hue_high: 170
   min_saturation: 125
@@ -98,7 +101,7 @@ object:
   # reconstruct the occluded centre from the known cuboid dimensions.
   estimate_yaw: true
   full_footprint: true
-  half_extents: [0.0375, 0.08, 0.035]
+  half_extents: ${object_field:${object_asset},half_extents_m}
   footprint_size_tolerance: [0.025, 0.035]
   surface_percentiles: [3, 97]
   face_support_band: 0.006

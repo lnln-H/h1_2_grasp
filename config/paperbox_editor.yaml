@@ -2,8 +2,8 @@ defaults:
   - editor
   - _self_
 
-scene_xml: hand_grasp/right_paperbox_scene.xml
-pose: grasp_poses/ftp_right_paperbox.json
+object_asset: paperbox
+pose: grasp_poses/ftp_right_paperbox_migrated.json
 task:
   close_delta: 0.16
 

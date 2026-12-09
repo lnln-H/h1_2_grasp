@@ -1,6 +1,8 @@
 """Wrist-camera positioning, pose acquisition, and grasp approach."""
 
+import mujoco
 import numpy as np
+from scipy.spatial.transform import Rotation
 from dataclasses import replace
 from h1_2_wbc.transforms import quat_matrix
 
@@ -39,15 +41,38 @@ class VisionGraspMixin:
                 self.fail("RGB-D object observation did not provide a valid orientation")
                 return
             quaternion = quaternion / norm
-            yaw = float(observation["yaw_rad"])
+            raw_quaternion = quaternion.copy()
+            quaternion = self._grasp_object_quaternion(quaternion)
+            raw_z_up = float(quat_matrix(raw_quaternion)[2, 2])
+            rotation = quat_matrix(quaternion)
+            yaw = float(np.arctan2(rotation[1, 0], rotation[0, 0]))
+            if raw_z_up < 0.0 and rotation[2, 2] >= 0.0:
+                print(
+                    "[grasp object frame] corrected upside-down cuboid symmetry; "
+                    f"local_z_dot_up={raw_z_up:.5f}->{rotation[2, 2]:.5f}; "
+                    f"raw_quaternion_wxyz={np.array2string(raw_quaternion, precision=5)}",
+                    flush=True,
+                )
             self.planning_object_position = self.position.copy()
             self.planning_object_quaternion = quaternion.copy()
+            camera_position = observation.get('camera_position')
+            self.planning_camera_position = None if camera_position is None else np.asarray(camera_position).copy()
             self.planning_observation_source = observation.get("source")
+            # Physical adapters do not supply a fictional pre-observation object pose.
+            if self.initial_object_z is None:
+                self.initial_object_position = self.position.copy()
+                self.initial_object_quaternion = quaternion.copy()
+                self.initial_object_z = float(self.position[2])
+            reported_position = np.asarray(observation.get('reported_position', self.position))
+            reported_quaternion = np.asarray(observation.get('reported_quaternion', quaternion))
+            reported_yaw = Rotation.from_quat(reported_quaternion[[1, 2, 3, 0]]).as_euler('xyz')[2]
+            reported_frame = observation.get('reported_frame', observation.get('frame'))
             print(
                 "calibrated RGB-D object pose: "
-                f"position={np.array2string(self.position, precision=4)}, "
-                f"yaw={np.degrees(yaw):.2f} deg, "
-                f"quaternion={np.array2string(quaternion, precision=5)}",
+                f"position={np.array2string(reported_position, precision=4)}, "
+                f"yaw={np.degrees(reported_yaw):.2f} deg, "
+                f"quaternion={np.array2string(reported_quaternion, precision=5)}"
+                + (f", frame={reported_frame}" if reported_frame else ''),
                 flush=True,
             )
             self.state = replace(
@@ -55,17 +80,62 @@ class VisionGraspMixin:
                 object_position=self.position.copy(),
                 object_quaternion=quaternion.copy(),
             )
-            if cfg.get("vision_ready_position") is not None:
-                self._move_to_vision_ready_pose()
+            if getattr(self, 'observation_hand_shape_index', 0) > 0:
+                self._open_observation_thumb()
             else:
-                self._finish_vision_localization()
+                self._continue_after_observation()
         elif self.state.time - self.observation_hand_shape_started > cfg.vision_observe_timeout:
             next_shape = self.observation_hand_shape_index + 1
             if next_shape < len(cfg.vision_observation_hand_shapes):
                 self._set_observation_hand_shape(next_shape)
                 self.reset_pose_tracker_requested = True
             else:
-                self.fail("Wrist camera cannot detect the red block after trying all observation hand shapes")
+                self.fail("No valid object pose received after trying all observation hand shapes; "
+                          "check initial prompting, tracking and observation acceptance")
+
+    def _continue_after_observation(self):
+        if self.cfg.get('vision_return_arm') is not None:
+            self._move_to_vision_chest_pose()
+        elif self.cfg.get('vision_ready_position') is not None:
+            self._move_to_vision_ready_pose()
+        else:
+            self._finish_vision_localization()
+
+    def _open_observation_thumb(self):
+        """Finish the thumb command ramp while the arm stays at observation."""
+        motion = self.motion
+        index = motion.names.index('right_thumb_2_joint')
+        goal = float(motion.model.jnt_range[motion.jids[index], 0])
+        start = max(float(motion.target[index]), float(motion.data.qpos[motion.qadr[index]]))
+        motion.hold_arm_current()
+        motion.set_hand_targets({'right_thumb_2_joint': goal})
+        speed = self.cfg.get('vision_thumb_open_speed_rad_s')
+        if speed is None:
+            speed = self.config.controller.hand.speed
+        self.vision_thumb_open_duration = max(0.0, start - goal) / float(speed) + 0.1
+        self.transition('VISION_OPEN_THUMB')
+        print('saved-pose grasp: opening observation thumb before arm motion; '
+              f'wait={self.vision_thumb_open_duration:.2f}s', flush=True)
+
+    def _tick_observation_thumb_open(self, elapsed):
+        if elapsed >= self.vision_thumb_open_duration:
+            self._continue_after_observation()
+
+    def _move_to_vision_chest_pose(self):
+        """Freeze localization, return to a joint-space chest pose, then plan."""
+        motion = self.motion
+        positions = self.cfg.vision_return_arm
+        expected = {motion.names[i] for i in motion.arm}
+        if set(positions) != expected:
+            raise ValueError('vision_return_arm must contain all seven right-arm joints')
+        for name, value in positions.items():
+            i = motion.names.index(name)
+            low, high = motion.model.jnt_range[motion.jids[i]]
+            if not np.isfinite(value) or not low <= value <= high:
+                raise ValueError(f'Chest preparation exceeds joint limits: {name}')
+        self._move_clear_arm_joints(positions)
+        self.transition('VISION_RETURN_CHEST')
+        print('saved-pose grasp: returning to chest preparation before grasp selection', flush=True)
 
     def _move_to_vision_ready_pose(self):
         """Retreat after localization before selecting the approach path."""
@@ -108,14 +178,14 @@ class VisionGraspMixin:
         # preflight and the executed approach.
         self.motion.set_hand_targets(self.approach_fingers)
         if self.cfg.get("vision_direct_approach", False):
-            self._move_saved(self.above_object)
+            self._move_saved(self.above_object, pregrasp_motion=True)
             self.transition("ABOVE_OBJECT")
         else:
             self.motion.move_arm_joints(self.vision_initial_arm)
             self.transition("RETURN_INITIAL")
         print(
             "vision localization injected into saved-pose grasp: "
-            f"file={self.pose_path}, object Z symmetry={self.symmetry_angle:g} deg, "
+            f"file={self.pose_path}, object symmetry={self.symmetry_axis.upper()} {self.symmetry_angle:g} deg, "
             f"safe_lift={np.array2string(self.safe_lift, precision=4)}, "
             f"above_object={np.array2string(self.above_object, precision=4)}, "
             f"grasp={np.array2string(self.grasp, precision=4)}",
@@ -129,21 +199,55 @@ class VisionGraspMixin:
             motion.data.site("grasp_site").xpos - self.vision_observe_position
         ))
         measured = motion.data.qpos[motion.qadr[motion.arm]]
-        joint_error = float(np.max(np.abs(measured - motion.target[motion.arm])))
+        joint_goal = (motion.target[motion.arm] if self.cfg.get("vision_observation_arm") is None
+                      else np.array([self.cfg.vision_observation_arm[motion.names[i]] for i in motion.arm]))
+        joint_error = float(np.max(np.abs(measured - joint_goal)))
         dof = motion.model.jnt_dofadr[motion.jids[motion.arm]]
         speed = float(np.max(np.abs(motion.data.qvel[dof])))
         hand = motion.hand
         hand_error = np.max(np.abs(motion.data.qpos[motion.qadr[hand]] - motion.target[hand]))
-        return (
+        ready = (
             error <= self.cfg.vision_observe_position_tolerance
             and joint_error <= np.deg2rad(self.cfg.joint_tolerance_deg)
             and speed <= np.deg2rad(self.cfg.speed_tolerance_deg_s)
-            and hand_error <= np.deg2rad(self.cfg.joint_tolerance_deg)
+            and (not self.cfg.get('hand_feedback_checks_enabled', True)
+                 or hand_error <= np.deg2rad(self.cfg.joint_tolerance_deg))
         )
+        if not self.cfg.get('motion_feedback_checks_enabled', True):
+            ready = self._command_motion_ready()
+        self.vision_observation_diagnostics = {
+            'ready': bool(ready), 'position_error_m': round(error, 5),
+            'position_limit_m': float(self.cfg.vision_observe_position_tolerance),
+            'arm_error_deg': round(float(np.degrees(joint_error)), 3),
+            'hand_error_deg': round(float(np.degrees(hand_error)), 3),
+            'hand_feedback_checks_enabled': bool(self.cfg.get('hand_feedback_checks_enabled', True)),
+            'motion_feedback_checks_enabled': bool(self.cfg.get('motion_feedback_checks_enabled', True)),
+            'joint_limit_deg': float(self.cfg.joint_tolerance_deg),
+            'arm_speed_deg_s': round(float(np.degrees(speed)), 3),
+            'speed_limit_deg_s': float(self.cfg.speed_tolerance_deg_s),
+        }
+        return ready
 
     def _configure_vision_observation_pose(self):
         """Convert a desired world camera pose into the grasp-site IK target."""
         motion = self.motion
+        joint_pose = self.cfg.get("vision_observation_arm")
+        if joint_pose is not None:
+            names = [motion.names[i] for i in motion.arm]
+            if set(joint_pose) != set(names):
+                raise ValueError("vision_observation_arm must specify exactly all seven right-arm joints")
+            probe = mujoco.MjData(motion.model)
+            probe.qpos[:] = motion.data.qpos
+            for i in motion.arm:
+                value = float(joint_pose[motion.names[i]])
+                if not np.isfinite(value) or not (motion.model.jnt_range[motion.jids[i], 0]
+                                                  <= value <= motion.model.jnt_range[motion.jids[i], 1]):
+                    raise ValueError(f"Invalid observation joint target: {motion.names[i]}")
+                probe.qpos[motion.qadr[i]] = value
+            mujoco.mj_forward(motion.model, probe)
+            self.vision_observe_rotation = probe.site("grasp_site").xmat.reshape(3, 3).copy()
+            self.vision_observe_position = probe.site("grasp_site").xpos.copy()
+            return
         hand_eye = self.config.perception.hand_eye
         reference = motion.model.body(hand_eye.reference_body).id
         site = motion.model.site("grasp_site").id

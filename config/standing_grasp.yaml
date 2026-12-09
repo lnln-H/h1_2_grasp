@@ -1,4 +1,4 @@
-# Bundled h1_2_policy_8287_nominal: 339 observations, 12 leg actions, 50 Hz.
+# Bundled h1_2_policy_15919_nominal: 339 observations, 12 leg actions, 50 Hz.
 defaults:
   - config
   - _self_
@@ -42,7 +42,7 @@ task:
   vision_camera_position: [-0.25, -0.29, 1.20]
   vision_camera_look_at: [0.115, -0.29, 0.955]
   safe_transit_clearance: 0.12
-  grasp_height_offset_m: 0.010
+  grasp_height_offset_m: 0.0  # Simulation: no extra height compensation.
   descent_seconds: 4.0
   execution_obstacle_clearance: 0.005
   outward_hand_yaw_deg: 25.0

@@ -39,6 +39,7 @@ from h1_2_wbc.kinematics.upper_body_ik import (
     UpperBodyIK,
 )
 from h1_2_wbc.models import robot_xml_tree
+from h1_2_wbc.objects import load_object
 from h1_2_wbc.paths import OUTPUT_DIR, PROJECT_DIR
 from h1_2_wbc.poses import load_grasp_pose, quaternion_multiply
 from h1_2_wbc.transforms import quat_matrix, rpy_quat
@@ -50,7 +51,8 @@ TARGETS = (
     ((0.54076, -0.10777, -0.21331), (-0.582444, -0.30916, 0.338704, 0.671163)),
     ((0.49623, -0.11744, -0.21764), (0.695485, 0.285739, 0.240066, 0.614022)),
 )
-BLOCK_SIZE_M = np.array([0.085, 0.140, 0.100])
+OBJECT_ASSET = "paperbox_100"
+BLOCK_SIZE_M = np.array(load_object(OBJECT_ASSET).size_m)
 PALM = "right_palm_force_sensor"
 Z_GRASP_SYMMETRIES = ((0, (1, 0, 0, 0)), (180, (0, 0, 0, 1)))
 WORKSPACE_MIN = (0.30, -0.50, -0.05, -180.0)
@@ -238,9 +240,9 @@ def case_failed(case):
 
 def check_sample_lifts(model, grasp, cases):
     """Run the hand editor's physical grasp test from the achieved hand pose."""
-    from h1_2_wbc.runtime.hand_editor import GraspEditor
+    from h1_2_wbc.simulation.runtime.hand_editor import GraspEditor
 
-    editor = GraspEditor(block_size_m=BLOCK_SIZE_M)
+    editor = GraspEditor(object_asset=OBJECT_ASSET)
     data = mujoco.MjData(model)
     arm_hand = data.body("right_base_link")
     settings = editor.settings.task
@@ -416,6 +418,7 @@ def record(model, data, seed, cases, path, *, speed=1.0):
 
 
 def main():
+    global OBJECT_ASSET, BLOCK_SIZE_M
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--grasp-pose", type=Path, default=PROJECT_DIR / "grasp_poses/ftp_right_migrated.json")
     parser.add_argument("--target-frame-xyz-m", type=float, nargs=3, default=(0., 0., 0.),
@@ -435,7 +438,10 @@ def main():
     parser.add_argument("--playback-speed", type=float, default=1.0, help="Playback speed multiplier.")
     parser.add_argument("--orientation-scale", type=float, default=ORIENTATION_SCALE_M_PER_RAD,
                         help="IK orientation error scale in metres per radian.")
+    parser.add_argument("--object-asset", default=OBJECT_ASSET, help="Shared assets/objects catalogue ID")
     args = parser.parse_args()
+    OBJECT_ASSET = args.object_asset
+    BLOCK_SIZE_M = np.array(load_object(OBJECT_ASSET).size_m)
     if not np.isfinite(args.playback_speed) or args.playback_speed <= 0:
         parser.error("--playback-speed must be positive and finite")
     if not np.isfinite(args.orientation_scale) or args.orientation_scale <= 0:
@@ -445,6 +451,10 @@ def main():
 
     if args.replay_results:
         saved = json.loads(args.replay_results.read_text(encoding="utf-8"))
+        OBJECT_ASSET = saved.get("object_asset", OBJECT_ASSET)
+        saved_object = load_object(OBJECT_ASSET)
+        saved_object.require_size(saved["block_size_xyz_m"], "Replay dimensions")
+        BLOCK_SIZE_M = np.array(saved_object.size_m)
         cases = saved["cases"]
         if not cases:
             parser.error("--replay-results contains no cases")
@@ -519,6 +529,7 @@ def main():
     report.write_text(json.dumps({
         "target_frame_in_pelvis_xyz_m": args.target_frame_xyz_m,
         "target_frame_in_pelvis_rpy_deg": args.target_frame_rpy_deg,
+        "object_asset": OBJECT_ASSET,
         "block_size_xyz_m": BLOCK_SIZE_M.tolist(),
         "fixed_torso_joint_rad": None if allow_waist else waist_seed,
         "torso_joint_limits_rad": waist.range.tolist() if allow_waist else [waist_seed, waist_seed],

@@ -1,0 +1,116 @@
+{
+  "version": 3,
+  "model": "unitree_h1_2_inspire_ftp",
+  "side": "right",
+  "units": "m,rad",
+  "quaternion_order": "wxyz",
+  "hand_frame": "right_base_link",
+  "hand_world": {
+    "position": [
+      0.014999999664723873,
+      -0.016784109570239823,
+      0.2080174169710794
+    ],
+    "quaternion": [
+      0.40855625108206517,
+      -0.6172556949686108,
+      0.5613255166063124,
+      -0.3701227649540658
+    ]
+  },
+  "hand_in_block": {
+    "position": [
+      -0.11500000033527613,
+      -0.016784109570239823,
+      0.1555174169710794
+    ],
+    "quaternion": [
+      0.40855625108206517,
+      -0.6172556949686108,
+      0.5613255166063124,
+      -0.3701227649540658
+    ]
+  },
+  "wrist_in_object": {
+    "position_m": [
+      -0.010333067285999961,
+      -0.006233861958001007,
+      0.09730219060155565
+    ],
+    "quaternion_wxyz": [
+      0.13519930752962145,
+      -0.6586326058400417,
+      -0.7253588088516053,
+      0.14757654349268254
+    ]
+  },
+  "finger_targets": {
+    "open": {
+      "right_thumb_1_joint": 1.1641,
+      "right_thumb_2_joint": 0.0,
+      "right_index_1_joint": 0.41123889803846897,
+      "right_middle_1_joint": 0.44090950863817807,
+      "right_ring_1_joint": 0.45312679342843015,
+      "right_little_1_joint": 0.4747295698582631
+    },
+    "closed": {
+      "right_thumb_1_joint": 1.1641,
+      "right_thumb_2_joint": 0.16,
+      "right_index_1_joint": 0.571238898038469,
+      "right_middle_1_joint": 0.600909508638178,
+      "right_ring_1_joint": 0.6131267934284301,
+      "right_little_1_joint": 0.6347295698582631
+    }
+  },
+  "block_world": {
+    "position": [
+      0.13,
+      0.0,
+      0.0525
+    ],
+    "quaternion": [
+      1.0,
+      0.0,
+      0.0,
+      0.0
+    ]
+  },
+  "object_asset": "paperbox",
+  "block_size_m": [
+    0.085,
+    0.14,
+    0.105
+  ],
+  "joints": {
+    "right_thumb_1_joint": 1.1641,
+    "right_thumb_2_joint": 0.0,
+    "right_index_1_joint": 0.41123889803846897,
+    "right_middle_1_joint": 0.44090950863817807,
+    "right_ring_1_joint": 0.45312679342843015,
+    "right_little_1_joint": 0.4747295698582631
+  },
+  "all_joints": {
+    "right_thumb_1_joint": 1.1641,
+    "right_thumb_2_joint": 0.0,
+    "right_thumb_3_joint": 0.0,
+    "right_thumb_4_joint": 0.0,
+    "right_index_1_joint": 0.41123889803846897,
+    "right_index_2_joint": 0.4459063371431119,
+    "right_middle_1_joint": 0.44090950863817807,
+    "right_middle_2_joint": 0.4780781802163765,
+    "right_ring_1_joint": 0.45312679342843015,
+    "right_ring_2_joint": 0.4913253821144468,
+    "right_little_1_joint": 0.4747295698582631,
+    "right_little_2_joint": 0.5147492725973147
+  },
+  "joint_targets": {
+    "right_thumb_1_joint": 1.1641,
+    "right_thumb_2_joint": 0.0,
+    "right_index_1_joint": 0.41123889803846897,
+    "right_middle_1_joint": 0.44090950863817807,
+    "right_ring_1_joint": 0.45312679342843015,
+    "right_little_1_joint": 0.4747295698582631
+  },
+  "contacts": [],
+  "grasp_test": null
+}

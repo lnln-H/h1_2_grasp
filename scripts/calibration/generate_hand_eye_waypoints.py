@@ -4,7 +4,7 @@ from pathlib import Path
 import numpy as np, cv2, mujoco, yaml
 from scipy.spatial.transform import Rotation
 from h1_2_wbc.configuration import load_config
-from h1_2_wbc.envs.build_scene import build_scene
+from h1_2_wbc.model_builders.scene import build_scene
 from h1_2_wbc.joints import JOINT_NAMES
 from h1_2_wbc.perception.hand_eye import Checkerboard, observe_board, board_image
 
@@ -15,7 +15,7 @@ def main():
     args=parser.parse_args()
     cfg=load_config(config_name='standing_grasp');cfg.simulation.robot.self_collision=True
     scene,_=build_scene(cfg,Path(tempfile.mkdtemp(prefix='q12_board_generation_')));m=mujoco.MjModel.from_xml_path(str(scene));d=mujoco.MjData(m)
-    deploy=yaml.safe_load((ROOT/'deployment/grasp/config.yaml').read_text())
+    deploy=yaml.safe_load((ROOT/'realworld/grasp/config.yaml').read_text())
     profile=yaml.safe_load((ROOT/deploy['policy_config']).read_text())['profile']['control']['default_joint_pos']
     def nominal(name):
      hits=[v for k,v in profile.items() if re.fullmatch(k,name)];assert len(hits)==1,(name,hits);return hits[0]

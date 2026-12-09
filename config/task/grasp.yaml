@@ -1,6 +1,17 @@
 name: grasp
+# Same controller on both platforms. Physical adapters without contact sensors
+# may explicitly request attempt_only; that mode never reports grasp success.
+verification_mode: contact_and_lift
+# Physical deployment overrides this; simulation keeps geometric validation.
+geometry_checks_enabled: true
+hand_feedback_checks_enabled: true
+grasp_hand_open_targets_rad: {}
+grasp_hand_closed_targets_rad: {}
+# Simulation adapter only: execute native IK's final iterate despite nonconvergence.
+execute_unconverged_ik: false
 randomize_object: true
 object_xy_region:
+  frame: world  # Pelvis-local X/Y can be selected; object Z still follows the table.
   # The former rectangle included diagonal corners that satisfy each axis limit
   # separately but are outside the robust right-arm grasp workspace. The ellipse
   # preserves the same X/Y extrema while removing only those corner cases.
@@ -34,11 +45,32 @@ elbow_open_seconds: 1.0
 prepare_arm:
   right_shoulder_roll_joint: -0.4
 safe_transit_clearance: 0.08
+# Pregrasp: object +/-X directed away from the box centre on the current side.
+above_object_x_retreat_m: 0.0
+# Extra final approach through the box XY face (+/- local Z toward its centre).
+# ABOVE_OBJECT stays at the unadvanced reference position.
+grasp_face_approach_m: 0.0
 grasp_height_offset_m: 0.0  # world-Z wrist offset applied before IK preflight
 execution_obstacle_clearance: null  # m; null disables the fixed-base arm guard
+execution_object_clearance: null  # m; independent object-only command guard
+object_replanning:
+  enabled: false
+  max_iterations: 600
+  max_replans: 3  # per stage/goal; failure holds instead of crossing the object
+  extension_step_rad: 0.15
+  collision_step_rad: 0.005
+  time_limit_s: 2.0
+  seed: 20261125
 safe_lift_seconds: 2.0
 above_object_seconds: 3.0
 descent_seconds: 2.5
+# Start closing on measured position alone, or after this maximum wait.
+descent_close_position_tolerance: 0.01
+descent_close_timeout: 5.0
+# Along the object's X axis, selecting the direction toward the pelvis.
+grasp_object_x_retreat_m: 0.0
+finish_open_seconds: 2.0
+finish_return_arm: null
 observe: [0.05725309, -0.30413342, 1.00683371]
 # Desired wrist-camera pose for full visual localization. Identity rotation
 # makes the optical -Z axis point vertically down at the whole randomization
@@ -47,7 +79,9 @@ observe: [0.05725309, -0.30413342, 1.00683371]
 # A 1.35 m camera target pushed some objects before localization.
 vision_camera_position: [0.115, -0.29, 1.50]
 vision_camera_look_at: null  # optional world XYZ; camera optical -Z points here
+vision_observation_arm: null  # optional complete right-arm joint waypoint; overrides camera IK target
 vision_direct_approach: false  # approach from the measured posture after vision preparation
+vision_return_arm: null  # optional full right-arm chest pose, reached before grasp selection
 vision_ready_position: null  # optional world XYZ preparation waypoint after localization
 vision_ready_hand_rotation: null  # desired right_base_link world rotation
 vision_camera_rotation: [[1, 0, 0], [0, 1, 0], [0, 0, 1]]
@@ -69,13 +103,9 @@ grasp_poses:  # automatic candidates; ignored when grasp_pose is set explicitly
     # Direct interpolation uses the same template preference when enabled.
     max_initial_rotation_error_deg_one_shot: 75.0
   - path: grasp_poses/ftp_right_upright.json
-    # This editor pose contains deep hand/object penetrations in its saved
-    # contact report and can push the block across the table during DESCEND.
-    # Lift this pose out of its saved 6-15 mm penetration region. Keep only a
-    # small preference for the ordinary pose; the old 10-rad bias overwhelmed
-    # wrist rotation and made a 150+ degree reverse-wrist candidate win.
+    # Simulation uses this saved pose directly, without a position correction.
     enabled: true
-    world_position_offset_m: [0.0, 0.0, 0.015]
+    world_position_offset_m: [0.0, 0.0, 0.0]
     selection_bias: 0.25
     approach_thumb_yaw: 1.1641
     max_initial_rotation_error_deg: 90.0
@@ -90,6 +120,9 @@ pose_selection_ik_orientation_tolerance_deg: 30.0
 curobo_descent_position_limit_m: null
 curobo_descent_orientation_limit_deg: null
 pose_selection_ik_quality_weight: 0.25
+# Ranking terms only; these do not reject candidates.
+pose_selection_joint_motion_weight: 1.0
+pose_selection_joint_limit_weight: 2.0
 # Reject candidates whose nominal open-hand transit/descent brings any hand
 # collision geometry into the object before the final intended contact zone.
 pose_selection_path_samples: 16
@@ -111,14 +144,17 @@ symmetry_angle_deg: 180  # 0 or 180 about the object local Z axis
 # null uses both symmetric candidates. A list such as [180] is useful for
 # diagnosing or forcing one branch without changing the saved pose.
 symmetry_candidates_deg: null
-# The block turns 180 deg onto itself about its vertical axis, so every saved
-# pose contributes two candidates before applicability limits and scoring.
+symmetry_flip_axes: []  # Additional cuboid half-turns; paperbox enables x/y.
+# Local Z rotations plus optional X/Y half-turns preserve cuboid dimensions.
+# Paperbox enables identity/Z180/X180/Y180: four candidates per saved pose.
 observe_delay: 3.0
 observe_timeout: 7.0
 # Vision-only observation stage. The RGB-D frame is not accepted until the
 # wrist has reached this tolerance and settled; sim mode does not use it.
 vision_observe_position_tolerance: 0.025
 vision_observe_timeout: 20.0
+# null uses controller.hand.speed; real adapter converts normalized hand speed.
+vision_thumb_open_speed_rad_s: null
 # Try the open viewing hand first, then fold the thumb toward the palm.
 # Other fingers keep the normal open targets. Each shape gets its own timeout.
 vision_observation_hand_shapes:
@@ -132,6 +168,7 @@ vision_return_timeout: 15.0
 pregrasp_height: 0.13
 pregrasp_seconds: 3.0
 motion_timeout: 30.0
+motion_feedback_checks_enabled: true
 position_tolerance: 0.025
 # Coarser gate for the transit waypoint; the arm is still far from the object.
 transit_tolerance: 0.06

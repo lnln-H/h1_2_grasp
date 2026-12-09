@@ -1,0 +1,23 @@
+# @package _global_
+# 仿真参考姿态；真机的可调观察位独立保存在 realworld/grasp/tuning.yaml。
+# Right-arm /lowstate capture, 2026-11-20.
+# Source: realworld/grasp/observation_pose_real.json, joint_positions_rad[20:27].
+task:
+  vision_observation_arm:
+    right_shoulder_pitch_joint: 0.19667315483093262
+    right_shoulder_roll_joint: -1.1775176525115967
+    right_shoulder_yaw_joint: 0.19647419452667236
+    right_elbow_joint: -0.39890336990356445
+    right_wrist_roll_joint: 0.8615622520446777
+    right_wrist_pitch_joint: 0.05035507678985596
+    right_wrist_yaw_joint: 0.14304247498512268
+
+controller:
+  initial_arm:
+    right_shoulder_pitch_joint: ${task.vision_observation_arm.right_shoulder_pitch_joint}
+    right_shoulder_roll_joint: ${task.vision_observation_arm.right_shoulder_roll_joint}
+    right_shoulder_yaw_joint: ${task.vision_observation_arm.right_shoulder_yaw_joint}
+    right_elbow_joint: ${task.vision_observation_arm.right_elbow_joint}
+    right_wrist_roll_joint: ${task.vision_observation_arm.right_wrist_roll_joint}
+    right_wrist_pitch_joint: ${task.vision_observation_arm.right_wrist_pitch_joint}
+    right_wrist_yaw_joint: ${task.vision_observation_arm.right_wrist_yaw_joint}

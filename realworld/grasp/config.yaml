@@ -1,0 +1,40 @@
+# All distances are metres, body angles radians, quaternions wxyz.
+# This is the same task/IK profile used by the visual simulation experiment.
+# Physical-only tuning; simulation never loads this file or this overlay.
+grasp_program: paperbox_upper_body_foundationpose
+tuning_file: tuning.yaml
+policy: src/h1_2_wbc/assets/standing/policy_model_15919.onnx
+policy_config: src/h1_2_wbc/assets/standing/policy_model_15919.yaml
+bridge_params: ../../../sairol_ws/src/humanoid_bridge/robot_bridge/params/H1_2_config.yaml
+control_hz: 50
+task_hz: 50
+# PC5 now follows the control computer via NTP. Verify the camera timestamp
+# domain and image age before using a physical grasp.
+camera_stamp_offset_sec: 0.0
+# Start/default transition follows bridge duration; never auto-enables policy.
+pose_topic: /pose_tracker/object_poses
+object_id: block
+# Shared catalogue identity (the tracker ID above is a separate ROS label).
+object_asset: paperbox
+auto_prompt_image_topic: /camera/right/color/image_raw
+auto_prompt_depth_topic: /camera/right/aligned_depth_to_color/image_raw
+auto_prompt_info_topic: /camera/right/color/camera_info
+# Measured 2026-11-20 from real /lowstate and the configured wrist hand-eye.
+# Full optical orientation takes precedence over the legacy look-at target.
+observation_camera_position_pelvis: [0.173982251, -0.359295174, 0.309382113]
+observation_camera_quaternion_wxyz: [-0.357921222, 0.780515139, -0.436546008, 0.268544409]
+observation_look_at_pelvis: [0.615, -0.29, -0.1870]
+# Real right-wrist calibration: newton_h1_2_scene/outputs/hand_eye_real/session_01/result.json.
+# T_right_base_link_right_color_optical_frame; independent recheck not performed.
+# Runtime vision output is pelvis-local; shared UpperBodyArmIK solves in pelvis.
+# task_ground remains the scene/ground representation only.
+hand_eye:
+  reference_body: right_base_link
+  camera_frame: right_color_optical_frame
+  translation: [-0.06648635182082098, 0.05415479946742142, -0.019428904356160855]
+  quaternion_wxyz: [0.720771444213905, -0.11813794027350467, 0.15494742900387665, -0.6652242077065627]
+# Default angles and leg/waist PD come from the bound policy_config; arm PD is
+# tuned in tuning.yaml. Remote defaults to deployment.remote_topic=/lf/lowstate.
+# Left hand holds measured initial positions while a grasp is active.
+
+# Task stages and IK parameters come from grasp_program, not a second real IK setup.

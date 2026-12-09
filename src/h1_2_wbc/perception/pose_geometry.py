@@ -65,7 +65,11 @@ def upright_cuboid_pose(quaternion):
     This uses geometry symmetry, not ground truth. It must not be used for
     objects whose opposite faces differ.
     """
-    w, x, y, z = np.asarray(quaternion, dtype=float)
+    quaternion = np.asarray(quaternion, dtype=float)
+    if (quaternion.shape != (4,) or not np.isfinite(quaternion).all()
+            or np.linalg.norm(quaternion) < 1e-12):
+        raise ValueError("Cuboid orientation must be a finite nonzero wxyz quaternion")
+    w, x, y, z = quaternion
     rotation = rotation_from_xyzw([x, y, z, w])
     if rotation[2, 2] < 0.0:
         rotation = rotation @ np.diag([1.0, -1.0, -1.0])

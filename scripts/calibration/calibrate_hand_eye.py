@@ -13,7 +13,7 @@ import numpy as np
 from scipy.spatial.transform import Rotation
 
 from h1_2_wbc.configuration import CONFIG_DIR
-from h1_2_wbc.envs.build_scene import build_scene
+from h1_2_wbc.model_builders.scene import build_scene
 from h1_2_wbc.paths import PROJECT_DIR
 from h1_2_wbc.transforms import quat_matrix
 

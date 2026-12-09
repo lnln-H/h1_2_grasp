@@ -1,0 +1,7 @@
+# Measured outer dimensions; bottom side protrusion omitted.
+# Mass/friction are unmeasured model placeholders, not a measured payload.
+shape: box
+size_m: [0.100, 0.045, 0.073]
+mass_kg: 0.1
+friction: [2.5, 0.01, 0.001]
+rgba: [0.7, 0.7, 0.7, 1.0]

@@ -1,4 +1,5 @@
 xml: scenes/grasp.xml
+tabletop_xy_bounds: null  # Optional world [[xmin,xmax],[ymin,ymax]] for an axis-aligned table.
 sensors_xml: scenes/hand_sensors.xml
 robot_position: [-0.35, 0.0, 1.005]
 robot_quaternion: [1.0, 0.0, 0.0, 0.0]

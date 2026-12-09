@@ -1,0 +1,180 @@
+# Silver block teaching configuration; no paperbox arm pose is loaded.
+# Closed finger targets are initial values carried from the existing hand setting; tune for this object.
+scene:
+  xml: ../../../realworld/assets/scenes/grasp_table090.xml
+task:
+  grasp_object_x_retreat_m: 0.0
+  above_object_x_retreat_m: 0.0
+  grasp_face_approach_m: 0.0
+  grasp_height_offset_m: 0.0
+  safe_transit_clearance: 0.08
+  grasp_hand_open_targets_rad:
+    right_thumb_2_joint: 0.0
+  grasp_hand_closed_targets_rad:
+    right_thumb_1_joint: 1.1641
+    right_thumb_2_joint: 0.16
+    right_index_1_joint: 0.571238898038469
+    right_middle_1_joint: 0.600909508638178
+    right_ring_1_joint: 0.6131267934284301
+    right_little_1_joint: 0.6347295698582631
+  close_seconds: 3.0
+  above_object_seconds: 3.0
+  pregrasp_dwell_seconds: 4.0
+  descent_close_timeout: 8.0
+  test_lift_height: 0.03
+  lift_height: 0.1
+  test_lift_seconds: 1.2
+  lift_seconds: 3.5
+  grasp_pose: null
+  grasp_poses: []
+  vision_observation_arm:
+    right_shoulder_pitch_joint: 0.19667315483093262
+    right_shoulder_roll_joint: -1.1775176525115967
+    right_shoulder_yaw_joint: 0.19647419452667236
+    right_elbow_joint: -0.39890336990356445
+    right_wrist_roll_joint: 0.8615622520446777
+    right_wrist_pitch_joint: 0.05035507678985596
+    right_wrist_yaw_joint: 0.14304247498512268
+  vision_camera_look_at: null
+  vision_return_arm: null
+  vision_ready_position: null
+  vision_direct_approach: true
+  prepare_arm:
+    right_shoulder_roll_joint: -0.4
+  vision_observe_timeout: 90.0
+  vision_observe_position_tolerance: 0.025
+  vision_return_timeout: 15.0
+  vision_grasp_retries: 1
+  prefer_opposite_grasp_on_retry: false
+  vision_observation_hand_shapes:
+  - name: open
+    joints: {}
+  - name: thumb_folded
+    joints:
+      right_thumb_1_joint: 1.1641
+      right_thumb_2_joint: 0.5
+  symmetry_candidates_deg: null
+  symmetry_angle_deg: 180
+  symmetry_flip_axes:
+  - x
+  - y
+  outward_hand_yaw_deg: 0.0
+  close_timeout: 15.0
+  grip_preload_rad: 0.05
+  max_grip_preload_rad: 0.1
+  grip_recovery_step_rad: 0.0025
+  grip_recovery_interval: 0.5
+  initial_hold_seconds: 1.0
+  elbow_open_seconds: 1.0
+  safe_lift_seconds: 2.0
+  descent_seconds: 2.5
+  descent_close_position_tolerance: 0.01
+  motion_timeout: 30.0
+  position_tolerance: ${controller.ik.solve_approach_position_tolerance}
+  orientation_tolerance_deg: 40.0
+  joint_tolerance_deg: 5.0
+  speed_tolerance_deg_s: 20.0
+  finish_open_seconds: 2.0
+  finish_return_arm: null
+  hold_seconds: 1.5
+  hold_timeout: 10.0
+  grasp_contact_force: 0.05
+  min_finger_contacts: 2
+  contact_confirm_seconds: 0.4
+  min_close_fraction_before_lift: 0.9
+  test_lift_confirm_seconds: 0.3
+  min_test_lift: 0.01
+  min_lift: 0.06
+  maintenance_lift: 0.07
+  test_lift_retry_delay_seconds: 1.5
+  max_test_lift_retries: 1
+  test_lift_retry_preload_rad: 0.01
+  regrasp_lower_seconds: 1.2
+  regrasp_open_seconds: 0.8
+  regrasp_timeout: 5.0
+  pose_selection_position_weight: 0.0
+  pose_selection_ik_quality_weight: 0.25
+  pose_selection_joint_motion_weight: 1.0
+  pose_selection_joint_limit_weight: 2.0
+  verification_mode: attempt_only
+  execute_unconverged_ik: true
+  geometry_checks_enabled: false
+  motion_feedback_checks_enabled: false
+  hand_feedback_checks_enabled: false
+  execution_obstacle_clearance: null
+  execution_object_clearance: null
+  object_replanning:
+    enabled: false
+real_grasp_tuning:
+  max_arm_speed: 0.45
+  max_hand_speed: 0.25
+  arm_pd:
+    shoulder_elbow:
+      kp: 140.0
+      kd: 3.0
+    wrist:
+      kp: 50.0
+      kd: 2.0
+  allow_waist: ${controller.ik.allow_waist}
+  grasp_verification: ${task.verification_mode}
+  execute_unconverged_ik: ${task.execute_unconverged_ik}
+  hand_feedback_checks_enabled: ${task.hand_feedback_checks_enabled}
+  motion_feedback_checks_enabled: ${task.motion_feedback_checks_enabled}
+  interface_checks_enabled: false
+  runtime_error_policy: hold_last
+  geometry_checks_enabled: ${task.geometry_checks_enabled}
+  execution_obstacle_clearance: ${task.execution_obstacle_clearance}
+  execution_object_clearance: ${task.execution_object_clearance}
+  object_replanning_enabled: ${task.object_replanning.enabled}
+  auto_prompt_enabled: false
+  auto_prompt_initial_wait_sec: 30.0
+  auto_prompt_retry_wait_sec: 60.0
+  sync_tolerance: 0.05
+  vision_max_age_sec: 1.5
+  object_workspace:
+    lower:
+    - 0.05
+    - -0.65
+    - -0.55
+    upper:
+    - 0.85
+    - 0.05
+    - 0.5
+  startup_timeout: 10.0
+  service_timeout: 3.0
+controller:
+  ik:
+    backend: upper_body
+    method: solve_then_interpolate
+    allow_waist: true
+    solve_max_iterations: 2500
+    solve_step_orientation_weight: 0.08
+    solve_endpoint_position_tolerance: 0.02
+    solve_endpoint_orientation_tolerance: 0.2617993877991494
+    solve_approach_position_tolerance: 0.03
+    solve_approach_orientation_tolerance: 0.3490658503988659
+    solve_test_lift_position_tolerance: 0.002
+    interpolation_max_step: 0.008
+    cartesian_linear_speed: 0.04
+    cartesian_angular_speed: 0.35
+    cartesian_position_tolerance: 0.0005
+    cartesian_orientation_tolerance: 0.008726646259971648
+    elbow_clearance_enabled: false
+    elbow_outward_enabled: false
+  initial_arm:
+    right_shoulder_pitch_joint: ${task.vision_observation_arm.right_shoulder_pitch_joint}
+    right_shoulder_roll_joint: ${task.vision_observation_arm.right_shoulder_roll_joint}
+    right_shoulder_yaw_joint: ${task.vision_observation_arm.right_shoulder_yaw_joint}
+    right_elbow_joint: ${task.vision_observation_arm.right_elbow_joint}
+    right_wrist_roll_joint: ${task.vision_observation_arm.right_wrist_roll_joint}
+    right_wrist_pitch_joint: ${task.vision_observation_arm.right_wrist_pitch_joint}
+    right_wrist_yaw_joint: ${task.vision_observation_arm.right_wrist_yaw_joint}
+grasp_tuning:
+  chest_ready_arm:
+    right_shoulder_pitch_joint: -1.2182111740112305
+    right_shoulder_roll_joint: -1.1885197162628174
+    right_shoulder_yaw_joint: 1.165980339050293
+    right_elbow_joint: 0.1139063835144043
+    right_wrist_roll_joint: 0.19540739059448242
+    right_wrist_pitch_joint: -0.1323564052581787
+    right_wrist_yaw_joint: 0.26546135544776917

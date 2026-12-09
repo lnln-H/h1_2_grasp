@@ -1,0 +1,9 @@
+*
+!Dockerfile
+!runtime-env.tar.gz
+!cuda122.tar.gz
+!tracker-workspace.tar.gz
+!model-weights.tar.gz
+!payload-manifest.json
+!entrypoint.sh
+!check.py

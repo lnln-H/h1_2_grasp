@@ -2,9 +2,9 @@
 
 import hydra
 
-from h1_2_wbc.apps.workbench import run_experiment
+from h1_2_wbc.simulation.apps.workbench import run_experiment
 from h1_2_wbc.configuration import CONFIG_DIR
-from h1_2_wbc.tasks.switch import SwitchTask
+from h1_2_wbc.simulation.tasks.switch import SwitchTask
 
 
 def run(config):

@@ -2,6 +2,8 @@
 
 import mujoco
 import numpy as np
+from h1_2_wbc.planning.grasp.geometry import above_object_target
+from h1_2_wbc.planning.grasp.hand_targets import override_hand_targets
 
 
 class GraspPlanningMixin:
@@ -13,6 +15,11 @@ class GraspPlanningMixin:
         state,
         *,
         use_curobo,
+        grasp_only=False,
+        above_target=None,
+        above_rotation=None,
+        final_grasp_endpoint=None,
+        pregrasp_reference_position=None,
     ):
         """Preflight poses and the open-hand approach path."""
         motion = self.motion
@@ -29,39 +36,116 @@ class GraspPlanningMixin:
             for name, value in self.cfg.prepare_arm.items():
                 index = motion.names.index(name)
                 qpos[motion.qadr[index]] = float(value)
-        for index in motion.hand:
-            qpos[motion.qadr[index]] = float(
-                motion.model.jnt_range[motion.jids[index], 0]
-            )
+        opened = {motion.names[index]: float(motion.model.jnt_range[motion.jids[index], 0])
+                  for index in motion.hand}
         thumb_yaw_index = motion.names.index("right_thumb_1_joint")
-        qpos[motion.qadr[thumb_yaw_index]] = float(
+        opened['right_thumb_1_joint'] = float(
             np.clip(
                 approach_thumb_yaw,
                 *motion.model.jnt_range[motion.jids[thumb_yaw_index]],
             )
         )
-        above = np.asarray(grasp_position, dtype=float) + np.array(
-            [0.0, 0.0, self.cfg.safe_transit_clearance]
-        )
+        opened = override_hand_targets(motion, opened, self.cfg.get('grasp_hand_open_targets_rad', {}))
+        for name, value in opened.items():
+            qpos[motion.qadr[motion.names.index(name)]] = value
+        if grasp_only:
+            if use_curobo or not getattr(motion.ik, 'native_constraints_only', False):
+                raise ValueError('Endpoint-first grasp selection requires UpperBodyIK')
+            return self._solve_native_grasp_endpoint(qpos, grasp_position, grasp_rotation)
+        above = np.asarray(above_target).copy() if above_target is not None else above_object_target(
+            grasp_position if pregrasp_reference_position is None else pregrasp_reference_position,
+            self._grasp_object_quaternion(state.object_quaternion),
+            state.object_position,
+            clearance=self.cfg.safe_transit_clearance,
+            retreat=float(self.cfg.get('above_object_x_retreat_m', 0.0)))
         if use_curobo:
             return self._select_curobo_path(qpos, np.stack((above, grasp_position)), grasp_rotation)
-        return self._check_arm_path(qpos, (above, grasp_position), grasp_rotation)
+        kwargs = {} if final_grasp_endpoint is None else {'final_endpoint': final_grasp_endpoint}
+        return self._check_arm_path(qpos, (above, grasp_position), grasp_rotation,
+                                    rotations=None if above_rotation is None else (above_rotation, grasp_rotation),
+                                    **kwargs)
 
-    def _check_arm_path(self, qpos, targets, grasp_rotation, endpoints=None):
+    def _candidate_grasp_endpoint_reachable(self, *args, **kwargs):
+        return self._candidate_ik_reachable(*args, **kwargs, grasp_only=True)
+
+    def _solve_native_grasp_endpoint(self, qpos, position, rotation):
+        """Rank actual grasp IK solutions before computing any pregrasp target."""
+        motion, ik = self.motion, self.motion.ik
+        self.last_candidate_ik_failure = None
+        self.last_candidate_ik_converged = True
+        try:
+            solution = ik.solve(qpos, position, rotation, 'grasp_site', True, tolerance_stage='grasp')
+        except RuntimeError as error:
+            self.last_candidate_ik_failure = str(error)
+            self.last_candidate_ik_converged = False
+            return False, np.inf, np.inf, np.nan, np.inf, np.inf, None
+        self.last_candidate_ik_converged = getattr(ik, 'last_solve_converged', True)
+        ik.data.qpos[:] = qpos
+        ik.data.qpos[ik.qadr] = solution
+        mujoco.mj_forward(motion.model, ik.data)
+        dp, dr = ik._pose_error(ik.data, position, rotation, 'grasp_site', True)
+        plan = (np.asarray(solution)[None, :].copy(), {'phase': 'grasp_endpoint'})
+        return True, float(np.linalg.norm(dp)), float(np.linalg.norm(dr)), np.nan, np.inf, np.inf, plan
+
+    def _confirm_selected_pregrasp(self, state):
+        """Freeze selected grasp joints, then derive and preflight ABOVE_OBJECT."""
+        motion, ik = self.motion, self.motion.ik
+        if not getattr(ik, 'native_constraints_only', False):
+            return
+        if self.saved_arm_plan is None or self.saved_arm_plan[1].get('phase') != 'grasp_endpoint':
+            raise RuntimeError('Selected grasp is missing its UpperBodyIK endpoint')
+        grasp_endpoint = self.saved_arm_plan[0][0].copy()
+        reference_position = getattr(self, 'pregrasp_reference_position', self.grasp)
+        selected = getattr(self, 'selected_above_object', None)
+        above = np.asarray(selected).copy() if selected is not None else above_object_target(
+            reference_position, self._grasp_object_quaternion(state.object_quaternion), state.object_position,
+            clearance=self.cfg.safe_transit_clearance,
+            retreat=float(self.cfg.get('above_object_x_retreat_m', 0.0)))
+        result = self._candidate_ik_reachable(
+            self.grasp, self.grasp_rotation, self.pose_approach_thumb_yaw, state,
+            use_curobo=False, above_target=above,
+            above_rotation=getattr(self, 'pregrasp_rotation', self.grasp_rotation),
+            final_grasp_endpoint=grasp_endpoint)
+        if not result[0]:
+            raise RuntimeError('Selected grasp ABOVE_OBJECT preflight failed: '
+                               + str(self.last_candidate_ik_failure or 'IK/path validation failed'))
+        self.selected_above_object = above.copy()
+        self.saved_arm_plan = result[-1]
+        retreat_vector = above - reference_position - [0., 0., self.cfg.safe_transit_clearance]
+        print('[pregrasp confirmed] selected grasp IK -> object +/-X away from box; '
+              f'retreat_vector={np.array2string(retreat_vector, precision=4)}, '
+              f'extra_face_approach={np.array2string(self.grasp - reference_position, precision=4)}, '
+              f'above_object={np.array2string(above, precision=4)}', flush=True)
+
+    def _check_arm_path(self, qpos, targets, grasp_rotation, endpoints=None, *, final_endpoint=None, rotations=None):
         motion = self.motion
+        native = getattr(motion.ik, "native_constraints_only", False)
+        self.last_candidate_ik_failure = None
+        self.last_candidate_ik_converged = True
         qpos = qpos.copy()
         position_error = rotation_error = 0.0
         minimum_clearance = np.inf
         minimum_outward = np.inf
         arm_solutions = [qpos[motion.ik.qadr].copy()]
         for index, target in enumerate(targets):
+            rotation = grasp_rotation if rotations is None else rotations[index]
             try:
-                if endpoints is None:
-                    solution = motion.ik.solve(qpos, target, grasp_rotation, "grasp_site", True)
+                if final_endpoint is not None and index == len(targets) - 1:
+                    solution = np.asarray(final_endpoint).copy()
+                    motion.ik._validate_interpolation_path(qpos, solution)
+                elif endpoints is None:
+                    kwargs = {"tolerance_stage": "approach" if index == 0 else "grasp"} if native else {}
+                    solution = motion.ik.solve(qpos, target, rotation, "grasp_site", True, **kwargs)
+                    if native:
+                        self.last_candidate_ik_converged &= getattr(motion.ik, "last_solve_converged", True)
                 else:
                     solution = endpoints[index]
                     motion.ik._validate_interpolation_path(qpos, solution)
             except RuntimeError as error:
+                self.last_candidate_ik_failure = str(error)
+                self.last_candidate_ik_converged = False
+                if native:
+                    print(f"UpperBodyIK waypoint {index}: {error}", flush=True)
                 if self.config.controller.standing.enabled:
                     print(f"standing preflight waypoint {index}: {error}", flush=True)
                 return False, np.inf, np.inf, -np.inf, -np.inf, -np.inf, None
@@ -73,14 +157,20 @@ class GraspPlanningMixin:
             dp, dr = motion.ik._pose_error(
                 data,
                 target,
-                grasp_rotation,
+                rotation,
                 "grasp_site",
                 True,
             )
             position_error = max(position_error, float(np.linalg.norm(dp)))
             rotation_error = max(rotation_error, float(np.linalg.norm(dr)))
-            minimum_clearance = min(minimum_clearance, motion.ik.elbow_clearance(data))
-            minimum_outward = min(minimum_outward, motion.ik.elbow_outward_offset(data))
+            if not native:
+                minimum_clearance = min(minimum_clearance, motion.ik.elbow_clearance(data))
+                minimum_outward = min(minimum_outward, motion.ik.elbow_outward_offset(data))
+        if native:
+            # solve() enforces bounds and the active convergence policy. The
+            # simulator can explicitly allow final iterates that did not converge.
+            return (True, position_error, rotation_error, np.nan, np.inf, np.inf,
+                    (np.stack(arm_solutions[1:]), {}) if endpoints is None else None)
         reachable = (
             position_error <= self.cfg.pose_selection_ik_position_tolerance
             and rotation_error <= np.deg2rad(self.cfg.pose_selection_ik_orientation_tolerance_deg)
@@ -228,6 +318,8 @@ class GraspPlanningMixin:
 
     def _hand_approach_clearance(self, qpos, arm_solutions, grasp_position):
         """Minimum thumb and whole-hand distance before intended contact."""
+        if not getattr(self.cfg, 'geometry_checks_enabled', True):
+            return np.inf, np.inf, True
         motion = self.motion
         data = motion.ik.data
         samples = int(self.cfg.pose_selection_path_samples)

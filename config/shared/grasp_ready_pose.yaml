@@ -1,0 +1,12 @@
+# @package _global_
+# 仿真参考姿态；真机保存值和开关独立保存在 realworld/grasp/tuning.yaml。
+# Captured from real /lowstate; source: realworld/grasp/chest_ready_pose_real.json
+task:
+  vision_return_arm:
+    right_shoulder_pitch_joint: -1.2182111740112305
+    right_shoulder_roll_joint: -1.1885197162628174
+    right_shoulder_yaw_joint: 1.165980339050293
+    right_elbow_joint: 0.1139063835144043
+    right_wrist_roll_joint: 0.19540739059448242
+    right_wrist_pitch_joint: -0.1323564052581787
+    right_wrist_yaw_joint: 0.26546135544776917

@@ -15,9 +15,9 @@ WORKSPACE = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(WORKSPACE), str(WORKSPACE / "src")]
 
 from experiments import newton_grasp
-from h1_2_wbc.apps.workbench import run_experiment
+from h1_2_wbc.simulation.apps.workbench import run_experiment
 from h1_2_wbc.configuration import load_config
-from h1_2_wbc.tasks import motion
+from h1_2_wbc.planning import motion
 
 
 class RecordedPlacementGrasp(newton_grasp.GraspTask):
@@ -69,7 +69,13 @@ def main():
         parser.error(f"Episode {args.episode} is missing from {source}")
 
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    curobo = () if args.curobo_python is None else (
+    # Replay keeps its opt-in cuRobo CLI while using the unified configuration.
+    curobo = (
+        "task.curobo_elbow_path=false",
+        "task.curobo_return_seeds=1",
+        "task.curobo_python=null",
+        "task.curobo_preflight_fallback=false",
+    ) if args.curobo_python is None else (
         "task.curobo_elbow_path=true",
         f"task.curobo_return_seeds={args.curobo_solutions}",
         f"task.curobo_python={args.curobo_python}",
@@ -82,12 +88,19 @@ def main():
             "run.realtime=true",
             f"run.keep_window_open={str(not args.exit_on_result).lower()}",
             "run.show_contacts=true",
+            "run.checkpoint_each_episode=false",
             f"run.capture.stage_frames={str(not args.headless).lower()}",
             f"run.capture.final_frame={str(not args.headless).lower()}",
             f"run.output_dir=outputs/fixed_grasp_foundationpose_visual/episode_{args.episode:02d}_{timestamp}",
+            "task.outward_hand_yaw_deg=0.0",
+            "task.prefer_opposite_grasp_on_retry=false",
+            "task.execution_obstacle_clearance=null",
+            "task.curobo_descent_position_limit_m=null",
+            "task.curobo_descent_orientation_limit_deg=null",
+            "controller.ik.min_elbow_outward_offset=0.02",
             *curobo,
         ),
-        config_name="fixed_grasp_foundationpose_retry",
+        config_name="fixed_grasp_foundationpose",
     )
     print(f"Grasp code: {newton_grasp.__file__}", flush=True)
     print(f"Motion code: {motion.__file__}", flush=True)

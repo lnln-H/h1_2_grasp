@@ -4,6 +4,7 @@ defaults:
   - task: hand
   - _self_
 
+object_asset: grasp_block
 hand: right
 pose: null
 load: null

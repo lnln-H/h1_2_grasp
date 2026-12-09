@@ -37,7 +37,7 @@ def simulate(output, count, seed, square_size_m=0.015):
     import mujoco
 
     from h1_2_wbc.configuration import load_config
-    from h1_2_wbc.envs.build_scene import build_scene
+    from h1_2_wbc.model_builders.scene import build_scene
 
     config = load_config()
     scene, _ = build_scene(config, output / "scene")

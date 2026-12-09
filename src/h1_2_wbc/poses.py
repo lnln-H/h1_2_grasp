@@ -39,6 +39,18 @@ class SavedGraspPose:
     recommended_block_yaw_rad: float
     pregrasp_clearance_m: float
     editor_pose: bool = False
+    pregrasp_position_in_object: np.ndarray | None = None
+    pregrasp_quaternion_in_object: np.ndarray | None = None
+
+    def pregrasp_for(self, grasp_position, grasp_rotation):
+        """Carry both taught wrist frames with the same object transform."""
+        if self.pregrasp_position_in_object is None:
+            return None
+        from h1_2_wbc.transforms import quat_matrix
+        object_rotation = grasp_rotation @ quat_matrix(self.wrist_quaternion_in_object).T
+        return (grasp_position + object_rotation @ (
+                    self.pregrasp_position_in_object - self.wrist_position_in_object),
+                object_rotation @ quat_matrix(self.pregrasp_quaternion_in_object))
 
 
 def load_grasp_pose(path: str | Path) -> SavedGraspPose:
@@ -98,6 +110,10 @@ def _load_editor_pose(payload, path):
         recommended_block_yaw_rad=0.0,
         pregrasp_clearance_m=0.0,
         editor_pose=True,
+        pregrasp_position_in_object=(np.asarray(payload['pregrasp_in_object']['position_m'], dtype=float)
+                                    if 'pregrasp_in_object' in payload else None),
+        pregrasp_quaternion_in_object=(_normalized(payload['pregrasp_in_object']['quaternion_wxyz'])
+                                      if 'pregrasp_in_object' in payload else None),
     )
 
 
@@ -111,6 +127,15 @@ def _normalized(values) -> np.ndarray:
 
 def yaw_quaternion(yaw: float) -> np.ndarray:
     return np.array((np.cos(yaw * 0.5), 0.0, 0.0, np.sin(yaw * 0.5)))
+
+
+def cuboid_symmetries(z_angles=(0.0, 180.0), flip_axes=('x', 'y')):
+    """Shared object-local half-turns for vision and saved-grasp candidates."""
+    result = [('z', angle, yaw_quaternion(np.deg2rad(angle))) for angle in z_angles]
+    for axis, quaternion in (('x', [0., 1., 0., 0.]), ('y', [0., 0., 1., 0.])):
+        if axis in flip_axes:
+            result.append((axis, 180., np.asarray(quaternion)))
+    return result
 
 
 def quaternion_multiply(left: np.ndarray, right: np.ndarray) -> np.ndarray:

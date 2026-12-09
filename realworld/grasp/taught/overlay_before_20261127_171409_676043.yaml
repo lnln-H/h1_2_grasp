@@ -1,0 +1,32 @@
+capture_object_asset: silver_block
+task:
+  grasp_pose: /home/lnln/sim/newton_h1_2_scene/realworld/grasp/taught/pair_20261127_170426_942416.json
+  grasp_poses: []
+  grasp_object_x_retreat_m: 0.0
+  grasp_face_approach_m: 0.0
+  grasp_height_offset_m: 0.0
+  symmetry_candidates_deg:
+  - 0.0
+  - 180.0
+  symmetry_flip_axes:
+  - x
+  - y
+  outward_hand_yaw_deg: 0.0
+  grasp_hand_open_targets_rad:
+    right_little_1_joint: 0.0
+    right_ring_1_joint: 0.0
+    right_middle_1_joint: 0.0
+    right_index_1_joint: 0.0
+    right_thumb_2_joint: 0.0
+    right_thumb_1_joint: 1.1641
+  grasp_hand_closed_targets_rad:
+    right_thumb_1_joint: 1.1641
+    right_thumb_2_joint: 0.16
+    right_index_1_joint: 0.571238898038469
+    right_middle_1_joint: 0.600909508638178
+    right_ring_1_joint: 0.6131267934284301
+    right_little_1_joint: 0.6347295698582631
+  approach_thumb_yaw: 1.1641
+perception:
+  pose_tracker:
+    upright_symmetric_cuboid: false
