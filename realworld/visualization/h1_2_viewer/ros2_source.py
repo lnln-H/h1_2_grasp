@@ -49,9 +49,6 @@ class DashboardNode(Node):
             from sensor_msgs.msg import JointState
             body_type = JointState
         self.subscribe(source['state_topic'], body_type, 'body')
-        if source['lidar_topic']:
-            from sensor_msgs.msg import PointCloud2
-            self.subscribe(source['lidar_topic'], PointCloud2, 'lidar')
         if source['hand_topic']:
             try:
                 from unitree_go.msg import MotorStates
@@ -117,7 +114,8 @@ class DashboardNode(Node):
                     except (ValueError, TypeError, KeyError, OSError) as error:
                         self.dashboard.errors[side + '_depth_cloud'] = str(error)
                 elif stream == 'lidar':
-                    self.dashboard.cloud(cloud_xyz(msg), msg.header.frame_id)
+                    if self.dashboard.due('lidar_decode', self.profile.settings['runtime']['lidar_hz']):
+                        self.dashboard.cloud(cloud_xyz(msg), msg.header.frame_id)
                 elif stream.startswith('camera_'):
                     _, side, kind = stream.split('_')
                     from .head_camera_ros import decode_rgb, decode_depth
@@ -137,6 +135,16 @@ class DashboardNode(Node):
                         self.dashboard.sensors.latest.pop('head_depth', None)
                         self.dashboard.sensors.dirty.discard('head_depth')
                     rr.log('robot/sensors/head_depth', rr.Clear(recursive=True))
+                elif stream == 'gallery_lidar_closed':
+                    import rerun as rr
+                    self.dashboard.last.pop('lidar', None)
+                    self.dashboard.lidar_points = self.dashboard.lidar_display_points = 0
+                    self.dashboard.lidar_frame = None
+                    if self.dashboard.sensors is not None:
+                        self.dashboard.sensors.latest.pop('lidar', None)
+                        self.dashboard.sensors.dirty.discard('lidar')
+                    rr.log('robot/sensors/lidar', rr.Clear(recursive=True))
+                    rr.log('lidar_raw/points', rr.Clear(recursive=True))
                 else:
                     self.dashboard.hands([m.q for m in msg.states])
             except (ValueError, TypeError, BufferError) as exc:

@@ -1,0 +1,16 @@
+/pose_tracker/pose_tracker:
+  ros__parameters:
+    sync_slop_s: 0.01
+    publish_tf: false
+    tf_prefix: ""
+    register: thread
+    nominal_rate_hz: 30.0
+    objects: [block, silver_block]
+    block:
+      mesh_path: outputs/object_meshes/paperbox_0a9170cf08593e5a.obj
+      mesh_scale: 1.0
+      symmetry_json: ""
+    silver_block:
+      mesh_path: outputs/object_meshes/silver_block_55f686b66a0c6887.obj
+      mesh_scale: 1.0
+      symmetry_json: ""

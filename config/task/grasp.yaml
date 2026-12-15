@@ -1,4 +1,5 @@
 name: grasp
+grasp_selection_mode: ik_preflight  # rotation_only 跳过候选与预抓取端点 IK，仅按完整旋转角排序。
 # Same controller on both platforms. Physical adapters without contact sensors
 # may explicitly request attempt_only; that mode never reports grasp success.
 verification_mode: contact_and_lift
@@ -182,6 +183,7 @@ approach_offset: 0.008
 approach_seconds: 4.0
 close_delta: 0.0
 close_seconds: 3.0
+hand_interpolation_enabled: true  # 仿真默认插值；真机适配器发送阶段终点。
 min_close_fraction_before_lift: 0.90
 grip_preload_rad: 0.05
 max_grip_preload_rad: 0.10

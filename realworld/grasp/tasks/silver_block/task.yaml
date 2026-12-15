@@ -1,0 +1,41 @@
+grasp_program: paperbox_upper_body_foundationpose
+tuning_file: tuning.yaml
+policy: src/h1_2_wbc/assets/standing/policy_model_15919.onnx
+policy_config: src/h1_2_wbc/assets/standing/policy_model_15919.yaml
+bridge_params: ../../../../../sairol_ws/src/humanoid_bridge/robot_bridge/params/H1_2_config.yaml
+control_hz: 50
+task_hz: 50
+camera_stamp_offset_sec: 0.0
+pose_topic: /pose_tracker/object_poses
+object_id: silver_block
+object_asset: silver_block
+auto_prompt_image_topic: /camera/right/color/image_raw
+auto_prompt_depth_topic: /camera/right/aligned_depth_to_color/image_raw
+auto_prompt_info_topic: /camera/right/color/camera_info
+observation_camera_position_pelvis:
+- 0.173982251
+- -0.359295174
+- 0.309382113
+observation_camera_quaternion_wxyz:
+- -0.357921222
+- 0.780515139
+- -0.436546008
+- 0.268544409
+observation_look_at_pelvis:
+- 0.615
+- -0.29
+- -0.187
+hand_eye:
+  reference_body: right_base_link
+  camera_frame: right_color_optical_frame
+  translation:
+  - -0.06648635182082098
+  - 0.05415479946742142
+  - -0.019428904356160855
+  quaternion_wxyz:
+  - 0.720771444213905
+  - -0.11813794027350467
+  - 0.15494742900387665
+  - -0.6652242077065627
+task_type: grasp
+foundationpose_observe_mode: restart  # restart: 每次观察重初始化；continuous: SAM2重置首帧、位姿持续跟踪

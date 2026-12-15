@@ -108,6 +108,7 @@ class GraspTask(
     def reset(self, state):
         self.motion.update(state)
         motion = self.motion
+        self.observation_reference_rotation = None
         self.state = state
         # Persist the exact post-reset state so paired controller runs can prove
         # that they started from identical robot, hand, and object poses.
@@ -235,6 +236,8 @@ class GraspTask(
         self.stage, self.start = stage, self.state.time
         if stage == 'ABOVE_OBJECT':
             self.pregrasp_dwell_started = None
+        if stage == 'DESCEND':
+            self.grasp_dwell_started = None
         if stage == "VISION_OBSERVE":
             self._set_observation_hand_shape(0)
         self.events.append({"time": round(self.start, 3), "stage": stage})
@@ -285,9 +288,6 @@ class GraspTask(
                 return
             if self.stage == "VISION_OBSERVE":
                 self._tick_localizing(elapsed)
-                return
-            if self.stage == 'VISION_OPEN_THUMB':
-                self._tick_observation_thumb_open(elapsed)
                 return
             if self.stage == "VISION_READY":
                 self._tick_vision_ready(elapsed)

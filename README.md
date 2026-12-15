@@ -2,19 +2,9 @@
 
 Unitree H1-2＋Inspire FTP Hand 的抓取、仿真、手眼标定与只读可视化。真机和仿真通过各自适配器调用同一套抓取状态机、运动规划和 IK。
 
-## 当前真机部署：PC3 / PC5
+## 真机部署
 
-| 设备 | 地址 | 职责与入口 |
-| --- | --- | --- |
-| PC3 | `192.168.123.163` | 外部原 bridge、站立/遥控/抓取；`realworld/deployment/pc3.launch.py` |
-| PC5 | `192.168.123.165` | 右腕/头部/左腕相机、Inspire、Livox、FoundationPose/SAM2；`realworld/deployment/pc5.launch.py` |
-| 控制电脑 | 按现场网卡配置 | 对时、SSH 操作和只读查看器；`bash realworld/deployment/laptop.sh viewer` |
-
-日常操作统一按 **[PC3 / PC5 tmux 启停流程](realworld/deployment/DAILY_STARTUP_TMUX.md)** 执行：两机对时 → PC5 → PC3 → 查看器；结束时先停控并退出 PC3，再退出 PC5。真机统一 ROS domain 0 / CycloneDDS；仿真使用独立终端和 domain 25。
-
-PC3 总入口调用原真机入口 `realworld/grasp/run.sh`，默认 IK 为 `solve_then_interpolate`；当前真机调参允许腰 yaw 参与 IK。PC5 识别默认使用 `torch` 后端和 `POSE_TRACKER_SAM2_COMPILED=0`，复用已有环境、权重与驱动。
-
-以上是当前部署分工和入口，不代表两机实流与带电抓取已完成验收。已有安装结果与待验证项见[机载部署记录](realworld/deployment/ONBOARD_DEPLOYMENT.md)。旧控制电脑＋PC4 流程仅保留在[历史说明](realworld/deployment/history/LAPTOP_PC4_STARTUP_20261127.md)。
+PC3 负责外部 bridge、站立与任务控制，PC5 负责硬件和视觉识别，Laptop 负责框选与可视化。完整的三机分工、模式和操作步骤统一见 [系统架构](realworld/deployment/ARCHITECTURE.md) 与 [日常启停](realworld/deployment/DAILY_STARTUP_TMUX.md)。三机联调与真机抓取尚未验收。
 
 ## 按任务查阅
 
@@ -27,7 +17,7 @@ PC3 总入口调用原真机入口 `realworld/grasp/run.sh`，默认 IK 为 `sol
 | 相机采集与外参求解 | [手眼标定](docs/hand_eye.md) |
 | 只读显示机器人和传感器 | [查看器](realworld/visualization/README.md) |
 | 纸盒尺寸、位姿实验 | [纸盒](docs/paperbox_grasp.md) · [位姿对照](docs/pose_shape_experiment.md) |
-| 找代码、改参数 | [代码架构](docs/architecture.md) · [配置](config/README.md) · [真机抓取调参](docs/grasp_tuning.md) |
+| 找代码、改参数 | [代码架构](docs/architecture.md) · [配置](config/README.md) · [真机任务与调参](realworld/grasp/tasks/README.md) |
 
 ## 代码架构
 
@@ -64,7 +54,7 @@ PC3 总入口调用原真机入口 `realworld/grasp/run.sh`，默认 IK 为 `sol
 
 当前策略为 `assets/standing/policy_model_15919.onnx`（相对 `src/h1_2_wbc/`），输入 339 维、输出 12 腿关节、50 Hz；来源和绑定参数见[资产来源](src/h1_2_wbc/assets/ASSET_SOURCE.md)。外部 bridge 保持独立，已有现场参数差异不在本项目清理时回退。
 
-日常复用已有环境。PC3 使用 `h1_control`，PC5 驱动使用 `ros2_humble`、识别使用 `pose_tracker`；控制电脑复用现有 Pixi 环境。路径覆盖见[环境加载](realworld/env/README.md)。普通非 ROS 环境首次安装可用：
+日常复用已有环境。PC3 使用 `h1_control`，PC5 按现场配置加载驱动和 `pose_tracker` 识别环境；控制电脑复用现有 Pixi 环境。路径覆盖见[环境加载](realworld/env/README.md)。普通非 ROS 环境首次安装可用：
 
 ```bash
 uv sync --python 3.12 --extra newton --extra vision
@@ -75,8 +65,8 @@ uv sync --python 3.12 --extra newton --extra vision
 ## 配置与数据保留
 
 - 物体尺寸以 `assets/objects/` 为准；共同任务和仿真参数在 `config/`。
-- 真机硬件、话题与标定在 `realworld/grasp/config*.yaml`；真机微调在 `tuning*.yaml`，不由仿真加载。
-- 加载器会自动叠加同名 `*_taught.yaml`；这些覆盖及其引用的 `taught/pair_*.json` 是有效运行输入，需成套保留。
+- 真机硬件、话题、标定和调参位于所选 `realworld/grasp/tasks/<任务>/`，不由仿真加载。
+- 加载器会叠加任务内 `tuning_taught.yaml`；覆盖及其引用的 `taught/pair_*.json` 是有效运行输入，需成套保留。
 - `outputs/hand_eye_real/` 保存原始标定图像与结果；当前配置记录的来源为 `session_01/result.json`。不能将整个 `outputs/` 当作缓存清空。
 - `.pixi/`、`.venv/`、外部工作空间 `install/` 和查看器模型属于现有运行依赖，清理历史输出时保留。
 

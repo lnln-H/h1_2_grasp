@@ -89,7 +89,7 @@ class UpperBodyIK:
         self, seed_qpos, positions, quaternions_wxyz, *,
         position_tol_m=POSITION_TOL_M, orientation_tol_rad=np.deg2rad(ORIENTATION_TOL_DEG),
         orientation_scale_m=ORIENTATION_SCALE_M_PER_RAD, max_iterations=2500, posture_qpos=None,
-        target_frame="world",
+        target_frame="world", max_step_rad=MAX_STEP_RAD, max_gain=100.0,
     ):
         """Minimize weighted pose error, optionally biasing posture in its nullspace.
 
@@ -122,7 +122,7 @@ class UpperBodyIK:
         if np.any(norms < 1e-12):
             raise ValueError("Target quaternions must be nonzero")
         quaternions = quaternions / norms[:, None]
-        scales = [position_tol_m, orientation_tol_rad, orientation_scale_m]
+        scales = [position_tol_m, orientation_tol_rad, orientation_scale_m, max_step_rad, max_gain]
         if not np.isfinite(scales).all() or min(scales) <= 0 or max_iterations < 1:
             raise ValueError("Tolerances, orientation scale, and iteration budget must be positive")
 
@@ -177,7 +177,7 @@ class UpperBodyIK:
             largest_step = np.max(np.abs(direction))
             effect = weighted_jacobian @ direction
             # Minimize the linearized residual along J.T @ e before projection.
-            gain = min(100.0, MAX_STEP_RAD / max(largest_step, 1e-10),
+            gain = min(max_gain, max_step_rad / max(largest_step, 1e-10),
                        (direction @ direction) / max(effect @ effect, 1e-16))
             primary = gain * direction
             steps = [(primary, False)]
@@ -185,7 +185,7 @@ class UpperBodyIK:
                 secondary = self._nullspace_step(weighted_jacobian, q, reference)
                 if np.max(np.abs(secondary)) > 1e-10:
                     combined = primary + secondary
-                    combined *= min(1.0, MAX_STEP_RAD / max(np.max(np.abs(combined)), 1e-10))
+                    combined *= min(1.0, max_step_rad / max(np.max(np.abs(combined)), 1e-10))
                     steps.insert(0, (combined, True))
             cost = residual @ residual
             accepted = False

@@ -59,7 +59,8 @@ class UpperBodyArmIK(ArmIK):
                        self.solver.low, self.solver.high)
 
     def _solve(self, current_qpos, position, rotation, site_name, orientation_site,
-               posture_reference, max_iterations, require_convergence, tolerance_stage=None):
+               posture_reference, max_iterations, require_convergence, tolerance_stage=None,
+               accept_unconverged_override=None, max_step_rad=None, max_gain=None):
         if tolerance_stage not in (None, "approach", "grasp", "test_lift", "cartesian"):
             raise ValueError(f"Unknown UpperBodyIK tolerance stage: {tolerance_stage}")
         position_tolerance = float(self.settings.solve_endpoint_position_tolerance)
@@ -74,6 +75,8 @@ class UpperBodyArmIK(ArmIK):
             orientation_tolerance = float(self.settings.cartesian_orientation_tolerance)
         allow_unconverged = self.execute_unconverged and (
             tolerance_stage != "cartesian" or self.accept_unconverged_cartesian)
+        if accept_unconverged_override is not None:
+            allow_unconverged = bool(accept_unconverged_override)
         if not all(np.isfinite(v) and v > 0 for v in (position_tolerance, orientation_tolerance)):
             raise ValueError("UpperBodyIK endpoint tolerances must be finite and positive")
         self.data.qpos[:] = current_qpos
@@ -95,6 +98,9 @@ class UpperBodyArmIK(ArmIK):
         if posture_reference is not None:
             posture = np.asarray(current_qpos).copy()
             posture[self.qadr] = posture_reference
+        step_options = {} if max_step_rad is None else {"max_step_rad": float(max_step_rad)}
+        if max_gain is not None:
+            step_options["max_gain"] = float(max_gain)
         result = self.solver.solve(
             current_qpos, goal_position[None], quaternion[None],
             max_iterations=max_iterations,
@@ -103,6 +109,7 @@ class UpperBodyArmIK(ArmIK):
             orientation_scale_m=float(self.settings.solve_step_orientation_weight),
             posture_qpos=posture,
             target_frame="pelvis",
+            **step_options,
         )
         self.solve_calls += 1
         self.solve_history.append({
@@ -128,7 +135,7 @@ class UpperBodyArmIK(ArmIK):
                                f"rotation={np.degrees(result.orientation_error_rad[0]):.2f} deg")
         solution = result.qpos[self.qadr].copy()
         self._validate_interpolation_path(current_qpos, solution)
-        if require_convergence and not result.converged and allow_unconverged:
+        if require_convergence and not result.converged and allow_unconverged and accept_unconverged_override is None:
             print(f"[IK] Continuing with unconverged UpperBodyIK result: {result.status}, "
                   f"position={result.position_error_m[0]:.4f} m, "
                   f"rotation={np.degrees(result.orientation_error_rad[0]):.2f} deg", flush=True)
@@ -139,10 +146,10 @@ class UpperBodyArmIK(ArmIK):
         return self._solve(current_qpos, position, rotation, site_name, orientation_site,
                            posture_reference, int(self.settings.solve_max_iterations), True, tolerance_stage)
 
-    def solve_cartesian(self, current_qpos, position, rotation, site_name, orientation_site):
+    def solve_cartesian(self, current_qpos, position, rotation, site_name, orientation_site, *, posture_reference=None, max_iterations=None, accept_unconverged=None, max_step_rad=None, max_gain=None):
         """Waypoint solve; simulation remains strict, real opt-in accepts final iterates."""
         return self._solve(current_qpos, position, rotation, site_name, orientation_site,
-                           None, int(self.settings.solve_max_iterations), True, "cartesian")
+                           posture_reference, int(self.settings.solve_max_iterations if max_iterations is None else max_iterations), True, "cartesian", accept_unconverged, max_step_rad, max_gain)
 
     def step(self, current_qpos, position, rotation, site_name, orientation_site,
              orientation_weight=None, *, posture_reference=None, tolerance_stage=None):

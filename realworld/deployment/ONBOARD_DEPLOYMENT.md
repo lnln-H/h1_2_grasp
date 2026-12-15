@@ -1,5 +1,17 @@
 # PC3 运控 / PC5 传感器与识别迁移记录
 
+> 历史安装与验收记录，内容反映记录时点，旧 launch、设备分工和下一步不作为当前操作说明；请以[日常启停](DAILY_STARTUP_TMUX.md)和[系统架构](ARCHITECTURE.md)为准。
+
+## 最新状态：PC5 仅保留 pose_tracker（2026-12-09）
+
+按用户明确要求已删除 PC5 ros2_humble；Conda 当前只保留 base 和 pose_tracker。此前双环境及保留旧环境回退的说明均为历史。pc5_humble_py312 未创建。base 是 Conda 管理环境，不作为业务运行环境。
+
+在 pose_tracker 完成并通过：Python 3.12、Torch 2.5.1 / CUDA 12.2、torchvision 0.20.1、Warp 1.18、nvdiffrast 0.4、pose-tracker-core 安装；原 GPU 验收脚本的矩阵运算、cuDNN 卷积、Warp 显存回读、nvdiffrast 实际栅格化全部通过；FoundationPose 原 refiner/scorer 权重加载和合成输入推理、SAM2 原权重加载和合成图像编码通过。记录为 PC5 /home/unitree/h1_onboard_staging/single-env-model-tests.log。未据此宣称真实相机位姿效果已验收。
+
+驱动同版本重建在 /home/unitree/h1_onboard_staging/h1_pc5_rebuild_sensors_py312.sh，日志 sensors-py312-build.log；使用原 librealsense 2.58.3、realsense-ros 4.58.4、cv_bridge 3.2.1 及原 RoboStack OpenCV 5 补丁、现有 Livox/Unitree 消息源码。最后成功读到 SDK 约 156/358；此后 SSH 连续返回 Connection closed，构建结果未确认。项目已有 test_pose_network_gpu.py 已发起，结果尚未取回，不能记为通过。
+
+用户已批准 pc5.sh / start_three_realsense.sh 激活 pose_tracker 并加载 /home/unitree/sensor_py312_ws/install 的环境路径适配；本机文件已更新，尚未同步 PC5。当前 PC5 旧脚本仍可能引用已删除环境，暂不能运行总 launch。需 PC5 恢复连接后完成构建、同步两份入口，再验证单台已接入 D435i。最后检查仅枚举到一台相机、无手部串口，三相机及手部实流尚不能验收。未启动 PC3 运控、未发送手部动作。
+
 日常操作见 [PC3 / PC5 tmux 启停流程](DAILY_STARTUP_TMUX.md)。以下内容包含历史安装过程；用户最新反馈编译已完成，本次仅整理操作流程，未重新执行安装或实流验收。
 
 更新日期：2026-12-08。本文记录实际状态，不代表已完成两机运行验收。
@@ -89,7 +101,7 @@ PC5 总入口（GPU 构建及设备接线尚未验收，当前不可视为全部
 ```bash
 ssh unitree@192.168.123.165
 source /home/unitree/miniforge3/etc/profile.d/conda.sh
-conda activate ros2_humble
+conda activate pose_tracker
 ros2 launch /home/unitree/sim/newton_h1_2_scene/realworld/deployment/pc5.launch.py
 ```
 

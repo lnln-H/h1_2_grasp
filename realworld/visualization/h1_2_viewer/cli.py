@@ -87,7 +87,9 @@ def main(argv=None):
         if args.save and (args.serve or args.connect):
             raise ValueError('--save cannot be combined with --serve/--connect')
         if args.serve:
-            url = rr.serve_grpc(grpc_port=args.grpc_port, default_blueprint=layout, server_memory_limit=profile.settings['runtime']['server_memory_limit'], newest_first=not args.demo)
+            # Send the static model and coordinate frames before live telemetry.
+            # Newest-first can starve those initial messages for late viewers.
+            url = rr.serve_grpc(grpc_port=args.grpc_port, default_blueprint=layout, server_memory_limit=profile.settings['runtime']['server_memory_limit'], newest_first=False)
             rr.serve_web_viewer(web_port=args.web_port, open_browser=False, connect_to=url)
             from .web import viewer_url
             print(f'\n可视化地址：{viewer_url(args.web_port, args.grpc_port)}\n只读观察；按 Ctrl+C 停止可视化，不影响控制 Client。\n', flush=True)

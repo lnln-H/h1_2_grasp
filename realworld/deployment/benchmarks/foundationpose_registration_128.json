@@ -1,0 +1,58 @@
+{
+  "fixture": "synthetic 640x480 RGB-D box and mask; 252 rotation hypotheses",
+  "excludes": "SAM2, ROS, camera acquisition, online SliceGate and concurrent tracking",
+  "gpu": "Orin",
+  "memory_fraction": 0.5,
+  "granularity": {
+    "rows": 128,
+    "split": true,
+    "score_rows": 128
+  },
+  "register_iterations": 5,
+  "initialization_s": 2.40549574399995,
+  "runs": [
+    {
+      "total_s": 10.264883039999972,
+      "prepare_handle_s": 0.0052905279999322374,
+      "stage_s": {
+        "setup": 0.005764863999957015,
+        "render": 1.220257055999923,
+        "forward": 7.395675072000017,
+        "score_render": 0.34902396799998314,
+        "score": 1.2886276799999905
+      }
+    },
+    {
+      "total_s": 10.236072351999951,
+      "prepare_handle_s": 0.005723679999960041,
+      "stage_s": {
+        "setup": 0.006340959999988627,
+        "render": 1.1920905600002243,
+        "forward": 7.397163232000253,
+        "score_render": 0.3455675520000341,
+        "score": 1.2889523200000212
+      }
+    },
+    {
+      "total_s": 10.262978400000065,
+      "prepare_handle_s": 0.005555103999995481,
+      "stage_s": {
+        "setup": 0.006686431999924025,
+        "render": 1.2107648960001143,
+        "forward": 7.400228032000086,
+        "score_render": 0.3501119679999647,
+        "score": 1.2893750719999844
+      }
+    }
+  ],
+  "median_total_s": 10.262978400000065,
+  "median_stage_s": {
+    "forward": 7.397163232000253,
+    "render": 1.2107648960001143,
+    "score": 1.2889523200000212,
+    "score_render": 0.34902396799998314,
+    "setup": 0.006340959999988627
+  },
+  "peak_torch_allocated_bytes": 2477896704,
+  "peak_torch_reserved_bytes": 3982491648
+}

@@ -6,6 +6,7 @@ The caller adds the existing newton_h1_2_scene/src directory to sys.path.
 from __future__ import annotations
 
 import hashlib
+import os
 import re
 from pathlib import Path
 
@@ -44,9 +45,11 @@ def bridge_name(name):
     return 'WAIST_YAW' if name == 'torso_joint' else name.removesuffix('_joint').upper()
 
 
-def load_settings(path, sim_root):
+def load_settings(path, sim_root, policy_path=None):
     path, sim_root = Path(path).resolve(), Path(sim_root).resolve()
     cfg = yaml.safe_load(path.read_text())
+    if cfg.get('task_type', 'grasp') != 'grasp':
+        raise ValueError('This controller requires a grasp task')
     if not isinstance(cfg.get('grasp_program'), str) or not cfg['grasp_program']:
         raise ValueError('grasp_program must select the shared grasp profile')
     cfg['tuning_file'] = str((path.parent / cfg.get('tuning_file', 'tuning.yaml')).resolve())
@@ -56,6 +59,39 @@ def load_settings(path, sim_root):
         raise ValueError('Move duplicated tuning keys to realworld/grasp/tuning.yaml: '
                          + ', '.join(sorted(duplicates)))
     cfg.update(tuning)
+    cfg.setdefault('foundationpose_observe_mode', 'restart')
+    if cfg['foundationpose_observe_mode'] not in ('restart', 'continuous'):
+        raise ValueError('foundationpose_observe_mode must be restart or continuous')
+    camera = os.environ.get('H1_OBSERVATION_CAMERA', 'right')
+    if camera not in ('right', 'head'):
+        raise ValueError('H1_OBSERVATION_CAMERA must be right or head')
+    if camera == 'head':
+        calibration_file = os.environ.get('H1_HEAD_CAMERA_CALIBRATION')
+        if calibration_file:
+            eye = yaml.safe_load(Path(calibration_file).expanduser().read_text())
+        else:
+            # Model camera_link mount followed by the standard ROS optical axes.
+            # The color optical origin is nominally coincident with camera_link.
+            mount = Rotation.from_euler('y', 0.8859291283123216)
+            optical = Rotation.from_quat([-0.5, 0.5, -0.5, 0.5])
+            eye = {'reference_body': 'torso_link', 'camera_frame': 'head_color_optical_frame',
+                   'translation': [0.11109, 0.01750, 0.68789],
+                   'quaternion_wxyz': (mount * optical).as_quat()[[3, 0, 1, 2]].tolist()}
+        if (not isinstance(eye, dict) or eye.get('reference_body') != 'torso_link'
+                or eye.get('camera_frame') != 'head_color_optical_frame'
+                or eye.get('translation') is None or eye.get('quaternion_wxyz') is None):
+            raise ValueError('Head calibration must specify torso_link and head_color_optical_frame')
+        cfg['hand_eye'] = eye
+        calibration(cfg)
+        cfg['auto_prompt_image_topic'] = '/camera/head/color/image_raw'
+        cfg['auto_prompt_depth_topic'] = '/camera/head/aligned_depth_to_color/image_raw'
+        cfg['auto_prompt_info_topic'] = '/camera/head/color/camera_info'
+    cfg['observation_camera'] = camera
+    prompt_mode = os.environ.get('H1_PROMPT_MODE', 'config')
+    if prompt_mode not in ('config', 'auto', 'manual'):
+        raise ValueError('H1_PROMPT_MODE must be config, auto, or manual')
+    if prompt_mode != 'config':
+        cfg['auto_prompt_enabled'] = prompt_mode == 'auto'
     if cfg.get('grasp_verification') not in ('attempt_only', 'contact_and_lift'):
         raise ValueError('grasp_verification must be attempt_only or contact_and_lift')
     obj = load_object(cfg['object_asset'])
@@ -65,6 +101,19 @@ def load_settings(path, sim_root):
         raise ValueError('auto_prompt_mesh must be derived from object_asset')
     cfg['object_size_m'] = list(obj.size_m)
     cfg['auto_prompt_mesh'] = str(obj.mesh_path)
+    tracker_mesh_dir = os.environ.get('H1_TRACKER_MESH_DIR')
+    if tracker_mesh_dir:
+        cfg['tracker_mesh_path'] = str(Path(tracker_mesh_dir).expanduser() / obj.mesh_path.name)
+    else:
+        # The tracker resolves this path against its own scene root, which may
+        # be on a different computer from the controller.
+        cfg['tracker_mesh_path'] = obj.mesh_path.relative_to(sim_root).as_posix()
+    if policy_path:
+        if str(policy_path).isdigit():
+            policy_path = sim_root.parent / f'h1_2_policy_{policy_path}_nominal' / f'policy_model_{policy_path}.onnx'
+        policy_path = Path(policy_path).expanduser()
+        cfg['policy'] = str(policy_path)
+        cfg['policy_config'] = str(policy_path.with_suffix('.yaml'))
     for key in ('policy', 'policy_config'):
         cfg[key] = str((sim_root / cfg[key]).resolve())
     if cfg.get('auto_prompt_enabled', False):
@@ -72,7 +121,11 @@ def load_settings(path, sim_root):
         if not mesh.is_file():
             raise ValueError(f'Auto-prompt object mesh does not exist: {mesh}')
         cfg['auto_prompt_mesh'] = str(mesh)
-    cfg['bridge_params'] = str((path.parent / cfg['bridge_params']).resolve())
+    bridge_workspace = os.environ.get('H1_BRIDGE_WORKSPACE')
+    bridge_params = os.environ.get('H1_BRIDGE_PARAMS')
+    cfg['bridge_params'] = str(Path(bridge_params).expanduser().resolve() if bridge_params else
+                               (Path(bridge_workspace) / 'src/humanoid_bridge/robot_bridge/params/H1_2_config.yaml').resolve()
+                               if bridge_workspace else (path.parent / cfg['bridge_params']).resolve())
     params = yaml.safe_load(Path(cfg['bridge_params']).read_text())['robot_bridge']['ros__parameters']
     if params['num_joint'] != 27 or params['joint_names'] != [bridge_name(n) for n in JOINT_NAMES]:
         raise ValueError('Bridge joint order differs from the policy 27-joint order')
@@ -81,6 +134,18 @@ def load_settings(path, sim_root):
     cfg['bridge_duration'] = float(params['duration'])
     cfg['lower'] = np.array([params[n]['q_min'] for n in params['joint_names']])
     cfg['upper'] = np.array([params[n]['q_max'] for n in params['joint_names']])
+    cfg['motor_torque_limits'] = vector([params[n]['tau_limit'] for n in params['joint_names']], 27, 'motor torque limits')
+    if np.any(cfg['motor_torque_limits'] <= 0):
+        raise ValueError('Motor torque limits must be positive')
+    compensation = cfg.get('cartesian_compensation', {'enabled': False})
+    if not isinstance(compensation, dict) or not isinstance(compensation.get('enabled', False), bool):
+        raise ValueError('cartesian_compensation.enabled must be boolean')
+    if compensation.get('enabled', False):
+        for key in ('linear_stiffness', 'angular_stiffness', 'linear_damping', 'angular_damping',
+                    'max_joint_torque', 'max_sample_age_sec'):
+            value = float(compensation[key])
+            if not np.isfinite(value) or value < 0 or (key.startswith('max_') and value == 0):
+                raise ValueError(f'Invalid Cartesian compensation {key}')
     if float(cfg['control_hz']) != 50:
         raise ValueError('The existing standing policy requires exactly 50 Hz')
     for name in ('task_hz', 'startup_timeout',
@@ -157,6 +222,14 @@ def calibration(cfg):
 
 def bounded_step(previous, goal, speed, dt):
     return previous + np.clip(np.asarray(goal) - previous, -speed * dt, speed * dt)
+
+
+def check_hand_target(value, size):
+    """Validate outgoing normalized Inspire targets without changing feedback."""
+    target = vector(value, size, 'hand target')
+    if np.any((target < 0.0) | (target > 1.0)):
+        raise ValueError('Hand target is outside [0,1]')
+    return target
 
 
 def check_body_target(cfg, q):

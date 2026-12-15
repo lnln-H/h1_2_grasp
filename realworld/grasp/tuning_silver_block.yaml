@@ -120,13 +120,13 @@ real_grasp_tuning:
   execute_unconverged_ik: ${task.execute_unconverged_ik}
   hand_feedback_checks_enabled: ${task.hand_feedback_checks_enabled}
   motion_feedback_checks_enabled: ${task.motion_feedback_checks_enabled}
-  interface_checks_enabled: false
+  interface_checks_enabled: true
   runtime_error_policy: hold_last
   geometry_checks_enabled: ${task.geometry_checks_enabled}
   execution_obstacle_clearance: ${task.execution_obstacle_clearance}
   execution_object_clearance: ${task.execution_object_clearance}
   object_replanning_enabled: ${task.object_replanning.enabled}
-  auto_prompt_enabled: false
+  auto_prompt_enabled: true
   auto_prompt_initial_wait_sec: 30.0
   auto_prompt_retry_wait_sec: 60.0
   sync_tolerance: 0.05

@@ -12,6 +12,8 @@ dependencies:
   - pillow=12.3.0
   - libopencv=5.0.0
   - libboost-python
+  - libboost-devel
+  - libboost-python-devel
   - eigen
   - libusb
   - pcl
@@ -54,6 +56,8 @@ dependencies:
   - ros-humble-ament-cmake
   - ros-humble-ament-cmake-python
   - ros-humble-ament-cmake-auto
+  - ros-humble-ament-cmake-ros
+  - ros-humble-python-cmake-module
   - ros-humble-ament-index-python
   - ros-humble-rosidl-default-generators
   - ros-humble-rosidl-default-runtime

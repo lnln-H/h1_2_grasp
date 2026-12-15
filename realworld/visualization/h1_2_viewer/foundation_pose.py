@@ -11,7 +11,7 @@ from h1_2_wbc.objects import load_object
 from h1_2_wbc.configuration import load_real_grasp_tuning
 
 from .attitude import matrix_quaternion
-from .spatial_data import Pose
+from .spatial_data import Pose, identifier
 
 
 class FoundationPoseView:
@@ -19,8 +19,10 @@ class FoundationPoseView:
         self.dashboard, self.profile = dashboard, profile
         self.history = deque(maxlen=1000)
         self.last_valid = None
-        self.visible = False
+        self.visible = set()
         self.status = None
+        from .object_meshes import ObjectMeshes
+        self.meshes = ObjectMeshes(Path(__file__).resolve().parents[3])
         path = Path(__file__).resolve().parents[2] / 'grasp/config.yaml'
         cfg = yaml.safe_load(path.read_text())
         eye = cfg['hand_eye']
@@ -68,17 +70,21 @@ class FoundationPoseView:
             self.status = message
 
     def clear(self, reason):
-        if self.visible and self.dashboard.spatial is not None:
-            self.dashboard.spatial.clear_object('foundation_' + self.object_id)
-        self.visible = False
+        if self.dashboard.spatial is not None:
+            for object_id in self.visible:
+                self.dashboard.spatial.clear_object('foundation_' + object_id)
+        self.visible.clear()
         self.show_status('# FoundationPose\n\n' + reason)
 
     def receive(self, msg, history=None):
-        matches = [obj for obj in msg.objects if obj.id == self.object_id]
-        if len(matches) != 1 or matches[0].state != 'tracking' or matches[0].trust != matches[0].TRUST_OK or matches[0].held_frames:
+        ids = [obj.id for obj in msg.objects]
+        matches = [obj for obj in msg.objects if ids.count(obj.id) == 1 and obj.state == 'tracking'
+                   and obj.trust == obj.TRUST_OK and not obj.held_frames]
+        if not matches:
             self.clear('等待可信的目标跟踪结果。')
             return
-        if msg.header.frame_id != self.camera_frame:
+        camera_frame = msg.header.frame_id
+        if camera_frame not in (self.camera_frame, 'head_color_optical_frame'):
             self.clear(f'相机坐标系不匹配：{msg.header.frame_id}')
             return
         stamp = msg.header.stamp.sec + msg.header.stamp.nanosec * 1e-9 + self.stamp_offset
@@ -93,24 +99,53 @@ class FoundationPoseView:
         if self.dashboard.spatial is None:
             self.clear('三维机器人模型不可用。')
             return
-        p = matches[0].pose.pose
-        camera_object = Pose(self.camera_frame, [p.position.x, p.position.y, p.position.z],
-                             [p.orientation.x, p.orientation.y, p.orientation.z, p.orientation.w]).matrix()
         kin = self.dashboard.spatial.kinematics
         values = dict(zip((j.name for j in self.profile.joints), q))
-        root_wrist = kin.tip_matrix(values, 'right_wrist_yaw_link', require_complete=True)
         root_foot = kin.tip_matrix(values, 'right_ankle_roll_link', require_complete=True)
-        root_object = root_wrist @ self.wrist_camera @ camera_object
-        foot_object = np.linalg.inv(root_foot) @ root_object
-        pose = Pose(self.dashboard.spatial.robot_frame, root_object[:3, 3],
-                    matrix_quaternion(root_object[:3, :3]))
-        self.dashboard.spatial.object_pose('foundation_' + self.object_id, pose, size=self.object_size)
-        self.visible = True
+        if camera_frame == 'head_color_optical_frame':
+            root_camera = kin.tip_matrix(values, 'camera_link', require_complete=True)
+            camera_optical = Pose('camera_link', [0., 0., 0.], [-.5, .5, -.5, .5]).matrix()
+            root_camera = root_camera @ camera_optical
+        else:
+            root_wrist = kin.tip_matrix(values, 'right_wrist_yaw_link', require_complete=True)
+            root_camera = root_wrist @ self.wrist_camera
+        current, lines, mesh_warnings = set(), [], []
+        for obj in matches:
+            try:
+                object_id = identifier(obj.id)
+                p = obj.pose.pose
+                camera_object = Pose(camera_frame, [p.position.x, p.position.y, p.position.z],
+                                     [p.orientation.x, p.orientation.y, p.orientation.z, p.orientation.w]).matrix()
+                root_object = root_camera @ camera_object
+                foot_object = np.linalg.inv(root_foot) @ root_object
+                pose = Pose(self.dashboard.spatial.robot_frame, root_object[:3, 3],
+                            matrix_quaternion(root_object[:3, :3]))
+                self.dashboard.spatial.object_pose('foundation_' + object_id, pose)
+                try:
+                    vertices, faces = self.meshes.get(object_id)
+                    if self.dashboard.due('foundation_mesh_' + object_id, 5.0):
+                        xyz = vertices @ root_object[:3, :3].T + root_object[:3, 3]
+                        self.dashboard.spatial.log('robot/spatial/objects/foundation_' + object_id + '/mesh',
+                            self.dashboard.spatial.robot_frame,
+                            rr.Mesh3D(vertex_positions=xyz, triangle_indices=faces, albedo_factor=[0.95, 0.55, 0.15, 0.75]))
+                except (ValueError, OSError, ImportError, KeyError) as error:
+                    mesh_warnings.append(f'{object_id} 模型不可用: {error}')
+                current.add(object_id)
+                foot_q = matrix_quaternion(foot_object[:3, :3])
+                lines.append(f'目标：`{object_id}` · tracking · TRUST_OK\n\n'
+                             f'右脚系位置 (m): `{np.array2string(foot_object[:3, 3], precision=4)}`\n\n'
+                             f'右脚系四元数 (xyzw): `{np.array2string(np.asarray(foot_q), precision=5)}`')
+            except (ValueError, TypeError):
+                continue
+        for object_id in self.visible - current:
+            self.dashboard.spatial.clear_object('foundation_' + object_id)
+        self.visible = current
+        if not current:
+            self.show_status('# FoundationPose\n\n没有有效的可信目标位姿。')
+            return
         self.last_valid = time.monotonic()
-        foot_q = matrix_quaternion(foot_object[:3, :3])
-        self.show_status(f'# FoundationPose\n\n目标：`{self.object_id}` · tracking · TRUST_OK\n\n'
-                         f'右脚系位置 (m): `{np.array2string(foot_object[:3, 3], precision=4)}`\n\n'
-                         f'右脚系四元数 (xyzw): `{np.array2string(np.asarray(foot_q), precision=5)}`\n\n'
+        self.show_status(f'# FoundationPose\n\n' + '\n\n'.join(lines + mesh_warnings) + '\n\n' +
+                         f'相机坐标系：`{camera_frame}`\n\n'
                          f'图像与关节匹配误差: `{(body_stamp - stamp)*1000:.1f} ms`')
 
     def expire(self):

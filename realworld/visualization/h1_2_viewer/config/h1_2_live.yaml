@@ -2,6 +2,8 @@
 # Fetch from the visualization directory: h1-2-models fetch --dest models/upstream
 # Resolve the complete model relative to this profile, independent of the user cache.
 schema_version: 1
+source:
+  hand_topic: null
 model:
   urdf: ../../models/upstream/h1_2_description/h1_2_with_FTP_hand.urdf
 layout:

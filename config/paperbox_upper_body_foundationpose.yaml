@@ -25,8 +25,9 @@ controller:
     backend: upper_body
     allow_waist: true
     method: solve_then_interpolate
+    cartesian_linear_speed: 0.05
     solve_max_iterations: 2500
-    solve_step_orientation_weight: 0.08
+    solve_step_orientation_weight: 0.32
     solve_endpoint_position_tolerance: 0.02
     solve_endpoint_orientation_tolerance: 0.2617993877991494
     solve_approach_position_tolerance: 0.03

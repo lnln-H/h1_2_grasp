@@ -17,6 +17,7 @@ from zoneinfo import ZoneInfo
 import numpy as np
 import yaml
 from scipy.spatial.transform import Rotation
+from h1_2_wbc.joints import JOINT_NAMES, RIGHT_ARM_JOINT_NAMES
 
 import real_grasp as deploy
 
@@ -65,11 +66,14 @@ class PoseDebugDeployment(deploy.Deployment):
         self.hand_received = -float('inf')
         self.debug_hand_target = np.ones(12)
         self.debug_hand_target[[5, 11]] = 0.0  # thumb rotation upper limit; all flexion lower limits
+        self.observe_hand_target = self.debug_hand_target.copy()
+        self.observe_hand_target[5] = 1.0  # right thumb rotation lower limit (0 rad)
+        self.observe_hand_target[4] = 0.0  # right thumb flexion upper limit (0.5864 rad)
         self.debug_hold_arms = None
         self.save_services = [self.node.create_service(
             Trigger, SERVICE_ROOT + '/save_' + kind,
             lambda request, response, kind=kind: self.save_service(kind, response))
-            for kind in ('pregrasp', 'grasp')]
+            for kind in ('object', 'observation', 'pregrasp', 'grasp')]
 
     def print_summary(self):
         self.log(f'真机抓姿调试；遥控话题={self.cfg["remote_topic"]}；命令所有权检查已开启。'
@@ -77,9 +81,9 @@ class PoseDebugDeployment(deploy.Deployment):
                  'X=重新观察，B=保持，L2+Y=双臂示教；行走和 Y 单键标定关闭。'
                  'L1+Up+A 或 L2+Up+Left 停止身体控制。')
         self.log('POSE DEBUG: observation and teaching only; X=reobserve, B=hold, walking disabled. '
-                 'After policy enable, moves to saved observation arm and records FoundationPose. '
+                 'After policy enable, moves to saved observation arm; call save_object to record FoundationPose. '
                  'Hold L2+Y for 0.5s: BOTH ARMS Kp=0 with damping/gravity; legs stay on standing policy. '
-                 'Hands stay fully open with thumb rotation toward palm at maximum, including while teaching. '
+                 'During observation the right thumb rotation is at 0 rad and flexion at 0.5864 rad; during teaching hands use the saved open pose. '
                  'Inspire remains in position control; normal grasp keeps its existing closed-finger targets.')
 
     def on_hand(self, msg):
@@ -157,8 +161,8 @@ class PoseDebugDeployment(deploy.Deployment):
             self.hand_command = self.hand[0].copy()
         if self.node.count_publishers('/inspire/cmd') != 1:
             raise RuntimeError('Another hand command publisher appeared')
-        self.hand_command = deploy.bounded_step(self.hand_command, self.debug_hand_target,
-                                                self.cfg['max_hand_speed'], min(max(dt, 0.), .02))
+        hand_target = self.observe_hand_target if self.debug_observing else self.debug_hand_target
+        self.hand_command = deploy.check_hand_target(hand_target, 12)
         if now - self.last_hand_publish >= .05:
             self.controller.send_hand_cmd(right=self.hand_command[:6].tolist(), left=self.hand_command[6:].tolist())
             self.last_hand_publish = now
@@ -171,7 +175,7 @@ class PoseDebugDeployment(deploy.Deployment):
         if self.debug_observing:
             if self.state is None or now - self.state['received'] > .25:
                 raise ValueError('Cannot observe with stale body feedback')
-            indices = [deploy.JOINT_NAMES.index(name) for name in self.observation_arm]
+            indices = [JOINT_NAMES.index(name) for name in self.observation_arm]
             goal = np.array(list(self.observation_arm.values()), dtype=float)
             self.q_command[indices] = deploy.bounded_step(
                 self.q_command[indices], goal, self.cfg['max_arm_speed'], min(max(dt, 0.), .02))
@@ -198,22 +202,44 @@ class PoseDebugDeployment(deploy.Deployment):
                 self.auto_prompt.tick(camera[:3, :3].T @ self.state['up'], self.auto_prompt_target_present)
             if now - getattr(self, 'debug_wait_log', -float('inf')) > 3.:
                 self.debug_wait_log = now
-                self.log('Waiting for FoundationPose: ' + str(self.vision_fault))
+                self.log('FoundationPose candidate: ' + (str(self.vision_fault) if self.vision_fault else
+                         'valid; inspect visually and call --save-object to record'))
 
     def on_pose(self, msg):
         if not self.debug_observing or not self.vision_request_active or self.operator.teach_held:
             return
         super().on_pose(msg)
-        if self.vision is None:
-            return
-        try:
-            self.fresh_measurements(time.monotonic())
-        except ValueError as error:
-            self.vision_fault = str(error)
-            return
+
+    def save_object(self):
+        now = time.monotonic()
+        if (self.operator.phase != 'POLICY' or self.operator.stop_pending or self.exit_requested
+                or self.stage != 'STAND' or not self.debug_observing
+                or not self.vision_request_active or self.teach_active or self.operator.teach_held):
+            raise ValueError('Object capture requires active observation, standing policy and released L2+Y')
+        if now - self.operator.received >= .5:
+            raise ValueError('Remote feedback is stale')
+        self.lowcmd_ownership()
+        self.fresh_measurements(now)
+        if self.vision is None or self.vision_object is None:
+            raise ValueError('No valid current FoundationPose candidate: ' + str(self.vision_fault))
+        foot_object, stamp = self.vision
+        age = self.node.get_clock().now().nanoseconds * 1e-9 - stamp
+        if age < -0.1 or age > float(self.cfg['vision_max_age_sec']):
+            raise ValueError(f'FoundationPose candidate is stale or in the future: age={age:.3f}s')
+        delta = min((abs(item[0] - stamp) for item in self.history), default=float('inf'))
+        if delta > float(self.cfg['sync_tolerance']):
+            raise ValueError(f'FoundationPose/joint time mismatch: {delta:.3f}s')
+        if not (np.isfinite(foot_object).all() and np.isfinite(self.vision_object).all()
+                and np.isfinite(self.vision_image_joints).all()):
+            raise ValueError('FoundationPose candidate or image-time joints contain non-finite values')
         # Store in a planted-right-foot frame, so lowering/moving the camera
         # after observation cannot drag the frozen object along with the hand.
-        foot_object, stamp = self.vision
+        payload = dict(object_asset=self.cfg['object_asset'], image_stamp=stamp,
+                       frame='pelvis_at_image', pose=matrix_pose(self.vision_object),
+                       right_foot_object=foot_object.tolist(),
+                       image_joint_positions_rad=self.vision_image_joints.tolist())
+        path = Path(self.cfg['tuning_file']).parent / 'taught/observed_object.json'
+        atomic_text(path, json.dumps(payload, indent=2, allow_nan=False) + '\n')
         self.taught_pair.clear()
         self.recorded_object = dict(foot_object=foot_object.copy(), image_stamp=stamp,
                                     image_q=self.vision_image_joints.copy(),
@@ -223,25 +249,48 @@ class PoseDebugDeployment(deploy.Deployment):
         self.debug_hold_arms = self.q_command[13:27].copy()
         if self.auto_prompt is not None:
             self.auto_prompt.cancel()
-        payload = dict(object_asset=self.cfg['object_asset'], image_stamp=stamp,
-                       frame='pelvis_at_image', pose=matrix_pose(self.vision_object),
-                       right_foot_object=foot_object.tolist(),
-                       image_joint_positions_rad=self.vision_image_joints.tolist())
-        path = Path(self.cfg['tuning_file']).parent / 'taught/observed_object.json'
-        atomic_text(path, json.dumps(payload, indent=2, allow_nan=False) + '\n')
-        self.log(f'物体位置已记录：pelvis XYZ={self.vision_object[:3, 3].round(5).tolist()} m；'
+        self.log(f'物体位置已记录：pelvis XYZ={self.recorded_object["pelvis_object"][:3, 3].round(5).tolist()} m；'
                  f'{path}。保持观察姿态，不执行抓取。物块和支撑右脚须保持不动；'
                  '可按住 L2+Y 调整双臂，松键后保存；X 重新观察。')
+        return str(path)
 
     def save_service(self, kind, response):
         try:
-            response.message = str(self.save_pose(kind))
+            response.message = str(self.save_object() if kind == 'object' else
+                                   self.save_observation() if kind == 'observation' else self.save_pose(kind))
             response.success = True
             self.log('Saved ' + kind + ': ' + response.message)
         except (ValueError, RuntimeError, OSError) as error:
             response.success, response.message = False, str(error)
             self.log('Save rejected: ' + str(error), 'warn')
         return response
+
+    def save_observation(self):
+        now = time.monotonic()
+        if (self.operator.phase != 'POLICY' or self.operator.stop_pending or self.exit_requested
+                or self.stage != 'STAND' or self.teach_active or self.operator.teach_held
+                or self.debug_observing):
+            raise ValueError('Hold a manually adjusted pose and release L2+Y before saving observation')
+        if now - self.operator.received >= .5:
+            raise ValueError('Remote feedback is stale')
+        self.lowcmd_ownership()
+        q, _ = self.fresh_measurements(now)
+        pose = {}
+        for name in RIGHT_ARM_JOINT_NAMES:
+            value = float(q[JOINT_NAMES.index(name)])
+            low, high = self.kin.model.joint(name).range
+            if not np.isfinite(value) or not low <= value <= high:
+                raise ValueError('Invalid observation joint target: ' + name)
+            pose[name] = value
+        path = Path(self.cfg['tuning_file']).with_name(Path(self.cfg['tuning_file']).stem + '_taught.yaml')
+        overlay = (yaml.safe_load(path.read_text()) or {}) if path.exists() else {}
+        if overlay.get('capture_object_asset', self.cfg['object_asset']) != self.cfg['object_asset']:
+            raise ValueError('Existing taught overlay belongs to another object')
+        overlay['capture_object_asset'] = self.cfg['object_asset']
+        overlay.setdefault('task', {})['vision_observation_arm'] = pose
+        atomic_text(path, yaml.safe_dump(overlay, allow_unicode=True, sort_keys=False))
+        self.observation_arm = pose
+        return f'{path}; observation saved; X reobserves using this pose'
 
     def save_pose(self, kind):
         now = time.monotonic()
@@ -269,7 +318,7 @@ class PoseDebugDeployment(deploy.Deployment):
                        hand_positions_normalized=hands.tolist(), finger_positions_rad=fingers)
         path = directory / 'taught' / (kind + '_' + stamp + '.json')
         if self.recorded_object is None:
-            raise ValueError('No recorded FoundationPose object; press X and wait for position recorded')
+            raise ValueError('No recorded FoundationPose object; observe and call --save-object')
         self.kin.update(q, hands)
         wrist = self.kin.measured_wrist()
         base = self.kin.data.body('right_base_link')
@@ -376,13 +425,16 @@ def request_save(kind):
 def main():
     parser = deploy.argument_parser()
     saves = parser.add_mutually_exclusive_group()
+    saves.add_argument('--save-object', action='store_true', help='Record the current FoundationPose candidate')
+    saves.add_argument('--save-observation', action='store_true', help='Save measured right-arm observation joints')
     saves.add_argument('--save-pregrasp', action='store_true', help='Save the object-relative pregrasp wrist pose')
     saves.add_argument('--save-grasp', action='store_true', help='Save and activate object-relative measured grasp pose')
     args = parser.parse_args()
-    if args.save_pregrasp or args.save_grasp:
+    if args.save_object or args.save_observation or args.save_pregrasp or args.save_grasp:
         if args.execute or args.preflight or args.check:
             parser.error('Save commands cannot be combined with --execute/--preflight/--check')
-        request_save('pregrasp' if args.save_pregrasp else 'grasp')
+        request_save('object' if args.save_object else 'observation' if args.save_observation else
+                     'pregrasp' if args.save_pregrasp else 'grasp')
     else:
         deploy.main(args, PoseDebugDeployment)
 

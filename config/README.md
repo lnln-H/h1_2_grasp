@@ -1,6 +1,6 @@
 # 配置说明
 
-真机微调入口是 [realworld/grasp/tuning.yaml](../realworld/grasp/tuning.yaml)，单位、坐标系和作用写在注释中，使用方式见[真机抓取调参](../docs/grasp_tuning.md)。仿真使用原有 profile 和 Hydra `key=value`，不加载真机微调文件。`realworld/grasp/config.yaml` 保留硬件、标定、话题和微调文件路径。
+真机微调入口是所选 [任务目录](../realworld/grasp/tasks/README.md) 中的 `task.yaml`、`tuning.yaml` 和示教覆盖。仿真使用原有 profile 和 Hydra `key=value`，不加载真机覆盖。
 完整启动命令见[仿真](../docs/simulation.md)与[真机](../realworld/README.md)，本页只解释参数。
 
 ## 文件位置

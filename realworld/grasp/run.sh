@@ -3,7 +3,7 @@ set -e
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$script_dir/../env/activate_ros2.sh"
 # Reuse only the built interfaces, without activating the tracker's Python env.
-tracker_workspace="${H1_POSE_TRACKER_WORKSPACE:-/home/lnln/pose_tracker_ros2}"
+tracker_workspace="${H1_POSE_TRACKER_WORKSPACE:-$HOME/pose_tracker_ros2}"
 if [[ -f "$tracker_workspace/install/local_setup.bash" ]]; then
     source "$tracker_workspace/install/local_setup.bash"
 fi

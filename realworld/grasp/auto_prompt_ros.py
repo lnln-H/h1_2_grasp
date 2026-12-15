@@ -4,6 +4,7 @@ The candidate box is derived from aligned depth and gravity. The class never
 publishes robot commands; the caller invokes tick only at an observation pose.
 """
 from concurrent.futures import ThreadPoolExecutor
+import os
 from pathlib import Path
 import time
 import re
@@ -204,7 +205,9 @@ class AutomaticPrompt:
             if now-self.latest_attempt < 2.0 or not self.add.service_is_ready(): return
             request = AddObject.Request()
             request.id = self.cfg['object_id']
-            request.mesh_path = str(Path(self.cfg['auto_prompt_mesh']).resolve())
+            local_ids = {value.strip() for value in os.environ.get('H1_TRACKER_CONFIGURED_OBJECTS', '').split(',')}
+            request.mesh_path = ('' if request.id in local_ids else
+                                 self.cfg.get('tracker_mesh_path', self.cfg['auto_prompt_mesh']))
             request.mesh_scale = 1.0
             request.symmetry_json = ''
             self.add_future = self.add.call_async(request)

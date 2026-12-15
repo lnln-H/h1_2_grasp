@@ -1,0 +1,265 @@
+{
+  "note": "Synthetic 640x480 box; refiner rendering and inference only; excludes scorer and live tracker contention.",
+  "torch_cuda_memory_fraction": 0.5,
+  "tested_batches": [
+    16,
+    21,
+    32,
+    42,
+    64,
+    84,
+    96,
+    112,
+    128,
+    144,
+    160,
+    168,
+    176,
+    192,
+    256
+  ],
+  "results": [
+    {
+      "batch": 16,
+      "candidates": 256,
+      "iterations": 5,
+      "seconds": [
+        8.928440383999714,
+        8.922867040000256
+      ],
+      "median_seconds": 8.925653711999985,
+      "candidate_passes_per_second": 143.40686310506533,
+      "peak_torch_allocated_bytes": 354686976,
+      "peak_torch_reserved_bytes": 658505728,
+      "cuda_free_bytes_after": 9771452160,
+      "cuda_total_bytes": 16136294400,
+      "gpu": "Orin"
+    },
+    {
+      "batch": 21,
+      "candidates": 256,
+      "iterations": 5,
+      "seconds": [
+        8.910036063999996,
+        8.925212415999795
+      ],
+      "median_seconds": 8.917624239999896,
+      "candidate_passes_per_second": 143.53598733826163,
+      "peak_torch_allocated_bytes": 392161280,
+      "peak_torch_reserved_bytes": 767557632,
+      "cuda_free_bytes_after": 9747759360,
+      "cuda_total_bytes": 16136294400,
+      "gpu": "Orin"
+    },
+    {
+      "batch": 32,
+      "candidates": 256,
+      "iterations": 5,
+      "seconds": [
+        8.487414847999844,
+        8.479729568000039
+      ],
+      "median_seconds": 8.483572207999941,
+      "candidate_passes_per_second": 150.87983795233924,
+      "peak_torch_allocated_bytes": 471186944,
+      "peak_torch_reserved_bytes": 933232640,
+      "cuda_free_bytes_after": 9704432640,
+      "cuda_total_bytes": 16136294400,
+      "gpu": "Orin"
+    },
+    {
+      "batch": 42,
+      "candidates": 256,
+      "iterations": 5,
+      "seconds": [
+        8.654962367999815,
+        8.644185600000128
+      ],
+      "median_seconds": 8.649573983999971,
+      "candidate_passes_per_second": 147.9841668928147,
+      "peak_torch_allocated_bytes": 547551232,
+      "peak_torch_reserved_bytes": 960495616,
+      "cuda_free_bytes_after": 9626822400,
+      "cuda_total_bytes": 16136294400,
+      "gpu": "Orin"
+    },
+    {
+      "batch": 64,
+      "candidates": 256,
+      "iterations": 5,
+      "seconds": [
+        8.363957151999784,
+        8.361060191999968
+      ],
+      "median_seconds": 8.362508671999876,
+      "candidate_passes_per_second": 153.06411630828129,
+      "peak_torch_allocated_bytes": 706770944,
+      "peak_torch_reserved_bytes": 1361051648,
+      "cuda_free_bytes_after": 9152152320,
+      "cuda_total_bytes": 16136294400,
+      "gpu": "Orin"
+    },
+    {
+      "batch": 84,
+      "candidates": 256,
+      "iterations": 5,
+      "seconds": [
+        8.534509407999849,
+        8.520717280000099
+      ],
+      "median_seconds": 8.527613343999974,
+      "candidate_passes_per_second": 150.1006141302839,
+      "peak_torch_allocated_bytes": 858673664,
+      "peak_torch_reserved_bytes": 1633681408,
+      "cuda_free_bytes_after": 8781219840,
+      "cuda_total_bytes": 16136294400,
+      "gpu": "Orin"
+    },
+    {
+      "batch": 96,
+      "candidates": 256,
+      "iterations": 5,
+      "seconds": [
+        8.435937983999793,
+        8.45316329599973
+      ],
+      "median_seconds": 8.444550639999761,
+      "candidate_passes_per_second": 151.57704116746658,
+      "peak_torch_allocated_bytes": 943147520,
+      "peak_torch_reserved_bytes": 1843396608,
+      "cuda_free_bytes_after": 8450641920,
+      "cuda_total_bytes": 16136294400,
+      "gpu": "Orin"
+    },
+    {
+      "batch": 112,
+      "candidates": 256,
+      "iterations": 5,
+      "seconds": [
+        8.379489120000017,
+        8.380297376000271
+      ],
+      "median_seconds": 8.379893248000144,
+      "candidate_passes_per_second": 152.7465758952802,
+      "peak_torch_allocated_bytes": 1061779456,
+      "peak_torch_reserved_bytes": 2053111808,
+      "cuda_free_bytes_after": 8242863360,
+      "cuda_total_bytes": 16136294400,
+      "gpu": "Orin"
+    },
+    {
+      "batch": 128,
+      "candidates": 256,
+      "iterations": 5,
+      "seconds": [
+        8.241863360000025,
+        8.245924928000022
+      ],
+      "median_seconds": 8.243894144000024,
+      "candidate_passes_per_second": 155.2664284186127,
+      "peak_torch_allocated_bytes": 1179214336,
+      "peak_torch_reserved_bytes": 2204106752,
+      "cuda_free_bytes_after": 8098099200,
+      "cuda_total_bytes": 16136294400,
+      "gpu": "Orin"
+    },
+    {
+      "batch": 144,
+      "candidates": 256,
+      "iterations": 5,
+      "seconds": [
+        8.39435856,
+        8.381963840000026
+      ],
+      "median_seconds": 8.388161200000013,
+      "candidate_passes_per_second": 152.59601830255693,
+      "peak_torch_allocated_bytes": 1296593920,
+      "peak_torch_reserved_bytes": 2426404864,
+      "cuda_free_bytes_after": 7539939840,
+      "cuda_total_bytes": 16136294400,
+      "gpu": "Orin"
+    },
+    {
+      "batch": 160,
+      "candidates": 256,
+      "iterations": 5,
+      "seconds": [
+        8.444422271999883,
+        8.406046271999912
+      ],
+      "median_seconds": 8.425234271999898,
+      "candidate_passes_per_second": 151.92455885219752,
+      "peak_torch_allocated_bytes": 1415611392,
+      "peak_torch_reserved_bytes": 2627731456,
+      "cuda_free_bytes_after": 7313564160,
+      "cuda_total_bytes": 16136294400,
+      "gpu": "Orin"
+    },
+    {
+      "batch": 168,
+      "candidates": 256,
+      "iterations": 5,
+      "seconds": [
+        8.442043904000002,
+        8.42477180800006
+      ],
+      "median_seconds": 8.43340785600003,
+      "candidate_passes_per_second": 151.77731491894247,
+      "peak_torch_allocated_bytes": 1472500736,
+      "peak_torch_reserved_bytes": 2734686208,
+      "cuda_free_bytes_after": 7204362240,
+      "cuda_total_bytes": 16136294400,
+      "gpu": "Orin"
+    },
+    {
+      "batch": 176,
+      "candidates": 256,
+      "iterations": 5,
+      "seconds": [
+        8.41958323200015,
+        8.409313344000111
+      ],
+      "median_seconds": 8.41444828800013,
+      "candidate_passes_per_second": 152.11930196604948,
+      "peak_torch_allocated_bytes": 1533992960,
+      "peak_torch_reserved_bytes": 2841640960,
+      "cuda_free_bytes_after": 7055608320,
+      "cuda_total_bytes": 16136294400,
+      "gpu": "Orin"
+    },
+    {
+      "batch": 192,
+      "candidates": 256,
+      "iterations": 5,
+      "seconds": [
+        8.41298387200004,
+        8.422862271999747
+      ],
+      "median_seconds": 8.417923071999894,
+      "candidate_passes_per_second": 152.05650955134033,
+      "peak_torch_allocated_bytes": 1650126848,
+      "peak_torch_reserved_bytes": 2973761536,
+      "cuda_free_bytes_after": 6785064960,
+      "cuda_total_bytes": 16136294400,
+      "gpu": "Orin"
+    },
+    {
+      "batch": 256,
+      "candidates": 256,
+      "iterations": 5,
+      "seconds": [
+        8.327931455999988,
+        8.325844383999993
+      ],
+      "median_seconds": 8.32688791999999,
+      "candidate_passes_per_second": 153.71889381693532,
+      "peak_torch_allocated_bytes": 2120957440,
+      "peak_torch_reserved_bytes": 3804233728,
+      "cuda_free_bytes_after": 5875395840,
+      "cuda_total_bytes": 16136294400,
+      "gpu": "Orin"
+    }
+  ],
+  "largest_successful_tested_batch": 256,
+  "fastest_tested_batch": 128
+}

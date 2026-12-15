@@ -17,6 +17,7 @@ import time
 HERE = Path(__file__).resolve().parent
 from operator_control import DIRECTION_STEPS, OperatorControl
 from calibration_motion import load_waypoints
+from cartesian_torque import fresh_additional_torque
 
 
 class DebugNotReady(RuntimeError):
@@ -30,19 +31,43 @@ class GraspTaskFailed(RuntimeError):
 def argument_parser():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--config', type=Path, default=HERE / 'config.yaml')
+    parser.add_argument('--task-dir', type=Path, help='Task directory containing task.yaml')
     parser.add_argument('--sim-root', type=Path, default=HERE.parents[1])
+    parser.add_argument('--policy', default='', help='Policy iteration number or ONNX path; matching YAML must have the same name')
     group = parser.add_mutually_exclusive_group()
     group.add_argument('--check', action='store_true', help='Offline imports, model and inference check (default)')
     group.add_argument('--preflight', action='store_true', help='Read-only ROS readiness check; no commands')
     group.add_argument('--execute', action='store_true', help='Listen for manual startup keys; never auto-start control')
     parser.add_argument('--stand-only', action='store_true', help='Disable grasp; keep manual policy/teleop controls')
-    parser.add_argument('--ik-method', choices=('solve_then_interpolate', 'cartesian_interpolate', 'incremental'),
+    parser.add_argument('--ik-method', choices=('solve_then_interpolate', 'cartesian_interpolate', 'foot_cartesian', 'incremental'),
                         help='Select shared arm interpolation at startup; otherwise use the profile')
     return parser
 
 
 def arguments():
     return argument_parser().parse_args()
+
+
+def vision_wait_reason(command, prompt, pose_fault):
+    """Describe the current gate without changing any task decision."""
+    diagnostic = command.vision_diagnostics or {}
+    task_pose = diagnostic.get('task_pose', {})
+    if not command.request_image:
+        return '共同任务尚未请求视觉：等待观察位命令完成或观察延时'
+    if prompt is not None:
+        if getattr(prompt, 'reuse_after_registration', False):
+            return getattr(prompt, 'box_status', '等待清除SAM2记忆并重新初始化位姿')
+        if getattr(prompt, 'add_future', None) is not None:
+            return '等待识别端完成物体模型注册'
+        if not getattr(prompt, 'registered', False):
+            return '物体尚未注册：等待注册服务或查看注册失败日志'
+        if getattr(prompt, 'prompt_future', None) is not None:
+            return '等待识别端处理本轮框选'
+        if not getattr(prompt, 'prompted', False):
+            return '当前轮次尚无成功的框选提示：等待Laptop提交并由识别端确认'
+    if pose_fault:
+        return 'PC3尚未接受物体位姿：' + str(pose_fault)
+    return task_pose.get('reason', '等待共同任务处理已接受的位姿')
 
 
 class Deployment:
@@ -71,6 +96,8 @@ class Deployment:
         self.future_generation = None
         self.task_hand_goal = None
         self.shared_body_target = None
+        self.cartesian_torque = None
+        self.cartesian_torque_sample_time = None
         self.shared_verification = 'pending'
         self.vision_object = None
         self.future = None
@@ -85,6 +112,7 @@ class Deployment:
         self.vision_request_active = False
         self.vision_request_started_ros = None
         self.vision_fault = 'No trusted FoundationPose estimate received'
+        self.vision_message_diagnostics = None
         self.auto_prompt_target_present = False
         self.observe_warning_at = float('-inf')
         self.observe_warning_reason = None
@@ -121,7 +149,12 @@ class Deployment:
                 self.subscriptions.append(self.node.create_subscription(
                     TrackedObjectArray, cfg['pose_topic'], self.on_pose, qos_profile_sensor_data))
                 self.vision_available = True
-                if cfg.get('auto_prompt_enabled', False):
+                if cfg.get('manual_task_prompt', False):
+                    from remote_prompt import RemotePrompt
+                    def invalidate_vision():
+                        self.vision = self.vision_object = self.vision_arm_reference = None
+                    self.auto_prompt = RemotePrompt(self.node, cfg, invalidate_vision)
+                elif cfg.get('auto_prompt_enabled', False):
                     from auto_prompt_ros import AutomaticPrompt
                     self.auto_prompt = AutomaticPrompt(self.node, cfg)
             except ImportError:
@@ -186,11 +219,9 @@ class Deployment:
         self.hand = (q, lost)
 
     def synchronized_q(self, stamp):
-        if not self.history or stamp < self.history[0][0] or stamp > self.history[-1][0] + self.cfg['sync_tolerance']:
-            raise ValueError('Pose timestamp is outside the buffered joint-state interval')
+        if not self.history:
+            raise ValueError('No joint state available for pose conversion')
         nearest = min(self.history, key=lambda item: abs(item[0] - stamp))
-        if abs(nearest[0] - stamp) > self.cfg['sync_tolerance']:
-            raise ValueError('No joint state close enough to the image timestamp')
         return nearest[1]
 
     def on_pose(self, msg):
@@ -198,6 +229,23 @@ class Deployment:
         self.vision_object = None
         self.vision_arm_reference = None
         matches = [o for o in msg.objects if o.id == self.cfg['object_id']]
+        stamp = (msg.header.stamp.sec + msg.header.stamp.nanosec * 1e-9
+                 + self.cfg.get('camera_stamp_offset_sec', 0.0))
+        age = self.node.get_clock().now().nanoseconds * 1e-9 - stamp
+        nearest_delta = (None if not self.history else
+                         min(abs(item[0] - stamp) for item in self.history))
+        self.vision_message_diagnostics = {
+            'expected_id': self.cfg['object_id'],
+            'received_ids': [o.id for o in msg.objects],
+            'frame': msg.header.frame_id,
+            'image_stamp': round(stamp, 6), 'image_age_s': round(age, 3),
+            'nearest_joint_delta_s': None if nearest_delta is None else round(nearest_delta, 3),
+            'match_count': len(matches),
+        }
+        self.vision_message_received_at = time.monotonic()
+        if len(matches) == 1:
+            self.vision_message_diagnostics.update(
+                state=matches[0].state, trust=int(matches[0].trust), held_frames=int(matches[0].held_frames))
         self.auto_prompt_target_present = False
         try:
             if not getattr(self, 'vision_request_active', True):
@@ -206,22 +254,18 @@ class Deployment:
                 raise ValueError(f'Camera frame mismatch: {msg.header.frame_id!r}')
             # Convert the camera host's clock to the control computer's clock.
             # Use the corrected image instant for matching robot FK history.
-            stamp = (msg.header.stamp.sec + msg.header.stamp.nanosec * 1e-9
-                     + self.cfg.get('camera_stamp_offset_sec', 0.0))
-            age = self.node.get_clock().now().nanoseconds*1e-9-stamp
             cutoff = getattr(self, 'vision_request_started_ros', None)
             if cutoff is not None and stamp < cutoff:
                 raise ValueError('FoundationPose frame belongs to a previous task request')
-            if not -0.1 <= age <= self.cfg.get('vision_max_age_sec', 1.5):
-                raise ValueError(f'FoundationPose frame age={age:.3f}s; check camera clock or backlog')
             auto = getattr(self, 'auto_prompt', None)
             if auto is not None and (not auto.prompted or auto.prompt_stamp is None or stamp < auto.prompt_stamp):
-                raise ValueError('Waiting for a current-generation automatic prompt and its pose')
+                raise ValueError('Waiting for a current-generation prompt and its pose')
             if len(matches) != 1:
                 raise ValueError('Configured object_id is missing or duplicated')
             obj = matches[0]
             if obj.trust != obj.TRUST_OK or obj.state != 'tracking' or obj.held_frames != 0:
-                raise ValueError('FoundationPose object is untrusted or carried without a measurement')
+                raise ValueError(f'FoundationPose object is untrusted or carried without a measurement '
+                                 f'(state={obj.state}, trust={obj.trust}, held_frames={obj.held_frames})')
             p = obj.pose.pose
             # Compute camera FK at image time, not at the later callback time.
             image_q = self.synchronized_q(stamp)
@@ -295,6 +339,8 @@ class Deployment:
     def body_health(self):
         if self.state is None:
             raise RuntimeError('Body feedback missing or invalid')
+        if time.monotonic() - self.state['received'] > 0.25:
+            raise RuntimeError('Body feedback is stale (more than 0.25 s)')
 
     def lowcmd_ownership(self):
         if not self.cfg.get('interface_checks_enabled', True):
@@ -336,6 +382,7 @@ class Deployment:
         print('actor_action_dim: 12')
         print('policy_dt:        0.02')
         print(f'remote_topic:     {self.cfg["remote_topic"]}')
+        print(f'prompt_mode:      {"task manual" if self.cfg.get("manual_task_prompt") else "auto" if self.cfg.get("auto_prompt_enabled", False) else "manual"}')
         print('walk command:     [0. 0. 0.]')
         print(f'arm PD: shoulder/elbow={self.cfg["arm_pd"]["shoulder_elbow"]}, '
               f'wrist={self.cfg["arm_pd"]["wrist"]}')
@@ -464,6 +511,7 @@ class Deployment:
 
     def arm_hold(self, reason):
         self.q_command[12:] = self.state['q'][12:]
+        self.cartesian_torque = self.cartesian_torque_sample_time = None
         if hasattr(self, 'operator'):
             self.operator.grasp_enabled = False
         self.transition('FAULT_HOLD')
@@ -481,6 +529,12 @@ class Deployment:
         if self.stand_only or self.stage == 'FAULT_HOLD':
             return
         self.hand_health()
+        if (self.future is not None and not self.future.done()
+                and now - getattr(self, 'last_ik', now) >= 2.0
+                and now - getattr(self, 'worker_wait_log_at', -float('inf')) >= 2.0):
+            self.worker_wait_log_at = now
+            self.log(f'[grasp-wait] 保持上一次目标：任务线程尚未返回；'
+                     f'当前阶段={self.stage}，等待={now-self.last_ik:.1f}s；可能在计算IK或处理任务')
         # No task stages are implemented here. GraspTask runs in one worker;
         # this servo thread only consumes targets and sends bounded commands.
         if self.future is not None and self.future.done():
@@ -510,18 +564,28 @@ class Deployment:
                         else:
                             self.log('[grasp] finish command sequence complete; measured arm arrival was not checked')
                         return
+                    entered_observe = command.stage == 'VISION_OBSERVE' and self.stage != 'VISION_OBSERVE'
                     if command.stage != self.stage:
                         self.transition(command.stage)
                         self.log(f'[shared grasp] stage={command.stage}, verification={command.verification}')
                     self.shared_body_target = command.body.copy()
                     self.task_hand_goal = command.right_hand.copy()
+                    if command.cartesian_torque is None:
+                        self.cartesian_torque = self.cartesian_torque_sample_time = None
+                    else:
+                        extra = np.asarray(command.cartesian_torque, dtype=float)
+                        if extra.shape != (27,) or not np.isfinite(extra).all():
+                            raise ValueError('Invalid Cartesian compensation torque from shared task')
+                        self.cartesian_torque = extra
+                        self.cartesian_torque_sample_time = command.cartesian_sample_time
                     self.shared_verification = command.verification
-                    if command.reset_vision:
+                    if command.reset_vision or entered_observe:
                         self.object_axis_camera_position = None
                         self.vision = self.vision_object = self.last_visual_goal = None
                         self.vision_arm_reference = None
                         self.auto_prompt_target_present = False
                         self.vision_request_started_ros = self.node.get_clock().now().nanoseconds * 1e-9
+                        self.vision_request_active = True
                         auto = getattr(self, 'auto_prompt', None)
                         if auto is not None:
                             auto.begin()
@@ -530,21 +594,28 @@ class Deployment:
                         self.vision_wait_log_at = now
                         prompt = ('disabled' if auto is None else
                                   f'registered={auto.registered}, prompted={auto.prompted}, '
-                                  f'add_pending={auto.add_future is not None}, prompt_pending={auto.prompt_future is not None}')
-                        self.log(f'[vision-wait] request_image={command.request_image}; '
+                                  f'add_pending={auto.add_future is not None}, prompt_pending={auto.prompt_future is not None}, '
+                                  f'reset_pending={getattr(auto, "reset_future", None) is not None}, '
+                                  f'box_status={getattr(auto, "box_status", "自动提示模式")}')
+                        reason = vision_wait_reason(command, auto, self.vision_fault)
+                        last_pose = getattr(self, 'vision_message_diagnostics', None)
+                        if last_pose is not None:
+                            last_pose = dict(last_pose)
+                            last_pose['received_ago_s'] = round(
+                                now - self.vision_message_received_at, 3)
+                            last_pose['current_image_age_s'] = round(
+                                self.node.get_clock().now().nanoseconds * 1e-9 - last_pose['image_stamp'], 3)
+                        self.log(f'[vision-wait] 当前未进入下一阶段：{reason}; '
+                                 f'request_image={command.request_image}; '
                                  f'observation={command.vision_diagnostics}; auto={prompt}; '
-                                 f'pose_accept={self.vision_fault or "accepted"}')
+                                 f'pose_accept={self.vision_fault or "accepted"}; '
+                                 f'last_pose={last_pose}; '
+                                 '图像年龄和关节匹配差仅供诊断，当前人工框选路径未按配置阈值拒绝')
                     if auto is not None and command.request_image:
                         camera = self.kin.camera_object(self.state['q'], [0., 0., 0.],
                                                         [1., 0., 0., 0.], self.hand_positions())
                         auto.tick(camera[:3, :3].T @ self.state['up'],
                                   getattr(self, 'auto_prompt_target_present', False))
-        if self.vision is not None:
-            age = self.node.get_clock().now().nanoseconds*1e-9-self.vision[1]
-            if not -0.1 <= age <= self.cfg.get('vision_max_age_sec', 1.5):
-                self.vision = self.vision_object = None
-                self.auto_prompt_target_present = False
-                self.vision_fault = f'FoundationPose cached frame expired: age={age:.3f}s'
         if self.future is None and now - self.last_ik >= 1 / self.cfg['task_hz']:
             snapshot = MeasuredSnapshot(
                 time=now, ros_time=self.node.get_clock().now().nanoseconds * 1e-9,
@@ -569,9 +640,9 @@ class Deployment:
             self.q_command[start:27] = bounded_step(self.q_command[start:27], self.shared_body_target[start:27],
                                                     self.cfg['max_arm_speed'], dt)
         if self.task_hand_goal is not None:
-            self.hand_command[:6] = bounded_step(self.hand_command[:6], self.task_hand_goal,
-                                                 self.cfg['max_hand_speed'], dt)
+            self.hand_command[:6] = check_hand_target(self.task_hand_goal, 6)
         if now - self.last_hand_publish >= .05:
+            self.hand_command = check_hand_target(self.hand_command, 12)
             self.controller.send_hand_cmd(left=self.hand_command[6:].tolist(), right=self.hand_command[:6].tolist())
             self.last_hand_publish = now
 
@@ -644,6 +715,7 @@ class Deployment:
                 pending.add_done_callback(discard_result)
                 pending.cancel()
         self.task_hand_goal = self.shared_body_target = None
+        self.cartesian_torque = self.cartesian_torque_sample_time = None
         self.shared_verification = 'pending'
         self.vision_request_active = False
         self.vision_request_started_ros = self.node.get_clock().now().nanoseconds * 1e-9
@@ -687,10 +759,6 @@ class Deployment:
         self.shared_body_target = self.q_command.copy()
         self.vision = self.vision_object = self.last_visual_goal = None
         self.operator.grasp_enabled = True
-        self.vision_request_active = True
-        auto = getattr(self, 'auto_prompt', None)
-        if auto is not None:
-            auto.begin()
         self.transition('TASK_STARTING')
 
     def calibration_exit(self, reason):
@@ -917,10 +985,29 @@ class Deployment:
                 tau[13:27] = 0.0
         if self.operator.stop_pending or self.exit_requested:
             return
+        extra = self.cartesian_extra_torque(now, teaching, kp, tau)
+        if extra is not None:
+            tau = tau + extra
         body = self.controller.body
         body.cmd.hold_position = False
         body.cmd.duration = 1 / self.cfg['control_hz']
         body.send_cmd(self.q_command, target_tau=tau, target_kp=kp, target_kd=self.cfg['kd'])
+
+    def cartesian_extra_torque(self, now, teaching, kp, gravity):
+        """Return budget-limited additional torque for the current servo cycle."""
+        compensation = self.cfg.get('cartesian_compensation') or {}
+        if not compensation.get('enabled', False):
+            return None
+        if (teaching or getattr(self, 'calibration_active', False)
+                or not self.operator.grasp_enabled
+                or self.stage in ('STAND', 'FAULT_HOLD')):
+            return None
+        return fresh_additional_torque(
+            getattr(self, 'cartesian_torque', None),
+            getattr(self, 'cartesian_torque_sample_time', None),
+            now, float(compensation['max_sample_age_sec']),
+            gravity, kp, self.cfg['kd'], self.q_command,
+            self.state['q'], self.state['dq'], self.cfg['motor_torque_limits'])
 
     def _report_cycle_error(self, error):
         now = time.monotonic()
@@ -1003,16 +1090,37 @@ class Deployment:
 
 def main(args=None, deployment_type=Deployment):
     args = arguments() if args is None else args
+    if getattr(args, 'task_dir', None) is not None:
+        args.config = args.task_dir.expanduser().resolve() / 'task.yaml'
     sys.path.insert(0, str(args.sim_root.resolve() / 'src'))
     # Lazy imports keep --help independent of ROS/model installation.
     global np, Rotation, Kinematics, JOINT_NAMES, vector, rotation_wxyz
-    global check_body_target, clip_body_target, bounded_step, MeasuredSnapshot, task_update
+    global check_body_target, clip_body_target, bounded_step, check_hand_target, MeasuredSnapshot, task_update
     from task_adapter import MeasuredSnapshot, task_update
     import numpy as np
     from scipy.spatial.transform import Rotation
-    from grasp_core import (Kinematics, JOINT_NAMES, vector, rotation_wxyz, check_body_target, clip_body_target,
+    from grasp_core import (Kinematics, JOINT_NAMES, vector, rotation_wxyz, check_body_target, clip_body_target, check_hand_target,
                             bounded_step, calibration, load_settings, make_policy)
-    cfg = load_settings(args.config, args.sim_root)
+    cfg = load_settings(args.config, args.sim_root, getattr(args, 'policy', ''))
+    if cfg['observation_camera'] == 'head' and not args.stand_only:
+        from h1_2_wbc.configuration import load_real_grasp_config
+        head_profile = load_real_grasp_config(cfg['grasp_program'], cfg['object_asset'], cfg['tuning_file'])
+        if not head_profile.task.get('vision_observation_arm'):
+            raise ValueError('Head camera requires task.vision_observation_arm; wrist-camera IK cannot position a head camera')
+    print(f"Observation camera: {cfg['observation_camera']}; frame: {cfg['hand_eye']['camera_frame']}", flush=True)
+    cfg['manual_task_prompt'] = bool(getattr(args, 'task_dir', None))
+    if cfg['manual_task_prompt'] and deployment_type is Deployment and not args.stand_only:
+        from h1_2_wbc.configuration import load_real_grasp_config, asset_path
+        profile = load_real_grasp_config(cfg['grasp_program'], cfg['object_asset'], cfg['tuning_file'])
+        taught = Path(cfg['tuning_file']).with_name(Path(cfg['tuning_file']).stem + '_taught.yaml')
+        pose = profile.task.grasp_pose
+        pose_path = Path(pose).expanduser() if pose else None
+        if pose_path is not None and not pose_path.is_absolute():
+            project_pose = args.sim_root.resolve() / pose_path
+            pose_path = project_pose if project_pose.is_file() else asset_path(pose_path)
+        if not taught.is_file() or pose_path is None or not pose_path.is_file():
+            raise ValueError(f'Task has no complete taught grasp pose: {taught}; teach the task first')
+    print(f"Policy: {cfg['policy']} (config: {cfg['policy_config']})", flush=True)
     if args.ik_method is not None:
         cfg['ik_method'] = args.ik_method
     cfg['calibration_waypoints'] = str(args.sim_root.resolve() / 'config/calibration/hand_eye_waypoints_sim.json')

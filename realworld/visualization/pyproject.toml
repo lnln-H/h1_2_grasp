@@ -7,7 +7,7 @@ name = "h1-2-viewer"
 version = "0.2.0"
 description = "Read-only, configurable H1-2 Rerun dashboard with optional ROS 2 adapters"
 requires-python = ">=3.11"
-dependencies = ["rerun-sdk==0.40.0", "numpy>=2,<3", "PyYAML>=6,<7", "fast-simplification==0.1.13", "Pillow>=10"]
+dependencies = ["rerun-sdk==0.40.0", "numpy>=2,<3", "PyYAML>=6,<7", "fast-simplification==0.1.13", "Pillow>=10", "trimesh>=4.5,<6"]
 
 [project.scripts]
 h1-2-viewer = "h1_2_viewer.cli:main"

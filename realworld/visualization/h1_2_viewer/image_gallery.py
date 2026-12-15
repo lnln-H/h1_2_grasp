@@ -26,6 +26,7 @@ def image_topics(profile):
         'right_rgb': ('右手彩色', hands['right']['rgb_topic'], 'rgb'),
         'right_depth': ('右手深度', hands['right']['depth_topic'], 'depth'),
         'foundation_box': ('FoundationPose 框选结果', '/pose_tracker/segmenter/boxed_image', 'rgb'),
+        'lidar': ('雷达点云', profile.settings['source']['lidar_topic'], 'lidar'),
     }
     return {key: value for key, value in choices.items() if value[1]}
 
@@ -35,8 +36,8 @@ class ImageSubscriptions:
                  head_colorize_depth=False, head_rgbd_tolerance_ms=0.0):
         if image_type is None:
             from sensor_msgs.msg import Image
-            from rclpy.qos import qos_profile_sensor_data
-            image_type, qos = Image, qos_profile_sensor_data
+            from rclpy.qos import QoSProfile, ReliabilityPolicy
+            image_type, qos = Image, QoSProfile(depth=1, reliability=ReliabilityPolicy.BEST_EFFORT)
         self.node, self.choices, self.image_type, self.qos, self.clock = node, choices, image_type, qos, clock
         self.lock = Lock()
         self.sessions = {}
@@ -90,6 +91,10 @@ class ImageSubscriptions:
             self.generations.pop(key, None)
             self.frames.pop(key, None)
             self.node.destroy_subscription(sub)
+            if key == 'lidar':
+                with self.node.data_lock:
+                    self.node.pending.pop('lidar', None)
+                    self.node.pending['gallery_lidar_closed'] = True
             if key == 'head_depth' and self.head_info_subscription is not None:
                 self.node.destroy_subscription(self.head_info_subscription)
                 self.head_info_subscription = None
@@ -106,6 +111,11 @@ class ImageSubscriptions:
             def receive(msg, key=key, generation=generation):
                 with self.lock:
                     if self.generations.get(key) is generation:
+                        if key == 'lidar':
+                            with self.node.data_lock:
+                                self.node.pending.pop('gallery_lidar_closed', None)
+                                self.node.pending['lidar'] = msg
+                            return
                         self.frames[key] = (msg, self.clock())
                         self.hand_depth.receive(key, msg)
                         if key in ('head_depth', 'head_rgb') and self.head_info_topic:
@@ -117,7 +127,11 @@ class ImageSubscriptions:
                                 elif key == 'head_depth':
                                     self.node.head_pending = msg
             topic = self.choices[key][1]
-            self.subscriptions[key] = self.node.create_subscription(self.image_type, topic, receive, self.qos)
+            msg_type = self.image_type
+            if key == 'lidar':
+                from sensor_msgs.msg import PointCloud2
+                msg_type = PointCloud2
+            self.subscriptions[key] = self.node.create_subscription(msg_type, topic, receive, self.qos)
             if key == 'head_depth' and self.head_info_topic:
                 from sensor_msgs.msg import CameraInfo
                 def receive_info(msg, generation=generation):
@@ -156,12 +170,12 @@ def jpeg(msg, kind):
 
 HTML = '''<!doctype html><html lang="zh"><meta charset="utf-8"><title>H1-2 图像选择</title>
 <style>body{font:15px system-ui;background:#141922;color:#e8edf5;margin:20px} label{display:inline-block;margin:8px 16px 8px 0} .grid{display:flex;flex-wrap:wrap;gap:12px}.card{background:#242b37;padding:8px} img{width:min(640px,45vw);height:auto;background:#000} small{color:#a9b8ca}</style>
-<h2>图像查看</h2><p>勾选后订阅对应话题；取消勾选或关闭此页即取消本页订阅。<button onclick="loadChoices()">刷新话题</button></p>
+<h2>传感器选择</h2><p>勾选后订阅对应话题；取消勾选或关闭此页即取消本页订阅。<button onclick="loadChoices()">刷新话题</button></p>
 <div id="choices"></div><div class="grid" id="images"></div><p><small>深度为 0–3 米灰度预览；框选图为分割结果包围框，不代表抓取成功。</small></p>
 <script>
 const client=crypto.randomUUID(), enabled=new Set(), cards=new Map(); let choices={};
 function send(){return fetch('/api/select',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({client,keys:[...enabled]})}).catch(()=>{});}
-function loadChoices(){fetch('/api/choices').then(r=>r.json()).then(data=>{for(const [key,item] of Object.entries(data)){if(choices[key])continue;choices[key]=item;let l=document.createElement('label'),c=document.createElement('input');c.type='checkbox';c.onchange=()=>{if(c.checked){enabled.add(key);let card=document.createElement('div'),title=document.createElement('div'),img=document.createElement('img');card.className='card';title.textContent=item.label+' · '+item.topic;card.append(title,img);document.querySelector('#images').append(card);cards.set(key,{card,img});}else{enabled.delete(key);cards.get(key)?.card.remove();cards.delete(key);}send();};l.append(c,document.createTextNode(' '+item.label));document.querySelector('#choices').append(l);}});}loadChoices();
+function loadChoices(){fetch('/api/choices').then(r=>r.json()).then(data=>{for(const [key,item] of Object.entries(data)){if(choices[key])continue;choices[key]=item;let l=document.createElement('label'),c=document.createElement('input');c.type='checkbox';c.onchange=()=>{if(c.checked){enabled.add(key);if(item.kind!=='lidar'){let card=document.createElement('div'),title=document.createElement('div'),img=document.createElement('img');card.className='card';title.textContent=item.label+' · '+item.topic;card.append(title,img);document.querySelector('#images').append(card);cards.set(key,{card,img});}}else{enabled.delete(key);cards.get(key)?.card.remove();cards.delete(key);}send();};l.append(c,document.createTextNode(' '+item.label));document.querySelector('#choices').append(l);}});}loadChoices();
 setInterval(()=>{if(enabled.size)send();},1000);
 setInterval(()=>{for(const [key,item] of cards)item.img.src='/api/frame?key='+encodeURIComponent(key)+'&client='+encodeURIComponent(client)+'&t='+Date.now();},500);
 window.addEventListener('pagehide',()=>{navigator.sendBeacon('/api/select',new Blob([JSON.stringify({client,keys:[]})],{type:'application/json'}));});
@@ -196,7 +210,7 @@ class Gallery:
                                     choices['ros:' + topic] = (topic, topic, 'depth' if 'depth' in topic.lower() else 'rgb')
                                     known.add(topic)
                     with manager.lock:
-                        data = {k: {'label': v[0], 'topic': v[1]} for k,v in choices.items()}
+                        data = {k: {'label': v[0], 'topic': v[1], 'kind': v[2]} for k,v in choices.items()}
                     return self.reply(200, json.dumps(data).encode(), 'application/json')
                 if url.path == '/api/frame':
                     q = parse_qs(url.query); key = q.get('key', [''])[0]; client = q.get('client', [''])[0]

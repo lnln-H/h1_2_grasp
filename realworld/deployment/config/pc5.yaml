@@ -1,0 +1,8 @@
+# 本机路径；相对路径以 newton_h1_2_scene 项目根目录为基准。
+driver_directory: ~/h1_deployment
+tracker_workspace: ~/pose_tracker_ros2
+tracker_environment: pose_tracker
+conda_setup: ~/miniforge3/etc/profile.d/conda.sh
+tracker_cache: ~/.cache/pose-tracker-core
+foundationpose_engine: torch
+interface: eth10

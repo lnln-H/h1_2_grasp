@@ -6,7 +6,7 @@
 
 当前站立策略为 `h1_2_policy_15919_nominal`（`model_15919.pt` 导出）；仿真和真机共同使用项目内 `src/h1_2_wbc/assets/standing/policy_model_15919.onnx`，真机绑定配置为同目录 `policy_model_15919.yaml`。输入339维、输出12腿关节、50 Hz，启动命令不变。
 
-真机抓取位姿偏移、准备/闭合手型、时长、IK容差和执行参数统一在 [realworld/grasp/tuning.yaml](../../grasp/tuning.yaml) 修改，详见[真机抓取调参](../../../docs/grasp_tuning.md)。仅真机加载，修改不会影响仿真；`realworld/grasp/config.yaml` 保留硬件、标定、话题、基础 profile 和微调文件路径。修改后重启抓取程序，启动顺序和命令不变。
+真机抓取位姿偏移、准备/闭合手型、时长、IK容差和执行参数统一在 [realworld/grasp/tuning.yaml](../../grasp/tuning.yaml) 修改，详见[真机抓取调参](../../grasp/tasks/README.md)。仅真机加载，修改不会影响仿真；`realworld/grasp/config.yaml` 保留硬件、标定、话题、基础 profile 和微调文件路径。修改后重启抓取程序，启动顺序和命令不变。
 
 顺序：**bridge → PC4 相机和 Inspire 驱动 → FoundationPose → 抓取程序 → 遥控器使能**。
 当前控制电脑网卡 `enxec1ac310d01d`，PC4 `eth0`，统一 domain 0、CycloneDDS。仿真另用 domain 25。

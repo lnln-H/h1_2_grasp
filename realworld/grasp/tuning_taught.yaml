@@ -1,6 +1,6 @@
 capture_object_asset: paperbox
 task:
-  grasp_pose: realworld/grasp/taught/pair_20261126_164404_617820.json
+  grasp_pose: /home/lnln/sim/newton_h1_2_scene/realworld/grasp/taught/pair_20261210_155511_933845.json
   grasp_poses: []
   grasp_object_x_retreat_m: 0.0
   grasp_face_approach_m: 0.0

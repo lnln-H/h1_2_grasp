@@ -26,7 +26,7 @@ task:
   grasp_hand_open_targets_rad:     # 转向沿用候选抓姿，只将屈曲最大张开。
     right_thumb_2_joint: 0.0       # 屈曲最大伸直；Inspire归一化目标1。
   grasp_hand_closed_targets_rad: {} # 闭合沿用原抓姿目标。
-  close_seconds: 3.0          # s，从准备手型插值到闭合终点的时长。
+  close_seconds: 3.0          # s，直接发送闭合终点后保留的等待时间。
   above_object_seconds: 3.0 # s，ABOVE_OBJECT 的最短保持。
   pregrasp_dwell_seconds: 4.0 # s，预抓取运动指令完成后保持，再继续到抓取位。
   descent_close_timeout: 8.0 # s，即使未到上述距离，达到该时间也进入闭合。
@@ -96,7 +96,7 @@ task:
   orientation_tolerance_deg: 40.0 # deg，实测姿态误差；到位检查启用时生效。
   joint_tolerance_deg: 5.0        # deg，实测关节跟踪误差。
   speed_tolerance_deg_s: 20.0     # deg/s，实测关节速度。
-  finish_open_seconds: 2.0   # s，结束流程张手等待；真机还受手部限速所需时间约束。
+  finish_open_seconds: 2.0   # s，直接发送张手目标后的最短等待；真机仍保留额外等待。
   finish_return_arm: null    # rad关节名映射；null时使用默认右臂位；启用腰部时归位也返回默认腰角。
   hold_seconds: 1.5         # s，稳定保持时间。
   hold_timeout: 10.0        # s，等待稳定夹持的最长时间。
@@ -133,7 +133,7 @@ task:
 real_grasp_tuning:
   # ===== 常用调参 =====
   max_arm_speed: 0.45         # rad/s，真实身体指令中腰臂限速。
-  max_hand_speed: 0.25        # 归一化0~1/s，真实Inspire指令限速，不是rad/s。
+  max_hand_speed: 0.25        # 仅用于原有张手/拇指等待时间计算，不再对指令插值限速。
   arm_pd:
     shoulder_elbow: {kp: 140.0, kd: 3.0} # kp=N·m/rad，kd=N·m·s/rad。
     wrist: {kp: 50.0, kd: 2.0}
@@ -145,13 +145,13 @@ real_grasp_tuning:
   execute_unconverged_ik: ${task.execute_unconverged_ik}
   hand_feedback_checks_enabled: ${task.hand_feedback_checks_enabled}
   motion_feedback_checks_enabled: ${task.motion_feedback_checks_enabled} # 按指令插值和计时推进。
-  interface_checks_enabled: false       # 不以驱动就绪/发布者数量/所有权阻断。
+  interface_checks_enabled: true        # 检查驱动就绪、发布者数量和命令所有权。
   runtime_error_policy: hold_last       # 异常周期保留上一有效目标，下周期重试。
   geometry_checks_enabled: ${task.geometry_checks_enabled}
   execution_obstacle_clearance: ${task.execution_obstacle_clearance}
   execution_object_clearance: ${task.execution_object_clearance}
   object_replanning_enabled: ${task.object_replanning.enabled}
-  auto_prompt_enabled: false  # 暂停旧纸盒自动识别；恢复 block 时改回 true 并重启抓取程序。
+  auto_prompt_enabled: true   # 观察位自动框选并初始化识别。
   auto_prompt_initial_wait_sec: 30.0  # SAM2成功后等待可信位姿，不每5秒重置跟踪。
   auto_prompt_retry_wait_sec: 60.0    # 后续提示的等待间隔；短暂丢失不会立即重置。
   sync_tolerance: 0.050       # s，图像时刻与关节反馈的最大匹配差。

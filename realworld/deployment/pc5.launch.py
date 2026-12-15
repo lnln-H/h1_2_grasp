@@ -1,50 +1,68 @@
-"""PC5: existing three-camera, hand, Livox and FoundationPose entry points."""
+"""PC5: right/head cameras, hand, Livox and FoundationPose entry points."""
+from pathlib import Path
+import importlib.util
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, ExecuteProcess
+from launch.conditions import IfCondition
 from launch.substitutions import LaunchConfiguration, PathJoinSubstitution
 
 
 def generate_launch_description():
+    project = Path(__file__).resolve().parents[2]
+    spec = importlib.util.spec_from_file_location('deployment_config', Path(__file__).with_name('deployment_config.py'))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    config = module.load_config('pc5', project)
+    path = lambda key: module.configured_path(config[key], project)
     drivers = LaunchConfiguration('driver_directory')
     tracker = LaunchConfiguration('tracker_workspace')
     interface = LaunchConfiguration('interface')
     environment = {
         'ROS_DOMAIN_ID': '0', 'ROS_LOCALHOST_ONLY': '0',
         'RMW_IMPLEMENTATION': 'rmw_cyclonedds_cpp',
+        'H1_SCENE_ROOT': LaunchConfiguration('project_root'),
         'CYCLONEDDS_URI': [
             '<CycloneDDS><Domain><General><Interfaces><NetworkInterface name="',
             interface, '"/></Interfaces></General></Domain></CycloneDDS>'],
     }
     return LaunchDescription([
-        DeclareLaunchArgument('driver_directory', default_value='/home/unitree/h1_deployment'),
-        DeclareLaunchArgument('tracker_workspace', default_value='/home/unitree/pose_tracker_ros2'),
-        DeclareLaunchArgument('tracker_environment', default_value='pose_tracker'),
-        DeclareLaunchArgument('foundationpose_engine', default_value='torch'),
-        DeclareLaunchArgument('conda_setup', default_value='/home/unitree/miniforge3/etc/profile.d/conda.sh'),
-        DeclareLaunchArgument('interface', default_value='eth10'),
-        DeclareLaunchArgument('tracker_cache', default_value='/home/unitree/.cache/pose-tracker-core'),
+        DeclareLaunchArgument('project_root', default_value=str(project)),
+        DeclareLaunchArgument('driver_directory', default_value=path('driver_directory')),
+        DeclareLaunchArgument('tracker_workspace', default_value=path('tracker_workspace')),
+        DeclareLaunchArgument('tracker_environment', default_value=str(config['tracker_environment'])),
+        DeclareLaunchArgument('foundationpose_engine', default_value=str(config['foundationpose_engine'])),
+        DeclareLaunchArgument('pose_diagnostics', default_value='0', choices=['0', '1']),
+        DeclareLaunchArgument('conda_setup', default_value=path('conda_setup')),
+        DeclareLaunchArgument('interface', default_value=str(config['interface'])),
+        DeclareLaunchArgument('tracker_cache', default_value=path('tracker_cache')),
+        DeclareLaunchArgument('enable_lidar', default_value='true'),
         ExecuteProcess(
             name='three_realsense', output='screen', additional_env=environment,
             cmd=['bash', PathJoinSubstitution([drivers, 'pc5.sh']),
-                 'cameras', '--right', '--head', '--left']),
+                 'cameras', '--right', '--head']),
         ExecuteProcess(
             name='inspire_h1', output='screen', additional_env=environment,
             cmd=['bash', PathJoinSubstitution([drivers, 'pc5.sh']), 'hands']),
         ExecuteProcess(
             name='livox_ros_driver2', output='screen', additional_env=environment,
+            condition=IfCondition(LaunchConfiguration('enable_lidar')),
             cmd=['bash', PathJoinSubstitution([drivers, 'pc5.sh']), 'lidar']),
         ExecuteProcess(
             name='pose_tracker', output='screen',
-            additional_env={**environment, 'POSE_TRACKER_CACHE': LaunchConfiguration('tracker_cache'),
+            additional_env={**environment, 'H1_TRACKER_CYCLONEDDS_URI': environment['CYCLONEDDS_URI'],
+                            'POSE_TRACKER_CACHE': LaunchConfiguration('tracker_cache'),
                             'POSE_TRACKER_SAM2_COMPILED': '0'},
             cmd=['bash', '-ec',
                  'source "$1"; conda activate "$2"; source "$3/install/local_setup.bash"; '
-                 'exec ros2 launch pose_tracker_bringup tracker.launch.py '
+                 'export ROS_DOMAIN_ID=0 ROS_LOCALHOST_ONLY=0 RMW_IMPLEMENTATION=rmw_cyclonedds_cpp; '
+                 'export CYCLONEDDS_URI="$H1_TRACKER_CYCLONEDDS_URI"; '
+                 'exec ros2 launch pose_tracker_bringup tracker.launch.py config:="$6" '
                  'image:=/camera/right/color/image_raw '
                  'depth:=/camera/right/aligned_depth_to_color/image_raw '
                  'camera_info:=/camera/right/color/camera_info manual_prompt:=false '
-                 'foundationpose_engine:="$4"',
+                 'foundationpose_engine:="$4" pose_diagnostics:="$5"',
                  'pose_tracker', LaunchConfiguration('conda_setup'),
                  LaunchConfiguration('tracker_environment'), tracker,
-                 LaunchConfiguration('foundationpose_engine')]),
+                 LaunchConfiguration('foundationpose_engine'), LaunchConfiguration('pose_diagnostics'),
+                 PathJoinSubstitution([LaunchConfiguration('project_root'), 'realworld', 'deployment', 'config', 'pc5_tracker.yaml'])]),
     ])

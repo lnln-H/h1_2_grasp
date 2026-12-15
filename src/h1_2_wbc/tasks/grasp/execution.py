@@ -70,7 +70,7 @@ class GraspExecutionMixin:
                              ik_stage="test_lift")
             return
         reference = None
-        if self.saved_arm_plan is not None and self.motion.ik_method == "solve_then_interpolate":
+        if self.saved_arm_plan is not None and self.motion.ik_method in ("solve_then_interpolate", "foot_cartesian"):
             endpoints, metrics = self.saved_arm_plan
             targets = (self.above_object, self.grasp, self.test_lift, self.lift)
             for endpoint, target, label in zip(endpoints, targets, ("above", "close", "test_lift", "lift")):
@@ -88,7 +88,7 @@ class GraspExecutionMixin:
 
     def _ramp_move_saved(self, start, end, elapsed, duration, *, test_lift_motion=False):
         """Let the motion layer interpolate, or ramp legacy incremental targets."""
-        if self.motion.ik_method in ("solve_then_interpolate", "cartesian_interpolate"):
+        if self.motion.ik_method in ("solve_then_interpolate", "cartesian_interpolate", "foot_cartesian"):
             # Keep a stable end goal: TaskMotion owns the joint or Cartesian path.
             self._move_saved(end, test_lift_motion=test_lift_motion)
             return
@@ -100,8 +100,9 @@ class GraspExecutionMixin:
         self._move_saved(start + phase * (end - start), test_lift_motion=test_lift_motion, rotation=rotation)
 
     def _linear_close_saved_hand(self, elapsed):
-        """Linearly interpolate all active fingers from open to closed."""
-        phase = np.clip(elapsed / self.cfg.close_seconds, 0.0, 1.0)
+        """Use the configured finger transition while keeping the close-stage dwell."""
+        phase = (np.clip(elapsed / self.cfg.close_seconds, 0.0, 1.0)
+                 if self.cfg.get('hand_interpolation_enabled', True) else 1.0)
         blend = phase
         opened = self.approach_fingers
         closed = self.closed_fingers
@@ -114,6 +115,9 @@ class GraspExecutionMixin:
     def _command_motion_ready(self):
         """Command interpolation completion; no measured arrival/speed checks."""
         w = self.motion
+        if w.ik_method == 'foot_cartesian' and getattr(w, 'arm_goal', None) is not None:
+            return (w._cartesian_segment is not None and w._cartesian_phase >= 1. - 1e-12
+                    and getattr(w, '_foot_cartesian_final_target_ready', False))
         # The deployment sender can lag the worker's interpolated target. Wait
         # for the rate-limited outgoing command, without checking measured arrival.
         sent = getattr(w, 'commanded_robot_positions', None)
@@ -129,7 +133,7 @@ class GraspExecutionMixin:
                 if name not in sent or abs(sent[name] - expected) > 1e-6:
                     return False
         if getattr(w, 'arm_goal', None) is not None:
-            if w.ik_method == 'cartesian_interpolate':
+            if w.ik_method in ('cartesian_interpolate', 'foot_cartesian'):
                 return w._cartesian_segment is not None and w._cartesian_phase >= 1. - 1e-12
             if w.ik_method == 'solve_then_interpolate':
                 return (w.arm_solution is not None
@@ -141,7 +145,7 @@ class GraspExecutionMixin:
         w, cfg = self.motion, self.cfg
         if not getattr(cfg, 'motion_feedback_checks_enabled', True):
             return self._command_motion_ready()
-        if (w.ik_method == "cartesian_interpolate" and w.arm_goal is not None
+        if (w.ik_method in ("cartesian_interpolate", "foot_cartesian") and w.arm_goal is not None
                 and (w._cartesian_segment is None or w._cartesian_phase < 1. - 1e-12)):
             return False
         tolerance = cfg.position_tolerance if position_tolerance is None else position_tolerance
@@ -171,8 +175,37 @@ class GraspExecutionMixin:
         site = w.data.site("grasp_site")
         delta = site.xpos - self.above_object
         position_error = float(np.linalg.norm(delta))
-        orientation_error = float(Rotation.from_matrix(
-            getattr(self, 'pregrasp_rotation', self.grasp_rotation) @ site.xmat.reshape(3, 3).T).magnitude())
+        actual_rotation = Rotation.from_matrix(site.xmat.reshape(3, 3))
+        target_rotation = Rotation.from_matrix(getattr(self, 'pregrasp_rotation', self.grasp_rotation))
+        rotation_error = actual_rotation * target_rotation.inv()
+        orientation_error = float(rotation_error.magnitude())
+        print('\033[36m[pregrasp tracking] frame=task, quaternion=wxyz, error=actual-target; '
+              f'actual_xyz_m={np.array2string(site.xpos, precision=6)} '
+              f'actual_quat={np.array2string(actual_rotation.as_quat()[[3, 0, 1, 2]], precision=6)}; '
+              f'target_xyz_m={np.array2string(self.above_object, precision=6)} '
+              f'target_quat={np.array2string(target_rotation.as_quat()[[3, 0, 1, 2]], precision=6)}; '
+              f'position_error_xyz_m={np.array2string(delta, precision=6)} '
+              f'position_error_m={position_error:.6f} '
+              f'rotation_error_rotvec_task_rad={np.array2string(rotation_error.as_rotvec(), precision=6)} '
+              f'rotation_error_deg={np.degrees(orientation_error):.3f}\033[0m', flush=True)
+        diagnostic = getattr(w, 'pregrasp_ik_diagnostic', None)
+        if (getattr(w, 'ik_method', None) == 'foot_cartesian' and diagnostic is not None
+                and diagnostic['segment'] is getattr(w, '_cartesian_segment', None)
+                and np.array_equal(diagnostic['goal_position'], self.above_object)
+                and np.array_equal(diagnostic['goal_rotation'], getattr(self, 'pregrasp_rotation', self.grasp_rotation))):
+            ik_position = diagnostic['position']
+            ik_rotation = Rotation.from_matrix(diagnostic['rotation'])
+            ik_delta = ik_position - self.above_object
+            ik_rotation_error = ik_rotation * target_rotation.inv()
+            print('\033[35m[pregrasp IK solution] frame=task, raw_solution_before_output_limit, '
+                  f"phase={diagnostic['phase']:.3f}, converged={diagnostic['converged']}; "
+                  f'ik_xyz_m={np.array2string(ik_position, precision=6)} '
+                  f'ik_quat_wxyz={np.array2string(ik_rotation.as_quat()[[3, 0, 1, 2]], precision=6)} '
+                  f'target_xyz_m={np.array2string(self.above_object, precision=6)} '
+                  f'target_quat_wxyz={np.array2string(target_rotation.as_quat()[[3, 0, 1, 2]], precision=6)} '
+                  f'error_xyz_m={np.array2string(ik_delta, precision=6)} '
+                  f'error_m={np.linalg.norm(ik_delta):.6f} '
+                  f'rotation_error_deg={np.degrees(ik_rotation_error.magnitude()):.3f}\033[0m', flush=True)
         indices = w.ik_joints
         measured, target = w.data.qpos[w.qadr[indices]], w.target[indices]
         errors = np.abs(measured - target)
@@ -207,6 +240,16 @@ class GraspExecutionMixin:
             f"signed_speed={np.degrees(velocities[speed_index]):.2f} deg/s",
             flush=True,
         )
+        if status == "ready":
+            print(
+                "[pregrasp joint tracking] degrees; error=measured-target\n"
+                + "\n".join(
+                    f"  {w.names[index]}: measured={np.degrees(actual):.2f}, "
+                    f"target={np.degrees(goal):.2f}, error={np.degrees(actual - goal):+.2f}"
+                    for index, actual, goal in zip(indices, measured, target)
+                ),
+                flush=True,
+            )
 
     def _restart_vision_grasp(self, reason):
         if (
@@ -344,16 +387,19 @@ class GraspExecutionMixin:
         elif self.stage == "ABOVE_OBJECT":
             ready = self._motion_ready(
                 self.above_object, rotation=getattr(self, 'pregrasp_rotation', self.grasp_rotation))
+            if w.ik_method == 'foot_cartesian' and not ready:
+                self.pregrasp_dwell_started = None
             dwell = cfg.get('pregrasp_dwell_seconds', 0.0)
             if ready and dwell > 0.0:
                 if self.pregrasp_dwell_started is None:
                     self.pregrasp_dwell_started = self.state.time
                     print(f'[pregrasp] motion command complete; holding {dwell:.1f}s before DESCEND', flush=True)
                 if self.state.time - self.pregrasp_dwell_started < dwell:
+                    self._print_above_object_diagnostics(elapsed)
                     return
             if elapsed > cfg.above_object_seconds and ready:
                 self._print_above_object_diagnostics(elapsed, status="ready")
-                if w.ik_method in ("solve_then_interpolate", "cartesian_interpolate"):
+                if w.ik_method in ("solve_then_interpolate", "cartesian_interpolate", "foot_cartesian"):
                     self._move_saved(self.grasp)
                 self.transition("DESCEND")
             elif elapsed > cfg.motion_timeout:
@@ -365,6 +411,16 @@ class GraspExecutionMixin:
             if w.ik_method == "incremental":
                 self._ramp_move_saved(self.above_object, self.grasp, elapsed, cfg.descent_seconds)
             position_error = float(np.linalg.norm(w.data.site("grasp_site").xpos - self.grasp))
+            if w.ik_method == 'foot_cartesian':
+                if not self._command_motion_ready():
+                    self.grasp_dwell_started = None
+                    return
+                if self.grasp_dwell_started is None:
+                    self.grasp_dwell_started = self.state.time
+                    print(f'[grasp] final Cartesian target reached; solving for '
+                          f'{cfg.get("pregrasp_dwell_seconds", 0.0):.1f}s before CLOSE', flush=True)
+                if self.state.time - self.grasp_dwell_started < cfg.get('pregrasp_dwell_seconds', 0.0):
+                    return
             if (getattr(getattr(self, 'saved_pose', None), 'pregrasp_position_in_object', None) is not None
                     and ((w.ik_method == 'incremental' and elapsed < cfg.descent_seconds)
                          or not self._command_motion_ready())):

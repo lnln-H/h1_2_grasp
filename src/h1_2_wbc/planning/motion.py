@@ -86,11 +86,11 @@ class TaskMotion:
             raise ValueError(f"Unknown controller.ik.backend: {backend}")
         self.ik = ik_class(self.model, self.jids[self.ik_joints], self.settings.ik)
         self.ik_method = str(self.settings.ik.method)
-        if self.ik_method not in ("incremental", "solve_then_interpolate", "cartesian_interpolate"):
+        if self.ik_method not in ("incremental", "solve_then_interpolate", "cartesian_interpolate", "foot_cartesian"):
             raise ValueError(
-                "controller.ik.method must be incremental, solve_then_interpolate or cartesian_interpolate"
+                "controller.ik.method must be incremental, solve_then_interpolate, cartesian_interpolate or foot_cartesian"
             )
-        if self.ik_method == "cartesian_interpolate":
+        if self.ik_method in ("cartesian_interpolate", "foot_cartesian"):
             if backend != "upper_body":
                 raise ValueError("cartesian_interpolate currently requires the upper_body IK backend")
             values = (settings.simulation.control_hz, self.settings.ik.cartesian_linear_speed,
@@ -184,7 +184,10 @@ class TaskMotion:
             position, rotation, site_name, orientation_site = self.arm_goal
             ik_kwargs = ({"tolerance_stage": getattr(self, "arm_ik_stage", None)}
                          if getattr(self.ik, "native_constraints_only", False) else {})
-            if self.ik_method == "cartesian_interpolate":
+            if self.ik_method == "foot_cartesian":
+                from h1_2_wbc.planning.foot_cartesian import track_foot_cartesian
+                track_foot_cartesian(self, position, rotation, site_name, orientation_site)
+            elif self.ik_method == "cartesian_interpolate":
                 self._cartesian_action(position, rotation, site_name, orientation_site)
             elif self.ik_method == "incremental":
                 self.target[self.ik_joints] = self.ik.step(
@@ -284,6 +287,7 @@ class TaskMotion:
         if changed:
             self.arm_solution = None
             self._cartesian_segment = None
+            self._foot_cartesian_final_target_ready = False
             self._clearance_route = None
 
     def move_arm_joints(self, positions):

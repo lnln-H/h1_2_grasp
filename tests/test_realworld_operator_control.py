@@ -3,6 +3,7 @@ from pathlib import Path
 import struct
 import sys
 import unittest
+from unittest.mock import patch
 
 import numpy as np
 
@@ -181,6 +182,39 @@ class RemoteWalkingTests(unittest.TestCase):
         deploy.operator_tick(self.now)
         self.assertFalse(self.remote.move_enabled)
         self.assertFalse(self.remote.step_mode)
+
+
+class BodyFeedbackTests(unittest.TestCase):
+    def test_missing_and_stale_feedback_are_rejected(self):
+        deployment = Deployment.__new__(Deployment)
+        deployment.state = None
+        with self.assertRaisesRegex(RuntimeError, 'missing'):
+            deployment.body_health()
+        deployment.state = {'received': 10.0}
+        with patch('real_grasp.time.monotonic', return_value=10.2):
+            deployment.body_health()
+        with patch('real_grasp.time.monotonic', return_value=10.3):
+            with self.assertRaisesRegex(RuntimeError, 'stale'):
+                deployment.body_health()
+
+    def test_stale_feedback_skips_control_until_fresh(self):
+        deployment = Deployment.__new__(Deployment)
+        deployment.state = {'received': 10.0}
+        deployment.operator = OperatorControl()
+        deployment.operator.phase = 'POLICY'
+        deployment.cfg = {'runtime_error_policy': 'hold_last'}
+        deployment.q_command = deployment.hand_command = None
+        cycles, errors = [], []
+        deployment.control_tick = lambda now, dt: cycles.append(now)
+        deployment._report_cycle_error = errors.append
+        with patch('real_grasp.time.monotonic', return_value=10.3):
+            deployment._control_cycle(10.3, 0.02)
+        self.assertEqual(cycles, [])
+        self.assertEqual(len(errors), 1)
+        deployment.state['received'] = 10.4
+        with patch('real_grasp.time.monotonic', return_value=10.4):
+            deployment._control_cycle(10.4, 0.02)
+        self.assertEqual(cycles, [10.4])
 
 
 if __name__ == '__main__':

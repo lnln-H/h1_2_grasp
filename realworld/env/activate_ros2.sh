@@ -6,7 +6,25 @@ if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
 fi
 
 _humanoid_activate_ros2() {
-    local workspace_dir manifest pixi_bin activation
+    local workspace_dir manifest pixi_bin activation var entry filtered
+    local -a entries
+    # Interactive robot shells may have already loaded the system ROS 3.10
+    # environment and its old CycloneDDS overlay. Do not mix them with RoboStack.
+    for var in PATH PYTHONPATH LD_LIBRARY_PATH AMENT_PREFIX_PATH CMAKE_PREFIX_PATH COLCON_PREFIX_PATH; do
+        [[ -v "$var" ]] || continue
+        filtered=''
+        IFS=: read -r -a entries <<< "${!var}"
+        for entry in "${entries[@]}"; do
+            case "$entry" in
+                /opt/ros/*|/home/unitree/slam_config/cyclone_go2_B2_ws/install*) continue ;;
+            esac
+            [[ -n "$entry" ]] && filtered="${filtered:+$filtered:}$entry"
+        done
+        export "$var=$filtered"
+    done
+    # The system ROS setup leaves this pointing at /opt/ros; RoboStack's
+    # setup.sh otherwise interprets it as the prefix to source.
+    unset AMENT_CURRENT_PREFIX
     workspace_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)" || return 1
     if [[ -n "${H1_ROS_ENV:-}" ]]; then
         # Robot-side Conda environment.

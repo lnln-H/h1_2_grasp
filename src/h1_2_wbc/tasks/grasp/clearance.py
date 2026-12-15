@@ -151,7 +151,7 @@ class GraspClearanceMixin:
             return False
         # Reuse a checked IK endpoint when available; the target pose and native
         # IK tolerances are unchanged. Cartesian detours are explicitly joint-space.
-        if motion.ik_method == 'cartesian_interpolate':
+        if motion.ik_method in ('cartesian_interpolate', 'foot_cartesian'):
             solution = motion.ik.solve_cartesian(motion.data.qpos, position, rotation,
                                                  site_name, orientation_site)
         elif motion.arm_solution is not None:

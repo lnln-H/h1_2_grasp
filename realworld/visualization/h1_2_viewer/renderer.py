@@ -178,7 +178,7 @@ class Dashboard:
 
     def head_depth(self, depth, intrinsics, frame_id, *, rgb=None, stride=4, max_depth=8.0, elapsed=None):
         self.accept('head_depth')
-        if rgb is not None:
+        if rgb is not None and self.demo:
             self.head_rgb(rgb, elapsed=elapsed)
         if not self.due('head_depth', self.profile.settings['head_camera']['depth_hz'], elapsed):
             return
@@ -186,7 +186,8 @@ class Dashboard:
         points, colors = depth_points(depth, intrinsics, rgb, stride, max_depth)
         self.timestamp(elapsed)
         self.sensors.cloud('head_depth', points, frame_id, colors)
-        self.image('cameras/head/depth', np.asarray(depth, dtype=np.float32), depth=True)
+        if self.demo:
+            self.image('cameras/head/depth', np.asarray(depth, dtype=np.float32), depth=True)
 
     def head_rgb(self, rgb, elapsed=None):
         rgb = np.asarray(rgb)

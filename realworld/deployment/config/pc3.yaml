@@ -1,0 +1,8 @@
+# 本机路径；相对路径以 newton_h1_2_scene 项目根目录为基准。
+bridge_workspace: ~/humanoid_bridge_ws
+tracker_workspace: ~/pose_tracker_ros2
+control_environment: ~/miniforge3/envs/h1_control
+interface: eth10
+ik_method: foot_cartesian
+# 留空时将项目相对路径交给识别端解析；仅兼容旧识别端时填写其模型目录。
+tracker_mesh_directory: ''

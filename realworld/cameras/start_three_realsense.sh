@@ -38,7 +38,8 @@ if [[ -n "${REALSENSE_ROS_SETUP:-}" ]]; then
     source "$REALSENSE_ROS_SETUP"
 else
     source /home/unitree/miniforge3/etc/profile.d/conda.sh
-    conda activate ros2_humble
+    conda activate pose_tracker
+    source /home/unitree/sensor_py312_ws/install/local_setup.bash
 fi
 export ROS_DOMAIN_ID="${ROS_DOMAIN_ID:-0}" ROS_LOCALHOST_ONLY=0 RMW_IMPLEMENTATION=rmw_cyclonedds_cpp
 interface="${REALSENSE_DDS_INTERFACE:-eth10}"

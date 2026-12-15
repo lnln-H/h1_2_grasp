@@ -47,6 +47,8 @@ class TaskCommand:
     reset_vision: bool
     request_image: bool
     vision_diagnostics: dict | None = None
+    cartesian_torque: np.ndarray | None = None
+    cartesian_sample_time: float | None = None
 
 
 def hand_joint_names(side):
@@ -75,6 +77,49 @@ def body_transform(data, name):
     result = np.eye(4)
     result[:3, :3] = body.xmat.reshape(3, 3)
     result[:3, 3] = body.xpos
+    return result
+
+
+def cartesian_waypoint_torque(motion, settings):
+    """Additional waist/right-arm torque in the anchored right-foot frame.
+
+    The adapter model has a floating base, so mj_jacSite/mj_jacBody return the
+    full floating-base Jacobian. Subtracting the right-foot motion expresses
+    the error/twist in the planted-foot task frame and zeroes the base columns.
+    Only the actuated torso/right-arm columns are passed to J^T wrench; the
+    base and leg joints are never commanded by this term.
+    """
+    waypoint = getattr(motion, 'current_cartesian_waypoint', None)
+    if (motion.ik_method != 'foot_cartesian' or motion.arm_goal is None
+            or getattr(motion, '_clearance_route', None) is not None or waypoint is None
+            or waypoint['segment'] is not motion._cartesian_segment
+            or waypoint['site_name'] != 'grasp_site' or not waypoint['orientation_site']):
+        return None
+    from cartesian_torque import cartesian_pd_torque
+    model, data = motion.model, motion.data
+    site_id = model.site('grasp_site').id
+    foot_id = model.body('right_ankle_roll_link').id
+    site = data.site('grasp_site')
+    jacp = np.zeros((3, model.nv)); jacr = np.zeros((3, model.nv))
+    footp = np.zeros((3, model.nv)); footr = np.zeros((3, model.nv))
+    mujoco.mj_jacSite(model, data, jacp, jacr, site_id)
+    mujoco.mj_jacBody(model, data, footp, footr, foot_id)
+    r = site.xpos - data.body('right_ankle_roll_link').xpos
+    skew = np.array([[0., -r[2], r[1]], [r[2], 0., -r[0]], [-r[1], r[0], 0.]])
+    relative_jacobian = np.vstack((jacp - footp + skew @ footr, jacr - footr))
+    dofs = model.jnt_dofadr[motion.jids[motion.ik_joints]]
+    twist = relative_jacobian @ data.qvel
+    added = cartesian_pd_torque(site.xpos, site.xmat.reshape(3, 3), waypoint['position'],
+        waypoint['rotation'], relative_jacobian[:, dofs], twist,
+        float(settings['linear_stiffness']), float(settings['angular_stiffness']),
+        float(settings['linear_damping']), float(settings['angular_damping']),
+        float(settings['max_joint_torque']))
+    result = np.zeros(len(JOINT_NAMES))
+    for index, value in zip(motion.ik_joints, added):
+        name = motion.names[index]
+        if name != 'torso_joint' and not name.startswith('right_'):
+            raise ValueError(f'Unexpected Cartesian compensation joint: {name}')
+        result[JOINT_NAMES.index(name)] = value
     return result
 
 
@@ -123,6 +168,7 @@ class RealTaskAdapter:
             self.config.task.verification_mode = settings['grasp_verification']
             self.config.task.hand_feedback_checks_enabled = bool(settings.get('hand_feedback_checks_enabled', True))
             self.config.task.motion_feedback_checks_enabled = bool(settings.get('motion_feedback_checks_enabled', True))
+            self.config.task.hand_interpolation_enabled = False
             if self.config.task.finish_return_arm is None:
                 self.config.task.finish_return_arm = {
                     name: float(settings['default_q'][i]) for i, name in enumerate(JOINT_NAMES)
@@ -131,8 +177,8 @@ class RealTaskAdapter:
                 # Finish must restore the waist as well as lower the arm.
                 self.config.task.finish_return_arm['torso_joint'] = float(
                     settings['default_q'][JOINT_NAMES.index('torso_joint')])
-            # A normalized hand command can travel at most 1.0, at the real
-            # interface's speed. Do not leave release before that ramp fits.
+            # Retain the existing release dwell even though the command is now
+            # sent directly; it is not evidence of measured hand arrival.
             self.config.task.finish_open_seconds = max(
                 float(self.config.task.finish_open_seconds), 1.0 / float(settings['max_hand_speed']))
             print('[real grasp] '
@@ -320,9 +366,24 @@ class RealTaskAdapter:
         if snapshot.finish_requested and not self.task.stage.startswith('FINISH_'):
             self.task.begin_finish(state)
         requested, _ = self.task.camera_request(state)
+        pose_diagnostics = {
+            'task_requested_object': requested == 'object',
+            'snapshot_has_pose': state.object_position is not None,
+            'image_stamp': snapshot.image_stamp,
+            'task_ready_since': self.vision_ready_since,
+        }
         if requested == 'object':
             if self.vision_ready_since is None:
                 self.vision_ready_since = snapshot.ros_time
+            pose_diagnostics['task_ready_since'] = self.vision_ready_since
+            if state.object_position is None:
+                pose_diagnostics['reason'] = '等待PC3提供本轮可接受的位姿'
+            elif snapshot.image_stamp is None:
+                pose_diagnostics['reason'] = '位姿缺少图像时间戳'
+            elif snapshot.image_stamp < self.vision_ready_since:
+                pose_diagnostics['reason'] = '位姿图像早于任务开始请求，等待更新帧'
+            else:
+                pose_diagnostics['reason'] = '本次快照已提供给共同任务'
             if (state.object_position is not None and snapshot.image_stamp is not None
                     and snapshot.image_stamp >= self.vision_ready_since):
                 state = replace(state, object_pose_trusted=True, object_observation={
@@ -331,12 +392,12 @@ class RealTaskAdapter:
                     'source': 'foundationpose',
                     'frame': 'task_ground',
                     'camera_position': self.image_camera_position,
-                    'reported_position': snapshot.object_in_pelvis[:3, 3].copy(),
-                    'reported_quaternion': Rotation.from_matrix(
-                        snapshot.object_in_pelvis[:3, :3]).as_quat()[[3, 0, 1, 2]],
-                    'reported_frame': 'pelvis',
+                    'reported_position': state.object_position.copy(),
+                    'reported_quaternion': state.object_quaternion.copy(),
+                    'reported_frame': 'task_ground',
                 })
         else:
+            pose_diagnostics['reason'] = '共同任务尚未请求物体位姿（等待观察姿态或延时）'
             self.vision_ready_since = None
         action = self.task.act(state)
         # Map by joint name, never by the model's arbitrary actuator order.
@@ -349,12 +410,19 @@ class RealTaskAdapter:
         if reset:
             self.vision_ready_since = None
         request_image = self.task.camera_request(state)[0] == 'object'
+        compensation = self.settings.get('cartesian_compensation', {})
+        extra = None
+        if (compensation.get('enabled', False) and not self.task.finished
+                and not self.task.stage.startswith('FINISH_')):
+            extra = cartesian_waypoint_torque(self.task.motion, compensation)
         return TaskCommand(
             self.task.stage, np.array([targets[name] for name in JOINT_NAMES]), hand,
             self.task.finished and not self.task.success and self.task.stage != 'FINISH_DONE', self.task.reason,
             self.task.success, self.task.verification_status, reset, request_image,
-            (dict(getattr(self.task, 'vision_observation_diagnostics', {}))
+            ({**dict(getattr(self.task, 'vision_observation_diagnostics', {})),
+              'task_pose': pose_diagnostics}
              if self.task.stage == 'VISION_OBSERVE' else None),
+            extra, snapshot.time if extra is not None else None,
         )
 
     def close(self):

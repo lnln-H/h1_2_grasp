@@ -34,6 +34,8 @@ class VisionGraspMixin:
         cfg = self.cfg
         observation = self.state.object_observation
         if observation:
+            # Freeze measured right-hand orientation before optional preparation moves.
+            self.observation_reference_rotation = self.motion.data.site('grasp_site').xmat.reshape(3, 3).copy()
             self.position = observation["position"].copy()
             quaternion = np.asarray(observation.get("quaternion"), dtype=float)
             norm = np.linalg.norm(quaternion)
@@ -80,7 +82,9 @@ class VisionGraspMixin:
                 object_position=self.position.copy(),
                 object_quaternion=quaternion.copy(),
             )
-            if getattr(self, 'observation_hand_shape_index', 0) > 0:
+            thumb_index = self.motion.names.index('right_thumb_2_joint')
+            thumb_open = float(self.motion.model.jnt_range[self.motion.jids[thumb_index], 0])
+            if float(self.motion.target[thumb_index]) > thumb_open:
                 self._open_observation_thumb()
             else:
                 self._continue_after_observation()
@@ -102,24 +106,14 @@ class VisionGraspMixin:
             self._finish_vision_localization()
 
     def _open_observation_thumb(self):
-        """Finish the thumb command ramp while the arm stays at observation."""
+        """Open the thumb and continue without a separate timed wait."""
         motion = self.motion
         index = motion.names.index('right_thumb_2_joint')
         goal = float(motion.model.jnt_range[motion.jids[index], 0])
-        start = max(float(motion.target[index]), float(motion.data.qpos[motion.qadr[index]]))
         motion.hold_arm_current()
         motion.set_hand_targets({'right_thumb_2_joint': goal})
-        speed = self.cfg.get('vision_thumb_open_speed_rad_s')
-        if speed is None:
-            speed = self.config.controller.hand.speed
-        self.vision_thumb_open_duration = max(0.0, start - goal) / float(speed) + 0.1
-        self.transition('VISION_OPEN_THUMB')
-        print('saved-pose grasp: opening observation thumb before arm motion; '
-              f'wait={self.vision_thumb_open_duration:.2f}s', flush=True)
-
-    def _tick_observation_thumb_open(self, elapsed):
-        if elapsed >= self.vision_thumb_open_duration:
-            self._continue_after_observation()
+        print('saved-pose grasp: opening observation thumb; continuing without timed wait', flush=True)
+        self._continue_after_observation()
 
     def _move_to_vision_chest_pose(self):
         """Freeze localization, return to a joint-space chest pose, then plan."""
