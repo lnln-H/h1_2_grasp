@@ -72,4 +72,4 @@ h1-2-viewer --demo --serve --language zh
 
 在查看器终端按 Ctrl+C；身体控制程序和设备驱动保持原状。
 
-[头部相机启动](docs/HEAD_CAMERA.md) · [MID360 显示启动](docs/MID360_LIVE.md) · [真机启动](../README.md)
+[相机与雷达启动](../deployment/DAILY_STARTUP_TMUX.md) · [MID360 建图与定位](../localization/README.md) · [真机启动](../README.md)

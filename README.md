@@ -1,73 +1,63 @@
-# H1-2 操作项目
+# H1-2 抓取与导航
 
-Unitree H1-2＋Inspire FTP Hand 的抓取、仿真、手眼标定与只读可视化。真机和仿真通过各自适配器调用同一套抓取状态机、运动规划和 IK。
+面向 Unitree H1-2 和 Inspire FTP 手的抓取、直线导航与仿真项目。真机和仿真共享抓取状态机、运动规划与 IK；真机通过适配器接入机器人反馈、相机和硬件命令。
 
-## 真机部署
+## 功能
 
-PC3 负责外部 bridge、站立与任务控制，PC5 负责硬件和视觉识别，Laptop 负责框选与可视化。完整的三机分工、模式和操作步骤统一见 [系统架构](realworld/deployment/ARCHITECTURE.md) 与 [日常启停](realworld/deployment/DAILY_STARTUP_TMUX.md)。三机联调与真机抓取尚未验收。
+- **抓取与示教**：任务目录管理物体、相机、姿态和调参；支持 `stand`、`teach`、`grasp` 三种控制模式。
+- **视觉识别**：PC5 运行 SAM2 和 FoundationPose；笔记本负责人工框选及只读可视化。
+- **建图与直线导航**：PC5 使用 MID-360、LIO-SAM 建图和定位；笔记本地图选点，控制机执行直线导航。
+- **仿真**：通过 Newton / MuJoCo 运行共同抓取任务，支持场景采样、抓姿调试和可视化。
 
-## 按任务查阅
+当前真机抓取为 `attempt_only`：运动、手指实测到位及模型几何检查已关闭，`HOLD_UNVERIFIED` 表示抓取结果待验证。直线导航不检测障碍物；三机联调、真机抓取和导航尚待现场验证。
 
-| 操作 | 文档 |
+## 系统分工
+
+| 设备 | 作用 |
 | --- | --- |
-| 真机启动、参数与部署状态 | [真机运行](realworld/README.md) · [部署导航](realworld/deployment/README.md) |
-| 新 IK＋FoundationPose 固定骨盆/站立仿真、成功率统计 | [仿真运行](docs/simulation.md) |
-| 纸盒抓姿调整与保存 | [手部调姿](docs/hand_grasp.md) |
-| 真机示教与物块抓取 | [真机抓取接口](realworld/grasp/README.md) |
-| 相机采集与外参求解 | [手眼标定](docs/hand_eye.md) |
-| 只读显示机器人和传感器 | [查看器](realworld/visualization/README.md) |
-| 纸盒尺寸、位姿实验 | [纸盒](docs/paperbox_grasp.md) · [位姿对照](docs/pose_shape_experiment.md) |
-| 找代码、改参数 | [代码架构](docs/architecture.md) · [配置](config/README.md) · [真机任务与调参](realworld/grasp/tasks/README.md) |
+| 控制机（现有 PC3；新机器人对应 PC4） | 外部 bridge、站立策略、示教、抓取和可选直线导航 |
+| PC5 | 相机、灵巧手、MID-360、识别和定位 |
+| 笔记本 | 对时、人工框选、地图选点和只读查看器 |
 
-## 代码架构
+## 开始使用
 
-共同流程为：平台观测 → `TaskState` → `tasks/grasp/GraspTask` → 共同运动与 IK → 平台命令接口。抓取阶段只在共同任务中维护；真机适配不推进仿真物理。
+1. 准备控制机 ROS / `h1_control` 环境、外部 bridge 和 tracker 消息接口；PC5 准备驱动、`pose_tracker` 环境、识别权重及建图定位依赖。详见[环境](realworld/env/README.md)、[部署](realworld/deployment/README.md)和[地图与导航](realworld/localization/README.md)。
+2. 在控制机选择 `realworld/grasp/tasks/<任务>/`，按实际机器人核对相机、手眼标定和示教姿态。示教与抓取使用同一任务目录。
+3. 按[日常启停](realworld/deployment/DAILY_STARTUP_TMUX.md)完成对时，启动 PC5 硬件和识别、控制机运控与笔记本窗口。新机器人控制机的地址、网卡和路径以现场配置为准。
+4. 需要导航时按[地图与导航](realworld/localization/README.md)启动 PC5 定位并在笔记本选点；到点后现场确认停稳和目标位置，再触发抓取。
 
-| 目录 | 职责 |
-| --- | --- |
-| `src/h1_2_wbc/tasks/` | 共同任务生命周期、观测契约与抓取状态机 |
-| `src/h1_2_wbc/planning/`、`kinematics/`、`control/` | 运动插补、抓姿排序、路径规划、IK、PD 与腿部策略推理 |
-| `src/h1_2_wbc/model_builders/`、`assets/` | 模型装配、机器人、场景与策略资源 |
-| `src/h1_2_wbc/perception/` | 共同位姿几何和手眼标定算法 |
-| `src/h1_2_wbc/simulation/` | 物理推进、采样、评估、相机、运行循环和显示适配 |
-| `realworld/` | 真机观测与命令接口、硬件配置、相机、标定采集、查看器和部署 |
-| `experiments/` | 抓取和开关仿真薄入口 |
-| `scripts/` | 抓姿编辑、离线标定、IK 和分析工具 |
-| `config/` | 共同任务 profile、IK 与仿真参数 |
-| `assets/objects/`、`grasp_poses/` | [物体主配置](assets/objects/README.md)与抓姿模板 |
-| `tests/` | 离线回归测试 |
-| `outputs/` | 运行结果、生成资源及需保留的标定会话 |
-
-更多子模块见[实现库说明](src/h1_2_wbc/README.md)。原 `deployment/` 和顶层 `visualization/` 已迁入 `realworld/`；原通用目录中的仿真实现已集中到 `simulation/`。
-
-## 外部依赖与运行环境
-
-本仓库位于 `/home/lnln/sim/newton_h1_2_scene`；父目录 `sim/` 是工作区，包含独立依赖和交付资产。
-
-| 位置 | 用途 |
-| --- | --- |
-| `../sairol_ws/` | 外部 bridge 工作空间；源码基线 `fdf89e9`，本项目不复制 C++ 源码、补丁或构建器 |
-| `/home/lnln/pose_tracker_ros2` | 独立视觉仓库，提供识别节点及 `pose_tracker_msgs` 接口 |
-| `/home/lnln/pose-tracker-weights` | 控制电脑识别权重；PC5 使用其已有 tracker cache |
-| `../h1_2_policy_*_nominal/` | 策略来源包；当前运行使用项目内绑定的 15919 策略 |
-| `../deployment_packages/` | 离线交付与恢复资产，独立于日常源码 |
-
-当前策略为 `assets/standing/policy_model_15919.onnx`（相对 `src/h1_2_wbc/`），输入 339 维、输出 12 腿关节、50 Hz；来源和绑定参数见[资产来源](src/h1_2_wbc/assets/ASSET_SOURCE.md)。外部 bridge 保持独立，已有现场参数差异不在本项目清理时回退。
-
-日常复用已有环境。PC3 使用 `h1_control`，PC5 按现场配置加载驱动和 `pose_tracker` 识别环境；控制电脑复用现有 Pixi 环境。路径覆盖见[环境加载](realworld/env/README.md)。普通非 ROS 环境首次安装可用：
+仅检查任务配置和模型时，在已准备好的控制环境执行：
 
 ```bash
-uv sync --python 3.12 --extra newton --extra vision
+cd /path/to/newton_h1_2_scene
+bash realworld/grasp/run.sh --task-dir realworld/grasp/tasks/silver_block --check
 ```
 
-已有 Pixi / ROS 环境按[仿真手册](docs/simulation.md)加载；不要在其中执行精确 `uv sync`，以免移除 Conda 管理的 ROS 包。
+`--check` 不初始化 ROS、不发送机器人命令。普通非 ROS 仿真环境可按 [仿真启动](docs/simulation.md)准备；已有 Pixi / ROS 环境继续使用现有环境。
 
-## 配置与数据保留
+## 文档
 
-- 物体尺寸以 `assets/objects/` 为准；共同任务和仿真参数在 `config/`。
-- 真机硬件、话题、标定和调参位于所选 `realworld/grasp/tasks/<任务>/`，不由仿真加载。
-- 加载器会叠加任务内 `tuning_taught.yaml`；覆盖及其引用的 `taught/pair_*.json` 是有效运行输入，需成套保留。
-- `outputs/hand_eye_real/` 保存原始标定图像与结果；当前配置记录的来源为 `session_01/result.json`。不能将整个 `outputs/` 当作缓存清空。
-- `.pixi/`、`.venv/`、外部工作空间 `install/` 和查看器模型属于现有运行依赖，清理历史输出时保留。
+| 需求 | 入口 |
+| --- | --- |
+| 启动、遥控和停机 | [日常启停](realworld/deployment/DAILY_STARTUP_TMUX.md) |
+| 示教、任务与控制 | [示教](realworld/grasp/TEACHING.md) · [任务配置](realworld/grasp/tasks/README.md) · [控制逻辑](realworld/grasp/CONTROL.md) |
+| 相机、识别和查看器 | [视觉链路](realworld/grasp/PERCEPTION.md) · [手眼标定](docs/hand_eye.md) · [查看器](realworld/visualization/README.md) |
+| PC5 建图、定位和导航 | [地图与导航](realworld/localization/README.md) |
+| 安装、环境与系统分工 | [部署](realworld/deployment/README.md) · [环境](realworld/env/README.md) · [系统架构](realworld/deployment/ARCHITECTURE.md) |
+| 仿真与代码 | [仿真启动](docs/simulation.md) · [代码架构](docs/architecture.md) · [配置](config/README.md) |
 
-启动命令、遥控使能和停止顺序以当前真机手册为准；离线测试不替代实机验收。
+## 目录
+
+```text
+realworld/                真机控制、设备、定位、标定与部署
+src/h1_2_wbc/tasks/grasp/ 真机与仿真共用的抓取阶段
+src/h1_2_wbc/             规划、IK、策略、模型与仿真适配
+config/                   共同任务与仿真配置
+assets/objects/           物体配置与资产
+experiments/、scripts/    仿真入口与辅助工具
+docs/                     仿真、标定与代码说明
+```
+
+bridge 和 `pose_tracker_ros2` 是外部依赖。真机默认从外部 bridge 工作空间加载接口和关节配置，可通过 `H1_BRIDGE_WORKSPACE` 选择其他已构建工作空间。`task.yaml` 内默认策略为 15919；[日常启动示例](realworld/deployment/DAILY_STARTUP_TMUX.md)显式选择 23551。策略参数以实际任务、launch 参数和启动日志为准。
+
+任务目录的 `tuning_taught*.yaml` 及引用的 `taught/` 姿态文件、`outputs/hand_eye_real/` 的原始标定数据、已有 Python 环境和外部工作空间均是运行或恢复资产，请按需要保留。

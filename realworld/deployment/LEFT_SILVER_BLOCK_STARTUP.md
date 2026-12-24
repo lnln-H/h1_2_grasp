@@ -1,112 +1,46 @@
-# 左手抓银块｜PC4 + PC5 启停
+# 现有 PC4 左手抓银块
 
-[银块任务](../grasp/tasks/silver_block/task.yaml)默认用左手和头部相机。PC4 默认使用站立策略 `23551` 和 `foot_cartesian`。直接复用右手示教的预抓取和抓取姿态。
+本页适用于现有 x86 PC4。新机器人 PC4 若承担原 PC3 的 ARM 运控职责，按[日常启停](DAILY_STARTUP_TMUX.md)中的 PC3 流程配置，核对目标机环境、网卡和 bridge 工作空间。
 
-**只重启运控**时，如果本次上电已对时、PC5 硬件和识别都在运行、笔记本两个窗口已打开，先停控并退出旧运控进程，再直接看第 4 步。
+## 启动
 
-**启动前确认右腕 26 号电机的 `0x200` 故障已解除。** 默认姿态和站立仍会控制右臂。做好现场支撑，故障未解除时不要使能。
+1. 按[日常启停](DAILY_STARTUP_TMUX.md)对时，启动 PC5 硬件、识别及笔记本查看器和框选窗口。现有 PC4 示例地址为 `unitree@192.168.123.164`，PC5 为 `unitree@192.168.123.165`；以现场地址为准。已有 tmux 会话先重连，避免重复启动。
+2. 确认右腕 26 号电机 `0x200` 故障已解除，做好现场支撑。默认姿态和站立仍会控制右臂。
+3. 在 PC4 登录并创建或重连运控会话：
 
-每个终端都从笔记本打开。SSH 登录成功后再执行下一段。已有 tmux 会话时用 `tmux ls` 查看，用 `tmux attach -t 会话名` 重连，避免重复启动。
+   ```bash
+   ssh unitree@192.168.123.164
+   tmux new -s h1_pc4
+   ```
 
-## 1｜笔记本对时
+4. 在会话中启动运控：
 
-每次上电执行，两次均通过后继续。
+   ```bash
+   cd ~/sim/newton_h1_2_scene
+   source realworld/env/activate_ros2.sh
+   export H1_CONTROL_MODE=grasp
+   export H1_OBSERVATION_CAMERA=head
+   export H1_TASK_DIR="$PWD/realworld/grasp/tasks/silver_block"
+   ros2 launch realworld/deployment/pc4_control.launch.py
+   ```
 
-```bash
-cd /home/lnln/sim/newton_h1_2_scene
-H1_ROBOT_SSH=unitree@192.168.123.164 bash realworld/connect_robot.sh --sync-only
-H1_ROBOT_SSH=unitree@192.168.123.165 bash realworld/connect_robot.sh --sync-only
-```
+银块任务默认使用左手和头部相机，旧右手示教数据会按[控制逻辑](../grasp/CONTROL.md)镜像。PC4 默认策略为 `23551`、IK 为 `foot_cartesian`；可通过 `policy` 参数覆盖策略。核对日志中的 `Grasp side: left`、`Observation camera: head` 和策略路径。
 
-## 2｜PC5 启动头部相机、灵巧手和雷达
+只重启运控时，若本次上电已对时，PC5 和笔记本窗口均在运行，先停控并退出旧运控进程，再从第 3 步继续。
 
-```bash
-ssh unitree@192.168.123.165
-```
+## 抓取与停机
 
-进入 PC5 后创建会话。
+按[日常遥控和停机步骤](DAILY_STARTUP_TMUX.md#遥控器)接管、启用站立策略、框选和抓取。`X` 或 `B` 请求抓取收尾，停控使用 `L1+Up+A` 或 `L2+Up+Left`；确认 `Stopped robot control.` 后退出进程。出现 `BODY STOP NOT CONFIRMED` 时按现场停机流程处理。
 
-```bash
-tmux new -s h1_pc5_hw
-```
+当前任务为 `attempt_only`，运动、手指实测到位及模型几何检查已关闭。`HOLD_UNVERIFIED` 表示抓取结果待验证，现场须确认实际姿态和抓取状态。
 
-在会话中执行，确认驱动启动正常后保留该终端。
+## 代码比对与更新
 
-```bash
-source ~/miniforge3/etc/profile.d/conda.sh
-conda activate pose_tracker
-ros2 launch ~/sim/newton_h1_2_scene/realworld/deployment/pc5_drivers.launch.py
-```
+以笔记本当前工作区为准，分别列出本地新增、内容不同和仅目标机存在的文件：
 
-## 3｜PC5 启动 SAM2 和 FoundationPose
+| 机器 | 比对范围 |
+| --- | --- |
+| 控制机 | 运控、共同抓取代码、任务配置、启动入口、策略 ONNX 和 YAML、`pose_tracker_msgs` |
+| PC5 | 识别入口、框选协调器、物体清单和 mesh、`pose_tracker_ros2` 的 `src/` 和 `core/` |
 
-另开一个笔记本终端，重新登录 PC5。
-
-```bash
-ssh unitree@192.168.123.165
-```
-
-确认提示符是 `unitree@unitree-b2-nx5`，再创建会话。
-
-```bash
-tmux new -s h1_pc5_vision
-```
-
-在会话中执行。默认使用头部相机。
-
-```bash
-source ~/miniforge3/etc/profile.d/conda.sh
-conda activate pose_tracker
-ros2 launch ~/sim/newton_h1_2_scene/realworld/deployment/pc5_foundationpose.launch.py
-```
-
-## 4｜PC4 启动 bridge 和运控
-
-```bash
-ssh unitree@192.168.123.164
-```
-
-进入 PC4 后创建会话。若已在原会话内退出旧进程，直接执行下一段运控命令。
-
-```bash
-tmux new -s h1_pc4
-```
-
-```bash
-cd ~/sim/newton_h1_2_scene
-source realworld/env/activate_ros2.sh
-export H1_CONTROL_MODE=grasp
-export H1_OBSERVATION_CAMERA=head
-export H1_TASK_DIR="$PWD/realworld/grasp/tasks/silver_block"
-ros2 launch realworld/deployment/pc4_control.launch.py
-```
-
-核对日志中的 `Grasp side: left`、`Observation camera: head` 和 `policy_model_23551.onnx`。若侧别或策略不符，先退出检查任务目录和启动参数。
-
-## 5｜笔记本打开两个窗口
-
-在笔记本本地终端启动可视化。
-
-```bash
-cd /home/lnln/sim/newton_h1_2_scene
-bash realworld/deployment/laptop.sh viewer
-```
-
-另开一个本地终端启动框选窗口。
-
-```bash
-cd /home/lnln/sim/newton_h1_2_scene
-bash realworld/deployment/laptop.sh manual
-```
-
-## 6｜遥控抓取和停机
-
-1. 按 `L2 + R2`，等待接管确认。
-2. 按 `L2 + START`，等默认姿态过渡结束。
-3. 摇杆回中，按 `L1 + R1 + A` 启用站立策略。
-4. 按 `X` 开始抓取。首次观察在笔记本拖框选中银块并确认。后续可复用首帧参考，识别重启后重新框选。
-5. 按 `X` 或 `B` 请求收尾。**B 不会停控。**
-6. 做好支撑，按 `L1 + ↑ + A` 或 `L2 + ↑ + ←` 停控。确认 PC4 显示 `Stopped robot control.`。若显示 `BODY STOP NOT CONFIRMED`，按现场停机流程处理。
-7. 依次在 PC4 运控、PC5 识别、PC5 硬件终端按 `Ctrl+C`，等进程退出。按 `Ctrl+B` 再按 `D` 只会离开 tmux，程序仍在运行。
-
-当前为 `attempt_only`，运动和手指实测到位检查、模型几何检查均关闭。`HOLD_UNVERIFIED` 不代表已抓稳。
+单独核对各机配置、标定和示教数据；只同步需要更新的文件，保留机器专属修改。按差异重建受影响的 ROS 包，复查并记录更新文件。完成同步后再按现场流程验证三机通信与真机抓取。

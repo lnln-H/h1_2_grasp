@@ -1,6 +1,6 @@
 # 真机日常启停
 
-以下用头部相机抓纸盒。首次部署先核对[三机配置](ARCHITECTURE.md)、网络和现场支撑。三机联调和真机抓取尚未验证。
+以下示例用头部相机抓银块。首次部署先核对[三机配置](ARCHITECTURE.md)、网络和现场支撑。三机联调和真机抓取尚未验证。
 
 **已有 tmux 会话就重连，避免重复启动。** 按 `Ctrl+b`，松开后按 `d`，程序会继续运行。
 
@@ -8,7 +8,7 @@
 
 ## 终端 1｜Laptop 对时
 
-每次上电执行，两次都通过后再继续。对时以亚秒精度设置，验证时差估计值与测量不确定度之和须不超过 0.25 秒；这不保证后续不会漂移。不要在机器人运动或依赖时间戳的进程运行期间调整系统时钟。
+每次上电执行，两次都通过后再继续。对时以亚秒精度设置，验证时差估计值与测量不确定度之和须不超过 0.25 秒；运行期间仍可能产生时钟漂移。机器人运动或依赖时间戳的进程运行时，禁止调整系统时钟。
 
 ```bash
 cd /home/lnln/sim/newton_h1_2_scene
@@ -90,7 +90,7 @@ POLICY_ID=23551                      # 可选 18463、21007、23551
 export H1_STANDING_POLICY=/home/unitree/sim/h1_2_policy_${POLICY_ID}_nominal/policy_model_${POLICY_ID}.onnx
 ```
 
-- 银块用 `silver_block` 替换目录末尾的 `paper_box_head`，按[任务配置](../grasp/tasks/README.md)核对相机。示教和抓取用同一目录，抓取前须完成示教。
+- 示例已选择 `silver_block`；切换物体时选择对应的任务目录，按[任务配置](../grasp/tasks/README.md)核对相机。示教和抓取用同一目录，抓取前须完成示教。
 - 切换策略只改 `POLICY_ID`，重新执行上面的变量设置。ONNX 旁须有同名 YAML。23551 已通过离线推理，尚未真机验证。
 
 **示教模式**请在启动前将 `H1_CONTROL_MODE` 改为 `teach`，按[示教操作文档](../grasp/TEACHING.md)记录物体、预抓取位和抓取位。
@@ -103,7 +103,7 @@ ros2 launch /home/unitree/sim/newton_h1_2_scene/realworld/deployment/pc3.launch.
 
 启动后需用遥控器使能。切换模式、任务或策略前，先停控并退出旧进程。
 
-抓取模式下先导航到桌前时，地图页显示 `result: reached` 只代表定位判断到点；现场确认机器人实际停稳、桌面和目标位置后，再按 `X` 启动现有抓取流程。导航中按 `X` 或 `B` 只取消导航；待停稳后需另按 `X`。抓取仍为 `attempt_only`，并非已验证实测抓稳。
+抓取模式先导航到桌前时，`result: reached` 表示定位判断到点。现场确认机器人实际停稳、桌面和目标位置后，再按 `X` 抓取。导航中按 `X` 或 `B` 取消导航；停稳后另按 `X`。抓取为 `attempt_only`，抓稳状态待现场验证。
 
 ## 终端 4｜Laptop 可视化
 
@@ -133,7 +133,7 @@ bash realworld/deployment/laptop.sh manual
 | 示教 | `X` 重新观察，`B` 保持，按住 `L2+Y` 柔顺示教，松开后按[示教步骤](../grasp/TEACHING.md)保存 |
 | 停控 | `L1+Up+A` 或 `L2+Up+Left` |
 
-当前为 `attempt_only`，已关闭运动、手指实测到位及模型几何检查。`HOLD_UNVERIFIED` 不代表抓稳，命令完成不代表实测到位。详见[控制说明](../grasp/CONTROL.md)。
+当前为 `attempt_only`，运动、手指实测到位及模型几何检查已关闭。`HOLD_UNVERIFIED` 表示抓取结果待验证；命令完成后须现场确认实际位置。详见[控制说明](../grasp/CONTROL.md)。
 
 ## 查看和重连
 

@@ -2,15 +2,6 @@
 
 ## 仅验证笛卡尔 IK
 
-无需启动物理仿真、FoundationPose 或 bridge，可运行独立的运动学检查：
-
-```bash
-cd /home/lnln/sim/newton_h1_2_scene
-PYTHONPATH=src .pixi/envs/default/bin/python scripts/check_foot_cartesian_ik.py
-```
-
-脚本按顺序检查三个相对初始 `grasp_site` 的世界系平移目标，姿态保持初始姿态。可重复传入 `--point DX DY DZ` 指定目标偏移，单位米。它使用 `foot_cartesian` 路点 IK、零空间参考、0.05 m/s 插补和 0.02 rad 关节目标截断；启用浮动骨盆和腰部 IK，仍保留腰部 ±30° 及模型关节限位。脚本假设关节目标立即被完美跟踪，人工改变右膝并以固定右脚 FK 重建浮动骨盆，输出末端误差、骨盆移动、腰角、足部误差及最大关节步长。这是运动学检查，不能验证动力学、足底接触、稳定性、实测跟踪、碰撞安全或真机抓取。
-
 固定骨盆下可用以下入口观察插值目标：
 
 ```bash

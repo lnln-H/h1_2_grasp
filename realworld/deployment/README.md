@@ -1,8 +1,6 @@
 # 真机部署导航
 
-[左手抓银块｜PC4 + PC5 启停](LEFT_SILVER_BLOCK_STARTUP.md)
-
-新机器人用 [PC4 / PC5 代码比对与更新](PC4_PC5_EXISTING_ROBOT.md)。以下为原 PC3 / PC5 部署资料。
+[现有 x86 PC4 左手抓银块启停及代码比对](LEFT_SILVER_BLOCK_STARTUP.md)。新机器人 PC4 若承担原 PC3 的 ARM 运控职责，参照 [tmux 启停流程](DAILY_STARTUP_TMUX.md)中的 PC3 配置，并按新机实际环境调整。
 
 当前分工为 PC3 运控、PC5 传感器与识别、笔记本人工框选与只读可视化。原 PC3 机器的日常操作见 [tmux 启停流程](DAILY_STARTUP_TMUX.md)。
 
