@@ -11,6 +11,5 @@
 | 物体注册、框选和位姿 | [视觉链路](PERCEPTION.md) |
 | 任务配置与数据 | [任务目录与调参](tasks/README.md) |
 | 共同抓取阶段 | [GraspTask](../../src/h1_2_wbc/tasks/grasp/README.md) |
-| 旧入口及历史参数记录 | [历史抓取说明](../deployment/history/GRASP_LEGACY.md) |
 
 当前任务为 `attempt_only`，达到 `HOLD_UNVERIFIED` 不表示已验证抓牢；三机联调和真机抓取尚需验证。旧 `--config` 及自动提示路径仍保留兼容，日常使用任务目录。具体运行参数以所选任务配置和启动日志为准。

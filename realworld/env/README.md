@@ -35,7 +35,7 @@ source realworld/env/setup_unitree.sh
 
 ## 硬件与环境加载逻辑
 
-PC5 `pc5_drivers.launch.py` 通过配置的驱动目录执行 `pc5.sh cameras --right --head`、`pc5.sh hands` 和可选 `pc5.sh lidar`；具体相机序列号、串口和雷达设置由现场驱动配置决定。`pc5_foundationpose.launch.py` 单独激活 PC5 tracker 环境、加载其安装空间并绑定右腕 RGB、对齐深度和相机内参。两者独立运行和停止；不会自动互相重启。
+PC5 `pc5_drivers.launch.py` 通过配置的驱动目录执行 `pc5.sh cameras --head`、`pc5.sh hands` 和可选 `pc5.sh lidar`；具体相机序列号、串口和雷达设置由现场驱动配置决定。`pc5_foundationpose.launch.py` 单独激活 PC5 tracker 环境、加载其安装空间并绑定所选相机的 RGB、对齐深度和相机内参。两者独立运行和停止；不会自动互相重启。
 
 PC3 `grasp/run.sh` 先加载 `activate_ros2.sh`：选择 `H1_ROS_ENV` 或项目 Pixi、清除冲突的旧 ROS 路径并设置 CycloneDDS；存在 tracker 安装空间时加载其接口，随后 `setup_unitree.sh` 通过 `H1_BRIDGE_WORKSPACE` 加载外部 bridge 安装并设置项目 Python 路径。设备配置/驱动就绪由各机日志和控制侧检查确认，不由环境加载成功推断。现场 ROS domain 和网卡须一致，图像与关节匹配依赖时钟同步。
 

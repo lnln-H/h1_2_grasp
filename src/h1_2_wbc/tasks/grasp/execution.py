@@ -1,9 +1,24 @@
 """Execute the saved grasp stages and verify contact and lift."""
 
+from datetime import datetime
+from pathlib import Path
+
 import numpy as np
 from scipy.spatial.transform import Rotation, Slerp
 from h1_2_wbc.tasks.state import hand_object_contacts
 from h1_2_wbc.planning.grasp.geometry import above_object_target
+
+
+def _log_pregrasp(message):
+    try:
+        path = Path.home() / ".ros/log/pregrasp.log"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("a", encoding="utf-8") as stream:
+            stream.write(f"{datetime.now().isoformat(timespec='milliseconds')} {message}\n")
+    except OSError as exc:
+        if not getattr(_log_pregrasp, "warned", False):
+            print(f"[预抓取] 日志写入失败 {exc}", flush=True)
+            _log_pregrasp.warned = True
 
 
 class GraspExecutionMixin:
@@ -179,7 +194,7 @@ class GraspExecutionMixin:
         target_rotation = Rotation.from_matrix(getattr(self, 'pregrasp_rotation', self.grasp_rotation))
         rotation_error = actual_rotation * target_rotation.inv()
         orientation_error = float(rotation_error.magnitude())
-        print('\033[36m[pregrasp tracking] frame=task, quaternion=wxyz, error=actual-target; '
+        _log_pregrasp('[pregrasp tracking] frame=task, quaternion=wxyz, error=actual-target; '
               f'actual_xyz_m={np.array2string(site.xpos, precision=6)} '
               f'actual_quat={np.array2string(actual_rotation.as_quat()[[3, 0, 1, 2]], precision=6)}; '
               f'target_xyz_m={np.array2string(self.above_object, precision=6)} '
@@ -187,7 +202,8 @@ class GraspExecutionMixin:
               f'position_error_xyz_m={np.array2string(delta, precision=6)} '
               f'position_error_m={position_error:.6f} '
               f'rotation_error_rotvec_task_rad={np.array2string(rotation_error.as_rotvec(), precision=6)} '
-              f'rotation_error_deg={np.degrees(orientation_error):.3f}\033[0m', flush=True)
+              f'rotation_error_deg={np.degrees(orientation_error):.3f}')
+        ik_summary = '无数据'
         diagnostic = getattr(w, 'pregrasp_ik_diagnostic', None)
         if (getattr(w, 'ik_method', None) == 'foot_cartesian' and diagnostic is not None
                 and diagnostic['segment'] is getattr(w, '_cartesian_segment', None)
@@ -197,15 +213,10 @@ class GraspExecutionMixin:
             ik_rotation = Rotation.from_matrix(diagnostic['rotation'])
             ik_delta = ik_position - self.above_object
             ik_rotation_error = ik_rotation * target_rotation.inv()
-            print('\033[35m[pregrasp IK solution] frame=task, raw_solution_before_output_limit, '
-                  f"phase={diagnostic['phase']:.3f}, converged={diagnostic['converged']}; "
-                  f'ik_xyz_m={np.array2string(ik_position, precision=6)} '
-                  f'ik_quat_wxyz={np.array2string(ik_rotation.as_quat()[[3, 0, 1, 2]], precision=6)} '
-                  f'target_xyz_m={np.array2string(self.above_object, precision=6)} '
-                  f'target_quat_wxyz={np.array2string(target_rotation.as_quat()[[3, 0, 1, 2]], precision=6)} '
-                  f'error_xyz_m={np.array2string(ik_delta, precision=6)} '
-                  f'error_m={np.linalg.norm(ik_delta):.6f} '
-                  f'rotation_error_deg={np.degrees(ik_rotation_error.magnitude()):.3f}\033[0m', flush=True)
+            ik_summary = f"{np.linalg.norm(ik_delta)*1000:.1f} mm / {np.degrees(ik_rotation_error.magnitude()):.1f}°"
+            _log_pregrasp('[pregrasp IK solution] '
+                  f'position_error_m={np.linalg.norm(ik_delta):.6f} '
+                  f'rotation_error_deg={np.degrees(ik_rotation_error.magnitude()):.3f}')
         indices = w.ik_joints
         measured, target = w.data.qpos[w.qadr[indices]], w.target[indices]
         errors = np.abs(measured - target)
@@ -221,7 +232,7 @@ class GraspExecutionMixin:
         blocked = ','.join(name for name, passed in checks.items() if not passed) or 'none'
         if not getattr(cfg, 'motion_feedback_checks_enabled', True):
             blocked = 'feedback_checks_disabled'
-        print(
+        _log_pregrasp(
             f"[ABOVE_OBJECT diagnostics] status={status}, elapsed={elapsed:.2f}s, blocked={blocked}\n"
             f"  position_error={position_error * 1000:.2f} mm "
             f"(limit={cfg.position_tolerance * 1000:.2f} mm), "
@@ -238,17 +249,17 @@ class GraspExecutionMixin:
             f"(limit={cfg.speed_tolerance_deg_s:.2f} deg/s), "
             f"joint={w.names[indices[speed_index]]}, "
             f"signed_speed={np.degrees(velocities[speed_index]):.2f} deg/s",
-            flush=True,
         )
-        if status == "ready":
-            print(
+        if status != "waiting":
+            print(f"\033[34mIK误差 {ik_summary}，实际误差 {position_error*1000:.1f} mm / "
+                  f"{np.degrees(orientation_error):.1f}°\033[0m", flush=True)
+            _log_pregrasp(
                 "[pregrasp joint tracking] degrees; error=measured-target\n"
                 + "\n".join(
                     f"  {w.names[index]}: measured={np.degrees(actual):.2f}, "
                     f"target={np.degrees(goal):.2f}, error={np.degrees(actual - goal):+.2f}"
                     for index, actual, goal in zip(indices, measured, target)
                 ),
-                flush=True,
             )
 
     def _restart_vision_grasp(self, reason):
@@ -281,14 +292,15 @@ class GraspExecutionMixin:
             }
             for i in w.hand
         }
-        print(
-            "grasp close diagnostics:\n"
-            f"  site={np.array2string(site, precision=4)}, target={np.array2string(self.grasp, precision=4)}, "
-            f"error_mm={np.linalg.norm(site - self.grasp) * 1000:.1f}\n"
-            f"  active_fingers={active}\n"
-            f"  object_contacts={hand_contacts}",
-            flush=True,
-        )
+        if not getattr(self, 'compact_log', False):
+            print(
+                "grasp close diagnostics:\n"
+                f"  site={np.array2string(site, precision=4)}, target={np.array2string(self.grasp, precision=4)}, "
+                f"error_mm={np.linalg.norm(site - self.grasp) * 1000:.1f}\n"
+                f"  active_fingers={active}\n"
+                f"  object_contacts={hand_contacts}",
+                flush=True,
+            )
 
     def _stable_grasp_contacts(self):
         """Require a loaded thumb plus multiple distinct opposing fingers."""
@@ -316,7 +328,8 @@ class GraspExecutionMixin:
             self.closed_fingers,
             self.grip_preload,
         )
-        print(f"[{self.state.time:5.2f}s] grasp: preload -> {self.grip_preload:.4f} rad", flush=True)
+        if not getattr(self, 'compact_log', False):
+            print(f"[{self.state.time:5.2f}s] grasp: preload -> {self.grip_preload:.4f} rad", flush=True)
 
     def _tick_saved(self, elapsed):
         """Dispatch the current stage once, even if its handler changes it."""
@@ -393,7 +406,7 @@ class GraspExecutionMixin:
             if ready and dwell > 0.0:
                 if self.pregrasp_dwell_started is None:
                     self.pregrasp_dwell_started = self.state.time
-                    print(f'[pregrasp] motion command complete; holding {dwell:.1f}s before DESCEND', flush=True)
+                    _log_pregrasp(f'[pregrasp] motion command complete; holding {dwell:.1f}s before DESCEND')
                 if self.state.time - self.pregrasp_dwell_started < dwell:
                     self._print_above_object_diagnostics(elapsed)
                     return
@@ -417,8 +430,9 @@ class GraspExecutionMixin:
                     return
                 if self.grasp_dwell_started is None:
                     self.grasp_dwell_started = self.state.time
-                    print(f'[grasp] final Cartesian target reached; solving for '
-                          f'{cfg.get("pregrasp_dwell_seconds", 0.0):.1f}s before CLOSE', flush=True)
+                    if not getattr(self, 'compact_log', False):
+                        print(f'[grasp] final Cartesian target reached; solving for '
+                              f'{cfg.get("pregrasp_dwell_seconds", 0.0):.1f}s before CLOSE', flush=True)
                 if self.state.time - self.grasp_dwell_started < cfg.get('pregrasp_dwell_seconds', 0.0):
                     return
             if (getattr(getattr(self, 'saved_pose', None), 'pregrasp_position_in_object', None) is not None
@@ -428,8 +442,9 @@ class GraspExecutionMixin:
             if (position_error <= cfg.descent_close_position_tolerance
                     or elapsed >= cfg.descent_close_timeout):
                 reason = 'position_ready' if position_error <= cfg.descent_close_position_tolerance else 'timeout'
-                print(f'[DESCEND -> CLOSE] reason={reason}, elapsed={elapsed:.2f}s, '
-                      f'position_error={position_error * 1000:.2f} mm', flush=True)
+                if reason == 'timeout' or not getattr(self, 'compact_log', False):
+                    print(f'[接近物体 → 闭合手指] 原因={"位置已到达" if reason == "position_ready" else "等待超时"}，耗时={elapsed:.2f} 秒， '
+                          f'位置误差={position_error * 1000:.2f} 毫米', flush=True)
                 self.contact_frames = 0
                 self.transition("CLOSE")
 
@@ -516,9 +531,10 @@ class GraspExecutionMixin:
         row["status"] = status
         object_rise = row["object_rise_since_close_m"]
         object_text = "unavailable" if object_rise is None else f"{object_rise * 1000:.2f} mm"
-        print(f"test lift {status}: hand_rise={row['hand_rise_m'] * 1000:.2f} mm, "
-              f"object_rise={object_text}, hand_error={row['hand_target_error_m'] * 1000:.2f} mm",
-              flush=True)
+        if not getattr(self, 'compact_log', False):
+            print(f"test lift {status}: hand_rise={row['hand_rise_m'] * 1000:.2f} mm, "
+                  f"object_rise={object_text}, hand_error={row['hand_target_error_m'] * 1000:.2f} mm",
+                  flush=True)
 
     def _tick_reobserve(self, elapsed):
         cfg, w, state = self.cfg, self.motion, self.state

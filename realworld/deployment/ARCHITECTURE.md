@@ -26,9 +26,13 @@ pc3.launch.py                              pc5_drivers.launch.py
 | 任务目录 | 物体 ID、资产、真机配置及示教姿态 | [任务目录](../grasp/tasks/README.md) |
 | 共用任务 | 观察、选姿、运动、闭合、抬升、收尾 | [共同抓取任务](../../src/h1_2_wbc/tasks/grasp/README.md) |
 | PC5 硬件 | 右腕/头相机、手、可选雷达 | [环境和硬件](../env/README.md) |
+| PC5 建图和定位 | 外部 LIO-SAM 负责建图与里程计，独立节点对齐历史地图，仅发布雷达位姿 | [地图流程](../localization/README.md) |
+| 直线导航 | Laptop 地图选点，PC3 的 stand/grasp 模式读取 `realworld/localization/navigation.yaml` 并可选接入直线控制；导航结束后人工触发共同抓取，不检测障碍 | [地图与导航](../localization/README.md#直线导航未完成真机验证) |
 | PC5 识别及 Laptop | PC5 做 SAM2 和位姿估计；Laptop 框选 | [视觉链路](../grasp/PERCEPTION.md) |
 
 PC3 三种模式仅为 `stand`、`teach`、`grasp`。默认 `grasp` 和纸盒任务；`teach` 与 `grasp` 加载所选任务。`stand` 加 `--stand-only`；`teach` 由 `run.sh --pose-debug` 路由。任务类型目前只有抓取，新的物体用数据区分，不增加顶层模式。
+
+PC5 两个分离 launch 的配置加载和 ROS/DDS 环境共用 `deployment_config.py`；驱动与识别进程仍分别启动和停止。
 
 ## 配置与数据边界
 

@@ -1,0 +1,13 @@
+# PC3 直线导航参数；stand 或 grasp 模式启用 H1_DIRECT_NAVIGATION=1 时读取。
+# 修改后需按现场规程停控并重启 PC3 运控；数值均为指令或定位判断，不代表实测到位。
+forward_speed_mps: 0.3                 # 前进速度指令；必须 > 0 且 <= 0.5
+fine_distance_m: 0.4                   # 进入微调的距离；必须大于到点容差
+fine_speed_mps: 0.2                    # 微调速度指令；必须 > 0 且不超过前进速度
+max_yaw_rate_rad_s: 0.3                # 转向速度上限；必须 > 0 且 <= 0.3，且受策略上限约束
+arrival_radius_m: 0.10                 # 定位点进入该范围后开始最终转向
+initial_heading_tolerance_rad: 0.10    # 朝向目标点误差在此范围内时开始直行，约 5.7 度
+final_heading_tolerance_rad: 0.10      # 到点后朝向目标角度的容差，约 5.7 度
+realign_threshold_rad: 0.5             # 行走中超过此方向误差时停止直行并重新转向
+final_turn_cancel_distance_m: 0.25     # 最终转向时超过此距离则取消导航，必须 > arrival_radius_m
+settle_time_s: 0.5                     # 位置或朝向持续满足容差的时间，需新定位消息
+pose_timeout_s: 0.5                    # 定位最大年龄；必须 > 0 且 <= 0.5 秒

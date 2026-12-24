@@ -42,6 +42,24 @@ class SavedGraspPose:
     pregrasp_position_in_object: np.ndarray | None = None
     pregrasp_quaternion_in_object: np.ndarray | None = None
 
+    def for_left_hand(self):
+        """Reflect only the taught pair in object XZ. Palm frames differ along local X."""
+        from dataclasses import replace
+        from scipy.spatial.transform import Rotation
+        if self.pregrasp_position_in_object is None or self.pregrasp_quaternion_in_object is None:
+            raise ValueError("Left grasp requires a complete right-hand taught pair")
+        reflection = np.diag([1., -1., 1.])
+        def rotation(q):
+            matrix = Rotation.from_quat(np.roll(q, -1)).as_matrix()
+            return np.roll(Rotation.from_matrix(reflection @ matrix @ np.diag([-1., 1., 1.])).as_quat(), 1)
+        def fingers(values):
+            return {k.replace("right_", "left_", 1): v for k, v in values.items()}
+        return replace(self, wrist_position_in_object=reflection @ self.wrist_position_in_object,
+                       wrist_quaternion_in_object=rotation(self.wrist_quaternion_in_object),
+                       pregrasp_position_in_object=reflection @ self.pregrasp_position_in_object,
+                       pregrasp_quaternion_in_object=rotation(self.pregrasp_quaternion_in_object),
+                       open_fingers=fingers(self.open_fingers), closed_fingers=fingers(self.closed_fingers))
+
     def pregrasp_for(self, grasp_position, grasp_rotation):
         """Carry both taught wrist frames with the same object transform."""
         if self.pregrasp_position_in_object is None:
@@ -53,13 +71,13 @@ class SavedGraspPose:
                 object_rotation @ quat_matrix(self.pregrasp_quaternion_in_object))
 
 
-def load_grasp_pose(path: str | Path) -> SavedGraspPose:
-    """从 JSON 载入 FTP 右手相对物块抓姿。"""
+def load_grasp_pose(path: str | Path, *, side="right") -> SavedGraspPose:
+    """从 JSON 载入 FTP 相对物块抓姿。"""
 
     with Path(path).open(encoding="utf-8") as stream:
         payload = json.load(stream)
     if payload.get("version") == 3:
-        return _load_editor_pose(payload, path)
+        return _load_editor_pose(payload, path, side)
     wrist = payload["wrist_in_object"]
     hand_base = payload["hand_base_in_object"]
     task = payload["table_task"]
@@ -78,12 +96,12 @@ def load_grasp_pose(path: str | Path) -> SavedGraspPose:
     )
 
 
-def _load_editor_pose(payload, path):
-    """Read the editor's right-hand object-relative pose and motor targets."""
+def _load_editor_pose(payload, path, side="right"):
+    """Read the editor's object-relative pose and motor targets."""
     from h1_2_wbc.models import MODEL_ID
 
-    if payload.get("model") != MODEL_ID or payload.get("side") != "right":
-        raise ValueError("Whole-body grasp requires an official FTP right-hand editor pose")
+    if payload.get("model") != MODEL_ID or side not in ("right", "left") or payload.get("side") != side:
+        raise ValueError("Whole-body grasp requires a matching FTP editor pose")
     if payload.get("units") != "m,rad" or payload.get("quaternion_order") != "wxyz":
         raise ValueError("Editor pose must use meters, radians, and wxyz quaternions")
     if "wrist_in_object" not in payload or "finger_targets" not in payload:

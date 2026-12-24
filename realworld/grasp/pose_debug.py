@@ -17,7 +17,8 @@ from zoneinfo import ZoneInfo
 import numpy as np
 import yaml
 from scipy.spatial.transform import Rotation
-from h1_2_wbc.joints import JOINT_NAMES, RIGHT_ARM_JOINT_NAMES
+from h1_2_wbc.joints import JOINT_NAMES
+from h1_2_wbc.configuration import teaching_path
 
 import real_grasp as deploy
 
@@ -42,12 +43,36 @@ def matrix_pose(matrix):
         matrix[:3, :3]).as_quat()[[3, 0, 1, 2]].tolist())
 
 
+def teaching_foot_poses(pelvis_foot, foot_object, pelvis_wrist, pelvis_hand):
+    foot_pelvis = np.linalg.inv(pelvis_foot)
+    foot_wrist = foot_pelvis @ pelvis_wrist
+    foot_hand = foot_pelvis @ pelvis_hand
+    object_foot = np.linalg.inv(foot_object)
+    return foot_wrist, foot_hand, object_foot @ foot_wrist, object_foot @ foot_hand
+
+
 def hand_angles(model, names, values):
     ranges = np.array([model.joint(name).range for name in names])
     return ranges[:, 1] - np.asarray(values) * (ranges[:, 1] - ranges[:, 0])
 
 
 class PoseDebugDeployment(deploy.Deployment):
+    @property
+    def side(self):
+        return self.cfg.get('grasp_side', 'right')
+
+    @property
+    def teach_arm(self):
+        return slice(13, 20) if self.side == 'left' else slice(20, 27)
+
+    @property
+    def hand_slice(self):
+        return slice(6, 12) if self.side == 'left' else slice(0, 6)
+
+    @property
+    def overlay_path(self):
+        return teaching_path(self.cfg['tuning_file'], self.side)
+
     def __init__(self, cfg, policy, stand_only):
         if stand_only:
             raise ValueError('--stand-only cannot be used with --pose-debug')
@@ -56,9 +81,9 @@ class PoseDebugDeployment(deploy.Deployment):
         super().__init__(cfg, policy, False)
         from h1_2_wbc.configuration import load_real_grasp_config
         from std_srvs.srv import Trigger
-        self.profile = load_real_grasp_config(cfg['grasp_program'], cfg['object_asset'], cfg['tuning_file'])
-        from omegaconf import OmegaConf
-        self.observation_arm = OmegaConf.to_container(self.profile.task.vision_observation_arm, resolve=True)
+        self.profile = load_real_grasp_config(cfg['grasp_program'], cfg['object_asset'], cfg['tuning_file'], side=cfg.get('grasp_side', 'right'))
+        from task_adapter import active_joints
+        self.observation_arm = active_joints(self.profile.task.vision_observation_arm, self.side, arm=True)
         self.debug_observing = True
         self.settled_since = None
         self.recorded_object = None
@@ -67,8 +92,6 @@ class PoseDebugDeployment(deploy.Deployment):
         self.debug_hand_target = np.ones(12)
         self.debug_hand_target[[5, 11]] = 0.0  # thumb rotation upper limit; all flexion lower limits
         self.observe_hand_target = self.debug_hand_target.copy()
-        self.observe_hand_target[5] = 1.0  # right thumb rotation lower limit (0 rad)
-        self.observe_hand_target[4] = 0.0  # right thumb flexion upper limit (0.5864 rad)
         self.debug_hold_arms = None
         self.save_services = [self.node.create_service(
             Trigger, SERVICE_ROOT + '/save_' + kind,
@@ -78,12 +101,12 @@ class PoseDebugDeployment(deploy.Deployment):
     def print_summary(self):
         self.log(f'真机抓姿调试；遥控话题={self.cfg["remote_topic"]}；命令所有权检查已开启。'
                  'L2+START 启动默认位过渡，结束后 L1+R1+A 启用站立策略并开始观察。'
-                 'X=重新观察，B=保持，L2+Y=双臂示教；行走和 Y 单键标定关闭。'
+                 'X=重新观察，B=保持，L2+Y=所选手臂示教；行走和 Y 单键标定关闭。'
                  'L1+Up+A 或 L2+Up+Left 停止身体控制。')
         self.log('POSE DEBUG: observation and teaching only; X=reobserve, B=hold, walking disabled. '
                  'After policy enable, moves to saved observation arm; call save_object to record FoundationPose. '
-                 'Hold L2+Y for 0.5s: BOTH ARMS Kp=0 with damping/gravity; legs stay on standing policy. '
-                 'During observation the right thumb rotation is at 0 rad and flexion at 0.5864 rad; during teaching hands use the saved open pose. '
+                 'Hold L2+Y for 0.5s: SELECTED ARM Kp=0 with damping/gravity; legs stay on standing policy. '
+                 'During observation and teaching both hands use the open pose. '
                  'Inspire remains in position control; normal grasp keeps its existing closed-finger targets.')
 
     def on_hand(self, msg):
@@ -149,23 +172,14 @@ class PoseDebugDeployment(deploy.Deployment):
             self.debug_hold_arms = self.q_command[13:27].copy()
         return teaching
 
-    def control_tick(self, now, dt):
-        super().control_tick(now, dt)
-        if self.operator.phase != 'POLICY' or self.operator.stop_pending or self.exit_requested:
-            return
+    def publish_hand_targets(self, now):
         if self.hand_command is None:
             if self.hand is None or now - self.hand_received > .25:
-                self.node.get_logger().warning('Waiting for fresh hand state before open-hand command',
-                                               throttle_duration_sec=2.)
                 return
             self.hand_command = self.hand[0].copy()
-        if self.node.count_publishers('/inspire/cmd') != 1:
-            raise RuntimeError('Another hand command publisher appeared')
-        hand_target = self.observe_hand_target if self.debug_observing else self.debug_hand_target
-        self.hand_command = deploy.check_hand_target(hand_target, 12)
-        if now - self.last_hand_publish >= .05:
-            self.controller.send_hand_cmd(right=self.hand_command[:6].tolist(), left=self.hand_command[6:].tolist())
-            self.last_hand_publish = now
+        target = self.observe_hand_target if self.debug_observing else self.debug_hand_target
+        self.hand_command[self.hand_slice] = target[self.hand_slice]
+        super().publish_hand_targets(now)
 
     def grasp_tick(self, now, dt):
         # Hardware calibration only. There is deliberately no task_update(),
@@ -224,8 +238,8 @@ class PoseDebugDeployment(deploy.Deployment):
             raise ValueError('No valid current FoundationPose candidate: ' + str(self.vision_fault))
         foot_object, stamp = self.vision
         age = self.node.get_clock().now().nanoseconds * 1e-9 - stamp
-        if age < -0.1 or age > float(self.cfg['vision_max_age_sec']):
-            raise ValueError(f'FoundationPose candidate is stale or in the future: age={age:.3f}s')
+        if not np.isfinite(age) or age < -0.1:
+            raise ValueError(f'FoundationPose timestamp is invalid or in the future: age={age:.3f}s')
         delta = min((abs(item[0] - stamp) for item in self.history), default=float('inf'))
         if delta > float(self.cfg['sync_tolerance']):
             raise ValueError(f'FoundationPose/joint time mismatch: {delta:.3f}s')
@@ -235,10 +249,11 @@ class PoseDebugDeployment(deploy.Deployment):
         # Store in a planted-right-foot frame, so lowering/moving the camera
         # after observation cannot drag the frozen object along with the hand.
         payload = dict(object_asset=self.cfg['object_asset'], image_stamp=stamp,
-                       frame='pelvis_at_image', pose=matrix_pose(self.vision_object),
+                       frame='right_ankle_roll_link', pose=matrix_pose(foot_object),
+                       object_in_pelvis_at_image=matrix_pose(self.vision_object),
                        right_foot_object=foot_object.tolist(),
                        image_joint_positions_rad=self.vision_image_joints.tolist())
-        path = Path(self.cfg['tuning_file']).parent / 'taught/observed_object.json'
+        path = self.overlay_path.parent / 'taught' / f'observed_object_{self.side}.json'
         atomic_text(path, json.dumps(payload, indent=2, allow_nan=False) + '\n')
         self.taught_pair.clear()
         self.recorded_object = dict(foot_object=foot_object.copy(), image_stamp=stamp,
@@ -249,9 +264,9 @@ class PoseDebugDeployment(deploy.Deployment):
         self.debug_hold_arms = self.q_command[13:27].copy()
         if self.auto_prompt is not None:
             self.auto_prompt.cancel()
-        self.log(f'物体位置已记录：pelvis XYZ={self.recorded_object["pelvis_object"][:3, 3].round(5).tolist()} m；'
-                 f'{path}。保持观察姿态，不执行抓取。物块和支撑右脚须保持不动；'
-                 '可按住 L2+Y 调整双臂，松键后保存；X 重新观察。')
+        self.log(f'物体位置已记录：right_foot XYZ={foot_object[:3, 3].round(5).tolist()} m；'
+                 f'图像年龄={age:.3f}s，{path}。保持观察姿态，不执行抓取。物块和支撑右脚须保持不动；'
+                 '可按住 L2+Y 调整所选手臂，松键后保存；X 重新观察。')
         return str(path)
 
     def save_service(self, kind, response):
@@ -276,16 +291,19 @@ class PoseDebugDeployment(deploy.Deployment):
         self.lowcmd_ownership()
         q, _ = self.fresh_measurements(now)
         pose = {}
-        for name in RIGHT_ARM_JOINT_NAMES:
+        for name in JOINT_NAMES[self.teach_arm]:
             value = float(q[JOINT_NAMES.index(name)])
             low, high = self.kin.model.joint(name).range
             if not np.isfinite(value) or not low <= value <= high:
                 raise ValueError('Invalid observation joint target: ' + name)
             pose[name] = value
-        path = Path(self.cfg['tuning_file']).with_name(Path(self.cfg['tuning_file']).stem + '_taught.yaml')
+        path = self.overlay_path
         overlay = (yaml.safe_load(path.read_text()) or {}) if path.exists() else {}
         if overlay.get('capture_object_asset', self.cfg['object_asset']) != self.cfg['object_asset']:
             raise ValueError('Existing taught overlay belongs to another object')
+        if overlay.get('side', self.side) != self.side:
+            raise ValueError('Existing taught overlay belongs to another hand')
+        overlay['side'] = self.side
         overlay['capture_object_asset'] = self.cfg['object_asset']
         overlay.setdefault('task', {})['vision_observation_arm'] = pose
         atomic_text(path, yaml.safe_dump(overlay, allow_unicode=True, sort_keys=False))
@@ -303,41 +321,53 @@ class PoseDebugDeployment(deploy.Deployment):
         q, hands = self.fresh_measurements(now)
         from task_adapter import hand_joint_names
         from grasp_core import transform
-        names = hand_joint_names('right')
-        angles = hand_angles(self.kin.model, names, hands[:6])
+        names = hand_joint_names(self.side)
+        angles = hand_angles(self.kin.model, names, hands[self.hand_slice])
         fingers = dict(zip(names, angles.tolist()))
         stamp = datetime.now(ZoneInfo('Asia/Shanghai')).strftime('%Y%m%d_%H%M%S_%f')
-        directory = Path(self.cfg['tuning_file']).parent
-        overlay_path = Path(self.cfg['tuning_file']).with_name(Path(self.cfg['tuning_file']).stem + '_taught.yaml')
+        directory = self.overlay_path.parent / 'taught'
+        overlay_path = self.overlay_path
         overlay = yaml.safe_load(overlay_path.read_text()) if overlay_path.exists() else {}
         if overlay.get('capture_object_asset', self.cfg['object_asset']) != self.cfg['object_asset']:
             raise ValueError('Existing taught overlay belongs to another object')
+        if overlay.get('side', self.side) != self.side:
+            raise ValueError('Existing taught overlay belongs to another hand')
+        overlay['side'] = self.side
         overlay['capture_object_asset'] = self.cfg['object_asset']
         task = overlay.setdefault('task', {})
         payload = dict(captured_local=stamp + ' Asia/Shanghai', joint_positions_rad=q.tolist(),
                        hand_positions_normalized=hands.tolist(), finger_positions_rad=fingers)
-        path = directory / 'taught' / (kind + '_' + stamp + '.json')
+        path = directory / f'{kind}_{self.side}_{stamp}.json'
         if self.recorded_object is None:
             raise ValueError('No recorded FoundationPose object; observe and call --save-object')
         self.kin.update(q, hands)
         wrist = self.kin.measured_wrist()
-        base = self.kin.data.body('right_base_link')
+        base = self.kin.data.body(self.side + '_base_link')
         hand_base = transform(base.xmat.reshape(3, 3), base.xpos)
-        object_pose = self.kin.pelvis_foot(q, hands) @ self.recorded_object['foot_object']
-        relative = np.linalg.inv(object_pose) @ wrist
-        relative_base = np.linalg.inv(object_pose) @ hand_base
+        pelvis_foot = self.kin.pelvis_foot(q, hands)
+        foot_object = self.recorded_object['foot_object']
+        foot_wrist, foot_hand_base, relative, relative_base = teaching_foot_poses(
+            pelvis_foot, foot_object, wrist, hand_base)
+        object_pose = pelvis_foot @ foot_object  # Compatibility for existing axis-reference readers.
         from h1_2_wbc.models import MODEL_ID
         hand_pose = matrix_pose(relative_base)
-        opened = dict(zip(names, hand_angles(self.kin.model, names, self.debug_hand_target[:6]).tolist()))
+        opened = dict(zip(names, hand_angles(self.kin.model, names, self.debug_hand_target[self.hand_slice]).tolist()))
         closed, closed_source = self.closed_fingers()
-        payload.update(version=3, model=MODEL_ID, side='right', units='m,rad', quaternion_order='wxyz',
-                       hand_frame='right_base_link', object_asset=self.cfg['object_asset'],
+        payload.update(version=3, model=MODEL_ID, side=self.side, units='m,rad', quaternion_order='wxyz',
+                       hand_frame=self.side + '_base_link', object_asset=self.cfg['object_asset'],
                        block_size_m=self.cfg['object_size_m'], wrist_in_object=matrix_pose(relative),
                        hand_in_block=dict(position=hand_pose['position_m'], quaternion=hand_pose['quaternion_wxyz']),
                        finger_targets=dict(open=opened, closed=closed), closed_finger_source=closed_source,
+                       reference_frame='right_ankle_roll_link',
+                       object_in_right_foot=matrix_pose(foot_object),
+                       wrist_in_right_foot=matrix_pose(foot_wrist),
+                       hand_in_right_foot=matrix_pose(foot_hand_base),
                        object_in_pelvis_at_save=matrix_pose(object_pose),
                        reference_image_stamp=self.recorded_object['image_stamp'])
         atomic_text(path, json.dumps(payload, indent=2, allow_nan=False) + '\n')
+        self.log(f'{kind} 右脚系：物体 XYZ={foot_object[:3, 3].round(5).tolist()} m，'
+                 f'手腕 XYZ={foot_wrist[:3, 3].round(5).tolist()} m，'
+                 f'手基座 XYZ={foot_hand_base[:3, 3].round(5).tolist()} m')
         self.taught_pair[kind] = (payload, str(path.resolve()))
         if 'pregrasp' not in self.taught_pair or 'grasp' not in self.taught_pair:
             return f'{path}; saved relative {kind}; waiting for the other pose before activating the pair'
@@ -345,19 +375,19 @@ class PoseDebugDeployment(deploy.Deployment):
         grasp, grasp_path = self.taught_pair['grasp']
         pair = dict(grasp, pregrasp_in_object=pregrasp['wrist_in_object'],
                     source_captures=dict(pregrasp=pregrasp_path, grasp=grasp_path))
-        pair_path = directory / 'taught' / ('pair_' + stamp + '.json')
+        pair_path = directory / f'pair_{self.side}_{stamp}.json'
         atomic_text(pair_path, json.dumps(pair, indent=2, allow_nan=False) + '\n')
-        task.update(grasp_pose=str(pair_path.resolve()), grasp_poses=[],
+        task.update(grasp_pose=str(pair_path.relative_to(overlay_path.parent)), grasp_poses=[],
                     grasp_object_x_retreat_m=0.0, grasp_face_approach_m=0.0, grasp_height_offset_m=0.0,
                     symmetry_candidates_deg=[0.0, 180.0], symmetry_flip_axes=['x', 'y'], outward_hand_yaw_deg=0.0,
                     grasp_hand_open_targets_rad=grasp['finger_targets']['open'],
                     grasp_hand_closed_targets_rad=grasp['finger_targets']['closed'],
-                    approach_thumb_yaw=grasp['finger_targets']['open']['right_thumb_1_joint'])
+                    approach_thumb_yaw=grasp['finger_targets']['open'][self.side + '_thumb_1_joint'])
         # Preserve the measured object axes when it changes from flat to upright.
         overlay.setdefault('perception', {}).setdefault('pose_tracker', {})['upright_symmetric_cuboid'] = False
         # Commit the active configuration only after the immutable capture exists.
         if overlay_path.exists():
-            atomic_text(directory / 'taught' / ('overlay_before_' + stamp + '.yaml'), overlay_path.read_text())
+            atomic_text(directory / f'overlay_before_{self.side}_{stamp}.yaml', overlay_path.read_text())
         atomic_text(overlay_path, yaml.safe_dump(overlay, allow_unicode=True, sort_keys=False))
         return f'{path}; active pregrasp/grasp pair={pair_path}; restart normal grasp to load'
 
@@ -366,7 +396,9 @@ class PoseDebugDeployment(deploy.Deployment):
         from h1_2_wbc.poses import load_grasp_pose
         from h1_2_wbc.paths import PROJECT_DIR
         from h1_2_wbc.configuration import asset_path
+        from task_adapter import active_joints
         task = self.profile.task
+        overrides = active_joints(task.grasp_hand_closed_targets_rad, self.side)
         source = task.grasp_pose
         if source is None:
             for candidate in task.grasp_poses:
@@ -380,8 +412,8 @@ class PoseDebugDeployment(deploy.Deployment):
             # A new object has no taught arm pose yet. Require all six hand
             # targets explicitly instead of borrowing another object's pose.
             from task_adapter import hand_joint_names
-            required = set(hand_joint_names('right'))
-            if set(task.grasp_hand_closed_targets_rad) != required:
+            required = set(hand_joint_names(self.side))
+            if set(overrides) != required:
                 raise ValueError('New object teaching requires all six explicit closed-finger targets')
             closed = {}
             source_label = 'explicit task.grasp_hand_closed_targets_rad'
@@ -389,9 +421,10 @@ class PoseDebugDeployment(deploy.Deployment):
             path = Path(source)
             if not path.is_absolute():
                 path = PROJECT_DIR / path if (PROJECT_DIR / path).is_file() else asset_path(path)
-            closed = dict(load_grasp_pose(path).closed_fingers)
+            pose = load_grasp_pose(path, side=task.get('teaching_side', 'right'))
+            closed = active_joints(pose.closed_fingers, self.side)
             source_label = str(path)
-        closed.update({name: float(value) for name, value in task.grasp_hand_closed_targets_rad.items()})
+        closed.update({name: float(value) for name, value in overrides.items()})
         for name, value in closed.items():
             low, high = self.kin.model.joint(name).range
             if not np.isfinite(value) or value < low or value > high:
@@ -426,7 +459,7 @@ def main():
     parser = deploy.argument_parser()
     saves = parser.add_mutually_exclusive_group()
     saves.add_argument('--save-object', action='store_true', help='Record the current FoundationPose candidate')
-    saves.add_argument('--save-observation', action='store_true', help='Save measured right-arm observation joints')
+    saves.add_argument('--save-observation', action='store_true', help='Save selected arm observation joints')
     saves.add_argument('--save-pregrasp', action='store_true', help='Save the object-relative pregrasp wrist pose')
     saves.add_argument('--save-grasp', action='store_true', help='Save and activate object-relative measured grasp pose')
     args = parser.parse_args()

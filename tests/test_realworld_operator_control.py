@@ -3,6 +3,8 @@ from pathlib import Path
 import struct
 import sys
 import unittest
+from concurrent.futures import Future
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import numpy as np
@@ -11,7 +13,23 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'realworld' / 'gras
 from operator_control import (  # noqa: E402
     A, F1, L1, L2, UP, DOWN, LEFT, RIGHT, Y, DIRECTION_STEPS, OperatorControl, mask,
 )
-from real_grasp import Deployment  # noqa: E402
+from real_grasp import Deployment, GraspTaskFailed  # noqa: E402
+
+
+class FinishFailureTests(unittest.TestCase):
+    def test_finish_failure_is_not_discarded(self):
+        deployment = Deployment.__new__(Deployment)
+        deployment.stage = 'FINISH_LOWER'
+        deployment.stand_only = False
+        deployment.hand_health = lambda: None
+        deployment.finish_requested = True
+        deployment.task_generation = deployment.future_generation = 1
+        deployment.future = Future()
+        deployment.future.set_result((object(), SimpleNamespace(
+            stage='FAILED', failed=True, reason='FINISH_LOWER: finish arm waypoint did not converge')))
+        deployment.observe_visualization = SimpleNamespace(update=lambda adapter: None)
+        with self.assertRaisesRegex(GraspTaskFailed, 'finish arm waypoint did not converge'):
+            deployment.grasp_tick(1.0, 0.02)
 
 
 def packet(buttons=0, lx=0., ly=0., rx=0.):
@@ -72,10 +90,15 @@ class RemoteWalkingTests(unittest.TestCase):
     def test_axis_and_diagonal_speed_limits(self):
         for _ in range(10):
             self.press(UP)
-        self.assert_command([.3, 0, 0])
+        self.assert_command([.5, 0, 0])
         for bit in (LEFT, DOWN, RIGHT, UP) * 10:
             self.press(bit)
-            self.assertLessEqual(np.linalg.norm(self.remote.command(self.now)[:2]), .30000004)
+            self.assertLessEqual(np.linalg.norm(self.remote.command(self.now)[:2]), .50000004)
+
+    def test_joystick_speed_limit(self):
+        self.send(ly=1., lx=1.)
+        command = self.remote.command(self.now)
+        self.assertAlmostEqual(float(np.linalg.norm(command[:2])), 0.5, places=6)
 
     def test_chord_release_is_not_another_press(self):
         self.press(UP)

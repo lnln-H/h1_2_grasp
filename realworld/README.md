@@ -8,7 +8,7 @@ PC3 负责外部 bridge、站立、示教和抓取；PC5 运行硬件驱动、SA
 | 三机分工、数据流及模块索引 | [系统架构](deployment/ARCHITECTURE.md) |
 | 任务配置、示教数据和调参 | [抓取任务](grasp/tasks/README.md) |
 | 设备环境与外部 bridge | [环境加载](env/README.md) |
-| 安装记录与历史资料 | [部署导航](deployment/README.md) |
+| 部署配置与新机安装 | [部署导航](deployment/README.md) |
 | 手眼标定和只读查看器 | [手眼标定](../docs/hand_eye.md) · [查看器](visualization/README.md) |
 
 当前任务为 `attempt_only`，`HOLD_UNVERIFIED` 不表示已验证抓牢；运行时以所选任务配置和现场状态为准。原 bridge 为外部依赖，不复制或修改其 C++ 实现；手眼原始会话及任务示教数据须保留。

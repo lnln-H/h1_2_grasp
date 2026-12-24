@@ -36,7 +36,14 @@ def load_ik_settings(overrides=None):
     return OmegaConf.merge(defaults, overrides or {})
 
 
-def load_real_grasp_config(program, object_asset=None, tuning_path=None, overrides=()):
+def teaching_path(tuning_path, side):
+    if side not in ('left', 'right'):
+        raise ValueError('Invalid teaching side')
+    path = Path(tuning_path)
+    return path.with_name(f'{path.stem}_taught_{side}.yaml')
+
+
+def load_real_grasp_config(program, object_asset=None, tuning_path=None, overrides=(), *, side=None):
     """Apply a physical-only overlay. Simulation load_config never reads it."""
     selected = tuple(overrides) + (() if object_asset is None else (f'object_asset={object_asset}',))
     profile = load_config(config_name=program, overrides=selected)
@@ -50,12 +57,26 @@ def load_real_grasp_config(program, object_asset=None, tuning_path=None, overrid
         if taught.pop('capture_object_asset', None) != result.object_asset:
             raise ValueError(f'Taught grasp object differs from the selected object: {taught_path}')
         result = OmegaConf.merge(result, taught)
+    if side is not None:
+        local = teaching_path(path, side)
+        if local.is_file():
+            overlay = OmegaConf.load(local)
+            if overlay.pop('capture_object_asset', None) != result.object_asset or overlay.pop('side', None) != side:
+                raise ValueError(f'Wrong teaching side or asset: {local}')
+            # Replace whole joint maps so the old right-hand keys cannot leak into left captures.
+            for key in ('vision_observation_arm', 'grasp_hand_open_targets_rad', 'grasp_hand_closed_targets_rad'):
+                if key in overlay.task:
+                    result.task[key] = overlay.task.pop(key)
+            if overlay.task.get('grasp_pose'):
+                overlay.task.grasp_pose = str((local.parent / overlay.task.grasp_pose).resolve())
+                result.task.teaching_side = side
+            result = OmegaConf.merge(result, overlay)
     return result
 
 
-def load_real_grasp_tuning(program, object_asset=None, tuning_path=None):
+def load_real_grasp_tuning(program, object_asset=None, tuning_path=None, *, side=None):
     """Resolve real interface values from the physical-only tuning overlay."""
-    profile = load_real_grasp_config(program, object_asset, tuning_path)
+    profile = load_real_grasp_config(program, object_asset, tuning_path, side=side)
     if 'real_grasp_tuning' not in profile:
         raise ValueError('Real tuning file must define real_grasp_tuning')
     return OmegaConf.to_container(profile.real_grasp_tuning, resolve=True)

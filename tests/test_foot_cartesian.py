@@ -9,6 +9,14 @@ from h1_2_wbc.tasks.grasp.execution import GraspExecutionMixin
 
 
 class FootCartesianTests(unittest.TestCase):
+    def test_waist_ik_bound_is_60_degrees_with_model_limit_retained(self):
+        from h1_2_wbc.models import robot_spec
+        model = robot_spec().compile()
+        solver = UpperBodyIK(model, allow_waist=True)
+        waist = model.joint('torso_joint').id
+        self.assertAlmostEqual(solver.low[0], max(model.jnt_range[waist, 0], -np.deg2rad(60)))
+        self.assertAlmostEqual(solver.high[0], min(model.jnt_range[waist, 1], np.deg2rad(60)))
+
     def make_motion(self):
         class IK:
             hand_body = 0
@@ -17,7 +25,7 @@ class FootCartesianTests(unittest.TestCase):
                 self.seeds = []
                 self.references = []
             def solve_cartesian(self, seed, position, rotation, site_name, orientation_site, *, posture_reference, max_iterations, accept_unconverged, max_step_rad, max_gain):
-                if max_iterations != 10:
+                if max_iterations != 20:
                     raise AssertionError('Unexpected waypoint IK iteration budget')
                 if not accept_unconverged:
                     raise AssertionError('Waypoint should accept unconverged bounded solutions')
@@ -125,7 +133,7 @@ class FootCartesianTests(unittest.TestCase):
         task = GraspExecutionMixin()
         task.stage = 'DESCEND'
         task.cfg = NS(descent_close_position_tolerance=.01, descent_close_timeout=4.,
-                      get=lambda key, default: 4. if key == 'pregrasp_dwell_seconds' else default)
+                      get=lambda key, default: 2. if key == 'pregrasp_dwell_seconds' else default)
         task.motion = NS(ik_method='foot_cartesian', arm_goal=object(), _cartesian_segment=object(),
                          _cartesian_phase=.9, _foot_cartesian_final_target_ready=False,
                          data=NS(site=lambda _: NS(xpos=np.zeros(3))))
@@ -140,11 +148,11 @@ class FootCartesianTests(unittest.TestCase):
         task.motion._foot_cartesian_final_target_ready = True
         task._tick_approach(10.)
         self.assertEqual(task.grasp_dwell_started, 10.)
-        task.state.time = 13.99
-        task._tick_approach(13.99)
+        task.state.time = 11.99
+        task._tick_approach(11.99)
         self.assertEqual(task.stage, 'DESCEND')
-        task.state.time = 14.
-        task._tick_approach(14.)
+        task.state.time = 12.
+        task._tick_approach(12.)
         self.assertEqual(task.stage, 'CLOSE')
 
 

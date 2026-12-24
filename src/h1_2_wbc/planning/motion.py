@@ -55,19 +55,21 @@ class TaskMotion:
         self.names = [a["joint"] for a in self.config["actuators"]]
         self.jids = np.array([self.model.joint(n).id for n in self.names])
         self.qadr = self.model.jnt_qposadr[self.jids]
+        self.side = self.task_settings.get("grasp_side", "right")
+        other = "left" if self.side == "right" else "right"
         self.arm = np.array(
             [
                 i
                 for i, n in enumerate(self.names)
-                if n.startswith("right_") and ("shoulder" in n or "elbow" in n or "wrist" in n)
+                if n.startswith(self.side + "_") and ("shoulder" in n or "elbow" in n or "wrist" in n)
             ]
         )
-        self.arms = set(self.arm) | {self.names.index(self.names[i].replace("right_", "left_", 1)) for i in self.arm}
+        self.arms = set(self.arm) | {self.names.index(self.names[i].replace(self.side + "_", other + "_", 1)) for i in self.arm}
         self.ik_joints = self.arm.copy()
         if backend == "upper_body" and self.settings.ik.get("allow_waist", False):
             self.ik_joints = np.r_[self.names.index("torso_joint"), self.arm]
         self.robot, self.all_hand = actuator_groups(self.names)
-        self.hand = np.array([i for i in self.all_hand if self.names[i].startswith("right_")], dtype=int)
+        self.hand = np.array([i for i in self.all_hand if self.names[i].startswith(self.side + "_")], dtype=int)
         self.target = np.zeros(len(self.names))
         self._grasp_hold_origin = None
         self.arm_goal = None
@@ -315,7 +317,7 @@ class TaskMotion:
         self._clearance_route = None
 
     def set_hand_targets(self, values, default=0.0):
-        """Set the six active right-hand motors from a named saved pose."""
+        """Set the six active hand motors from a named saved pose."""
         for i in self.hand:
             self.target[i] = float(values.get(self.names[i], default))
 

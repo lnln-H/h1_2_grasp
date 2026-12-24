@@ -63,12 +63,12 @@ class GraspTask(
         self.thumb_collision_geoms = tuple(
             geom_id
             for geom_id in range(model.ngeom)
-            if (model.geom(geom_id).name or "").startswith("right_thumb_")
+            if (model.geom(geom_id).name or "").startswith(self.motion.side + "_thumb_")
             and "_collision_" in model.geom(geom_id).name
         )
         if not self.thumb_collision_geoms:
-            raise ValueError("Right-thumb collision geometry is required for grasp-path checks")
-        hand_root = model.body("right_base_link").id
+            raise ValueError("Active thumb collision geometry is required for grasp-path checks")
+        hand_root = model.body(self.motion.side + "_base_link").id
 
         def belongs_to_hand(geom_id):
             body_id = int(model.geom_bodyid[geom_id])
@@ -207,9 +207,10 @@ class GraspTask(
                         orientation_site=True,
                     )
                 self.transition("VISION_OBSERVE")
-                print("saved-pose grasp: moving to recorded observation joint waypoint"
-                      if self.cfg.get("vision_observation_arm") is not None else
-                      "saved-pose grasp: moving wrist camera to observation waypoint", flush=True)
+                if not getattr(self, 'compact_log', False):
+                    print("saved-pose grasp: moving to recorded observation joint waypoint"
+                          if self.cfg.get("vision_observation_arm") is not None else
+                          "saved-pose grasp: moving wrist camera to observation waypoint", flush=True)
                 return
             self.planning_object_position = state.object_position.copy()
             self.planning_object_quaternion = state.object_quaternion.copy()
@@ -218,14 +219,15 @@ class GraspTask(
             motion.hold_current()
             motion.set_hand_targets(self.approach_fingers)
             self.transition("INITIAL")
-            print(
-                "saved-pose grasp: "
-                f"file={self.pose_path}, object symmetry={self.symmetry_axis.upper()} {self.symmetry_angle:g} deg, "
-                f"safe_lift={np.array2string(self.safe_lift, precision=4)}, "
-                f"above_object={np.array2string(self.above_object, precision=4)}, "
-                f"grasp={np.array2string(self.grasp, precision=4)}",
-                flush=True,
-            )
+            if not getattr(self, 'compact_log', False):
+                print(
+                    "saved-pose grasp: "
+                    f"file={self.pose_path}, object symmetry={self.symmetry_axis.upper()} {self.symmetry_angle:g} deg, "
+                    f"safe_lift={np.array2string(self.safe_lift, precision=4)}, "
+                    f"above_object={np.array2string(self.above_object, precision=4)}, "
+                    f"grasp={np.array2string(self.grasp, precision=4)}",
+                    flush=True,
+                )
 
     def transition(self, stage):
         diagnostic = getattr(self, "active_test_lift_diagnostic", None)
@@ -247,7 +249,8 @@ class GraspTask(
                 pelvis_position_m=data.body("pelvis").xpos.tolist(),
                 wrist_position_m=data.site("grasp_site").xpos.tolist(),
             )
-        print(f"[{self.start:5.2f}s] grasp: {stage}", flush=True)
+        if not getattr(self, 'compact_log', False):
+            print(f"[{self.start:5.2f}s] grasp: {stage}", flush=True)
 
     def tick(self, state):
         self.state = state

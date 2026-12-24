@@ -20,11 +20,14 @@ def test_head_default_and_override_extrinsic(monkeypatch, tmp_path):
     task = ROOT / 'realworld/grasp/tasks/paperbox/task.yaml'
     cfg = load_settings(task, ROOT)
     eye = cfg['hand_eye']
-    np.testing.assert_allclose(eye['translation'], [0.11109, 0.01750, 0.68789])
     actual = Rotation.from_quat(np.asarray(eye['quaternion_wxyz'])[[1, 2, 3, 0]]).as_matrix()
-    mount = Rotation.from_euler('y', 0.8859291283123216).as_matrix()
-    # Optical x right, y down, z forward in the camera_link frame.
-    np.testing.assert_allclose(mount.T @ actual, [[0, 0, 1], [-1, 0, 0], [0, -1, 0]], atol=1e-12)
+    mount = Rotation.from_euler('y', 0.8859291283123216)
+    color = Rotation.from_quat([0.0006597930332645771, -0.00026204861933365464,
+                                0.004543691873550415, 0.99998939037323])
+    offset = [-0.00020862884412053972, 0.01491854153573513, 0.000011042822734452784]
+    np.testing.assert_allclose(eye['translation'], np.array([0.11109, 0.01750, 0.68789]) + mount.apply(offset))
+    expected = (mount * color * Rotation.from_quat([-.5, .5, -.5, .5])).as_matrix()
+    np.testing.assert_allclose(actual, expected, atol=1e-12)
     path = tmp_path / 'head.yaml'
     path.write_text('reference_body: torso_link\ncamera_frame: head_color_optical_frame\ntranslation: [0.1, 0.2, 0.3]\nquaternion_wxyz: [1, 0, 0, 0]\n')
     monkeypatch.setenv('H1_HEAD_CAMERA_CALIBRATION', str(path))

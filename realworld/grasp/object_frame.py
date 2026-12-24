@@ -17,7 +17,7 @@ def load_taught_object_frame(cfg, kin):
     from h1_2_wbc.configuration import load_real_grasp_config, asset_path
     from h1_2_wbc.paths import PROJECT_DIR
 
-    profile = load_real_grasp_config(cfg['grasp_program'], cfg['object_asset'], cfg['tuning_file'])
+    profile = load_real_grasp_config(cfg['grasp_program'], cfg['object_asset'], cfg['tuning_file'], side=cfg.get('grasp_side', 'right'))
     source = profile.task.grasp_pose
     if source is None:
         return None, None

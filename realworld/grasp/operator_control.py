@@ -13,7 +13,7 @@ R1, L1, START, L2, F1, A, B, X, Y, UP, RIGHT, DOWN, LEFT = (
     0, 1, 2, 5, 6, 8, 9, 10, 11, 12, 13, 14, 15)
 
 WALK_STEP = 0.05  # m/s per distinct press
-MAX_WALK_SPEED = 0.3  # total planar speed, including diagonal commands
+MAX_WALK_SPEED = 0.5  # total planar speed, including diagonal commands
 DIRECTION_STEPS = {
     'DIRECTION_UP': (1, 0), 'DIRECTION_DOWN': (-1, 0),
     'DIRECTION_LEFT': (0, 1), 'DIRECTION_RIGHT': (0, -1),
@@ -180,6 +180,6 @@ class OperatorControl:
             return command
         axes = self.axes.copy()
         axes[np.abs(axes) <= 0.05] = 0
-        command[:2] = 0.3 * axes[:2] / max(1., np.linalg.norm(axes[:2]))
+        command[:2] = MAX_WALK_SPEED * axes[:2] / max(1., np.linalg.norm(axes[:2]))
         command[2] = self.max_yaw * axes[2]
         return command

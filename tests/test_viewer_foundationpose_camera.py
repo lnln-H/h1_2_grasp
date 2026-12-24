@@ -35,7 +35,14 @@ def test_render_uses_corresponding_camera_link(frame, link):
     msg = NS(objects=[obj], header=NS(frame_id=frame, stamp=NS(sec=1, nanosec=0)))
     view.receive(msg, history=[(1, [])])
     assert link in called and rendered and frame in statuses[-1]
-    expected = [1, 0, 0] if frame.startswith('head') else [0, 0, 1]
+    if frame.startswith('head'):
+        from scipy.spatial.transform import Rotation
+        color = Rotation.from_quat([0.0006597930332645771, -0.00026204861933365464,
+                                    0.004543691873550415, 0.99998939037323])
+        expected = np.array([-0.00020862884412053972, 0.01491854153573513,
+                             0.000011042822734452784]) + color.apply([1, 0, 0])
+    else:
+        expected = [0, 0, 1]
     np.testing.assert_allclose(rendered[0][1].position, expected, atol=1e-12)
     obj.id = 'silver_block'
     view.receive(msg, history=[(1, [])])

@@ -52,7 +52,7 @@ FoundationPose 直接订阅 `/pose_tracker/object_poses`，按消息中的物体
 
 抓取程序接受 observe 位姿时，三维场景额外显示 `observe_block`：这是任务实际采用的物体位姿，与实时跟踪的 `foundation_<物体ID>` 分开。调试页的“Observe 物体位姿”显示其骨盆系位置和四元数。IK 失败后仍保留，新任务或任务重置时清除。
 
-FoundationPose 实时显示按消息坐标系选择右腕或头部转换，并在状态中标出相机坐标系。头部使用模型 `camera_link` 名义安装位姿和标准光学轴，假设光学原点重合；若 PC3 使用自定义头部外参覆盖，实时显示不会读取该覆盖，应以控制端接受的 `observe_block` 为准。显示来自哪个相机由 PC5 tracker 的输入决定，切换须按日常流程重启对应进程。
+FoundationPose 实时显示按消息坐标系选择右腕或头部转换，并在状态中标出相机坐标系。头部使用模型 `camera_link` 名义安装位姿及序列号 `337122072003` 的彩色相机内部出厂 TF，假设模型 `camera_link` 与设备 `head_link` 重合；若 PC3 使用自定义头部外参覆盖，实时显示不会读取该覆盖，应以控制端接受的 `observe_block` 为准。显示来自哪个相机由 PC5 tracker 的输入决定，切换须按日常流程重启对应进程。
 数据来自 `/h1_2/grasp/observe_object_pose`（`geometry_msgs/PoseArray`，骨盆系，空数组表示清除），与点云、图像页勾选无关；晚启动查看器也能收到抓取程序保留的最近一次结果。更新后需重启查看器和抓取程序。
 
 ## 无机器人演示 / 首次安装

@@ -2,21 +2,25 @@
 
 PC3 的 `H1_CONTROL_MODE` 只有 `stand`、`teach`、`grasp`。`teach` 和 `grasp` 使用同一个 `H1_TASK_DIR`，也可传 launch 参数 `task_dir:=绝对路径`。当前支持 `task_type: grasp`，其他任务类型不能作为抓取执行；不同物体通过任务目录区分。
 
+银块默认 `grasp_side: left`，改为 `right` 可恢复右手抓取。未指定时默认右手。示教与抓取都按 `grasp_side` 选择手臂。左手有完整的本侧示教对时直接使用，否则仍镜像旧版右手示教对。银块视觉物体中心的 pelvis 坐标 Y 接收范围为 -0.65 至 0.65 m；该范围不证明手臂可达或路径安全。
+
 ## 目录与加载顺序
 
 ```text
 <任务>/
   task.yaml             # 任务类型、物体 ID、资产、标定、基础配置
   tuning.yaml           # 真机调参与控制配置
-  tuning_taught.yaml    # 示教完成后生成的覆盖
+  tuning_taught.yaml    # 旧版覆盖，保留原文件
+  tuning_taught_left.yaml   # 新左手覆盖
+  tuning_taught_right.yaml  # 新右手覆盖
   taught/               # 观察、捕获、姿态对和历史覆盖
 ```
 
-`task.yaml` 指定 `grasp_program`、`object_id`、`object_asset` 和 `tuning_file`；程序加载基础 profile，再叠加 `tuning.yaml`、同目录 `tuning_taught.yaml`。示教覆盖可能改变抓姿、偏移和手型，因此检查活动配置不能只看基础调参。修改后须重启进程。仿真不加载真机覆盖，共同任务和 IK 不复制。
+`task.yaml` 指定 `grasp_program`、`object_id`、`object_asset` 和 `tuning_file`；程序加载基础 profile，再叠加 `tuning.yaml`、同目录 `tuning_taught.yaml` 和所选侧的覆盖。新姿态对在原 `taught/` 下按 `pair_left_*.json`、`pair_right_*.json` 区分。示教覆盖可能改变抓姿、偏移和手型，因此检查活动配置不能只看基础调参。修改后须重启进程。仿真不加载真机覆盖，共同任务和 IK 不复制。
 
-任务目录人工框选路径由 PC5 协调器每轮注册并提示，保存的像素框按物体 ID 和相机复用；旧 `foundationpose_observe_mode` 在该路径不生效。详情见[视觉链路](../PERCEPTION.md)。
+任务目录人工框选路径首次画框后由 PC5 协调器在后续观察恢复首帧分割参考并重新注册；识别进程重启后须重新画框；旧 `foundationpose_observe_mode` 在该路径不生效。详情见[视觉链路](../PERCEPTION.md)。
 
-已有任务为 [纸盒](paperbox)、独立示教用的 [头部相机纸盒](paper_box_head) 和 [银块](silver_block)。头部相机纸盒沿用纸盒物体 ID、资产和基础调参，示教数据独立保存；运行时仍须选择头部相机。示教在同一轮观察中保存预抓取和抓取后，生成姿态对并原子更新覆盖；只保存一个不会激活不完整姿态对。抓取启动要求覆盖及其姿态文件存在、资产一致。首次示教可以没有覆盖，但保存时需要已有模板或六个显式闭手关节目标。详见[示教](../TEACHING.md)。旧数据不要删除。
+已有任务为 [纸盒](paperbox)、独立示教用的 [头部相机纸盒](paper_box_head) 和 [银块](silver_block)。头部纸盒沿用纸盒的物体 ID 和资产，示教数据独立保存。银块与头部纸盒使用相同的选姿、IK、增益和动作时序，均要求 `rotation_only` 搭配 `foot_cartesian`。银块保留自己的模型、示教姿态和手型。银块示教和抓取默认使用头部相机，PC5 识别也默认使用头部相机。控制端的 `H1_OBSERVATION_CAMERA` 优先于任务的 `observation_camera`，两者都未设置时使用右腕。示教在同一轮观察中保存预抓取和抓取后，生成姿态对并原子更新覆盖；只保存一个不会激活不完整姿态对。抓取启动要求覆盖及其姿态文件存在、资产一致。首次示教可以没有覆盖，但保存时需要已有模板或六个显式闭手关节目标。详见[示教](../TEACHING.md)。旧数据不要删除。
 
 ## 常用调参
 
@@ -47,3 +51,5 @@ PC3 的 `H1_CONTROL_MODE` 只有 `stand`、`teach`、`grasp`。`teach` 和 `gras
 `object_id` 须与 PC5 `realworld/deployment/config/pc5_tracker.yaml` 的 ID 一致；`object_asset` 是共同模型资产，两者可以不同。PC5 从本机项目根目录解析清单内的 mesh 路径，当前 tracker 启动时加载清单中的所有 mesh，文件都必须存在。增加物体需在 PC5 放置 mesh、登记 ID 并重启识别进程，同时配置 PC3 的共同资产与任务目录。框选和请求关联见[视觉链路](../PERCEPTION.md)。
 
 示教先人工确认识别结果并调用 `run.sh --pose-debug --save-object`，再调用 `--save-pregrasp` / `--save-grasp`；请求发送给已运行的示教进程，目录由该进程决定。启动、停控及完整命令见[日常启停](../../deployment/DAILY_STARTUP_TMUX.md)。
+
+银块任务的收尾返回关节目标设为观察位：结束请求仍先张手、返回观察位，再执行最终返回目标；左手任务将默认右臂目标映射到左臂，并按配置归位腰部。预抓取示教位置按示教时物块中心指向预抓取点的水平径向外移 10 cm，偏移随物体姿态旋转。关闭实测到位检查时，命令完成不代表实测到位。

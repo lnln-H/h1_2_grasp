@@ -1,0 +1,9 @@
+newmtl sensor
+Kd 1 1 1
+illum 1
+map_Kd silver_block_texture.png
+
+# Approximate metal for photo-estimated attachment geometry
+newmtl attachment_silver
+Kd 0.7 0.7 0.7
+illum 1

@@ -15,21 +15,14 @@ def generate_launch_description():
     path = lambda key: module.configured_path(config[key], project)
     tracker = LaunchConfiguration('tracker_workspace')
     interface = LaunchConfiguration('interface')
-    environment = {
-        'ROS_DOMAIN_ID': '0', 'ROS_LOCALHOST_ONLY': '0',
-        'RMW_IMPLEMENTATION': 'rmw_cyclonedds_cpp',
-        'H1_SCENE_ROOT': LaunchConfiguration('project_root'),
-        'CYCLONEDDS_URI': [
-            '<CycloneDDS><Domain><General><Interfaces><NetworkInterface name="',
-            interface, '"/></Interfaces></General></Domain></CycloneDDS>'],
-    }
+    environment = module.pc5_ros_environment(LaunchConfiguration('project_root'), interface)
     return LaunchDescription([
         DeclareLaunchArgument('project_root', default_value=str(project)),
         DeclareLaunchArgument('tracker_workspace', default_value=path('tracker_workspace')),
         DeclareLaunchArgument('tracker_environment', default_value=str(config['tracker_environment'])),
         DeclareLaunchArgument('foundationpose_engine', default_value=str(config['foundationpose_engine'])),
         DeclareLaunchArgument('pose_diagnostics', default_value='0', choices=['0', '1']),
-        DeclareLaunchArgument('camera', default_value='right', choices=['right', 'head']),
+        DeclareLaunchArgument('camera', default_value='head', choices=['right', 'head']),
         DeclareLaunchArgument('conda_setup', default_value=path('conda_setup')),
         DeclareLaunchArgument('interface', default_value=str(config['interface'])),
         DeclareLaunchArgument('tracker_cache', default_value=path('tracker_cache')),

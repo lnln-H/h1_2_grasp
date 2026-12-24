@@ -41,6 +41,11 @@ case "$command" in
         cd realworld/visualization
         exec python -m h1_2_viewer.cli --config h1_2_viewer/config/h1_2_live.yaml --serve --language zh "$@"
         ;;
+    navigation)
+        source realworld/env/activate_ros2.sh
+        source realworld/env/setup_unitree.sh
+        exec python -m realworld.localization.navigation_web "$@"
+        ;;
     sync)
         export H1_ROBOT_SSH="${PC5_SSH:?填写 PC5_SSH}"
         exec bash realworld/connect_robot.sh --sync-only
@@ -54,5 +59,5 @@ case "$command" in
         python -c 'import rclpy, numpy, scipy, onnxruntime; print("控制环境导入 OK")'
         echo '仅本地环境检查通过；没有启动 bridge 或发送运动指令。'
         ;;
-    *) echo '用法: bash laptop.sh check|bridge|tracker|manual|grasp [原入口参数]|viewer|sync' ;;
+    *) echo '用法: bash laptop.sh check|bridge|tracker|manual|grasp [原入口参数]|viewer|navigation|sync' ;;
 esac

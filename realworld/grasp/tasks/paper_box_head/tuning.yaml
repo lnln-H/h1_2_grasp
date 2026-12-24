@@ -28,8 +28,8 @@ task:
     right_thumb_2_joint: 0.0       # 屈曲最大伸直；Inspire归一化目标1。
   grasp_hand_closed_targets_rad: {} # 闭合沿用原抓姿目标。
   close_seconds: 1.0          # s，直接发送闭合终点后保留的等待时间。
-  above_object_seconds: 3.0 # s，ABOVE_OBJECT 的最短保持。
-  pregrasp_dwell_seconds: 4.0 # s，预抓取运动指令完成后保持，再继续到抓取位。
+  above_object_seconds: 2.0 # s，ABOVE_OBJECT 的最短保持。
+  pregrasp_dwell_seconds: 2.0 # s，预抓取位和抓取位各保持的时间。
   descent_close_timeout: 4.0 # s，即使未到上述距离，达到该时间也进入闭合。
 
   test_lift_height: 0.03     # m，W 系 +Z，从闭合结束时的实测 grasp_site 再抬高。
@@ -142,7 +142,7 @@ real_grasp_tuning:
     wrist: {kp: 100.0, kd: 2.0}
   cartesian_compensation:
     enabled: true
-    linear_stiffness: 20.0       # N/m
+    linear_stiffness: 40.0       # N/m
     angular_stiffness: 5.0       # N·m/rad
     linear_damping: 0.5          # N·s/m
     angular_damping: 0.5         # N·m·s/rad
@@ -188,7 +188,7 @@ controller:
     interpolation_max_step: 0.008  # rad/控制步，关节空间插值的每关节最大增量。
     cartesian_linear_speed: 0.15  # m/s，任务空间插值的目标平移速度。
     cartesian_angular_speed: 0.35  # rad/s，任务空间插值的目标旋转速度。
-    cartesian_position_tolerance: 0.0005  # m，逐个任务空间路点 IK 容差。
+    cartesian_position_tolerance: 0.0002  # m，逐个任务空间路点 IK 容差。
     cartesian_orientation_tolerance: 0.008726646259971648  # rad，0.5°，路点姿态容差。
     elbow_clearance_enabled: false  # UpperBodyIK 不使用旧版肘部几何约束。
     elbow_outward_enabled: false

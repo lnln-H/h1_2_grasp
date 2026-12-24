@@ -8,7 +8,9 @@ task_hz: 50
 camera_stamp_offset_sec: 0.0
 pose_topic: /pose_tracker/object_poses
 object_id: silver_block
+grasp_side: left
 object_asset: silver_block
+observation_camera: head  # 下方右腕话题和标定仅在显式切换到 right 时使用。
 auto_prompt_image_topic: /camera/right/color/image_raw
 auto_prompt_depth_topic: /camera/right/aligned_depth_to_color/image_raw
 auto_prompt_info_topic: /camera/right/color/camera_info

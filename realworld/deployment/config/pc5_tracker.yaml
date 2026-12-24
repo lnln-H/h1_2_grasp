@@ -4,6 +4,7 @@
     publish_tf: false
     tf_prefix: ""
     register: thread
+    constrain_masks: true
     nominal_rate_hz: 30.0
     objects: [block, silver_block]
     block:

@@ -53,7 +53,7 @@ def load_settings(path, sim_root, policy_path=None):
     if not isinstance(cfg.get('grasp_program'), str) or not cfg['grasp_program']:
         raise ValueError('grasp_program must select the shared grasp profile')
     cfg['tuning_file'] = str((path.parent / cfg.get('tuning_file', 'tuning.yaml')).resolve())
-    tuning = load_real_grasp_tuning(cfg['grasp_program'], cfg['object_asset'], cfg['tuning_file'])
+    tuning = load_real_grasp_tuning(cfg['grasp_program'], cfg['object_asset'], cfg['tuning_file'], side=cfg.get('grasp_side', 'right'))
     duplicates = set(cfg) & set(tuning)
     if duplicates:
         raise ValueError('Move duplicated tuning keys to realworld/grasp/tuning.yaml: '
@@ -62,21 +62,28 @@ def load_settings(path, sim_root, policy_path=None):
     cfg.setdefault('foundationpose_observe_mode', 'restart')
     if cfg['foundationpose_observe_mode'] not in ('restart', 'continuous'):
         raise ValueError('foundationpose_observe_mode must be restart or continuous')
-    camera = os.environ.get('H1_OBSERVATION_CAMERA', 'right')
+    cfg.setdefault('grasp_side', 'right')
+    if cfg['grasp_side'] not in ('left', 'right'):
+        raise ValueError('Invalid grasp_side')
+    camera = os.environ.get('H1_OBSERVATION_CAMERA', cfg.get('observation_camera', 'right'))
     if camera not in ('right', 'head'):
-        raise ValueError('H1_OBSERVATION_CAMERA must be right or head')
+        raise ValueError('H1_OBSERVATION_CAMERA or observation_camera must be right or head')
     if camera == 'head':
         calibration_file = os.environ.get('H1_HEAD_CAMERA_CALIBRATION')
         if calibration_file:
             eye = yaml.safe_load(Path(calibration_file).expanduser().read_text())
         else:
-            # Model camera_link mount followed by the standard ROS optical axes.
-            # The color optical origin is nominally coincident with camera_link.
+            # Assume the robot model camera_link is the RealSense head_link.
+            # Device 337122072003: factory head_link -> color_frame TF.
             mount = Rotation.from_euler('y', 0.8859291283123216)
+            color = Rotation.from_quat([0.0006597930332645771, -0.00026204861933365464,
+                                        0.004543691873550415, 0.99998939037323])
             optical = Rotation.from_quat([-0.5, 0.5, -0.5, 0.5])
+            color_offset = np.array([-0.00020862884412053972, 0.01491854153573513,
+                                     0.000011042822734452784])
             eye = {'reference_body': 'torso_link', 'camera_frame': 'head_color_optical_frame',
-                   'translation': [0.11109, 0.01750, 0.68789],
-                   'quaternion_wxyz': (mount * optical).as_quat()[[3, 0, 1, 2]].tolist()}
+                   'translation': (np.array([0.11109, 0.01750, 0.68789]) + mount.apply(color_offset)).tolist(),
+                   'quaternion_wxyz': (mount * color * optical).as_quat()[[3, 0, 1, 2]].tolist()}
         if (not isinstance(eye, dict) or eye.get('reference_body') != 'torso_link'
                 or eye.get('camera_frame') != 'head_color_optical_frame'
                 or eye.get('translation') is None or eye.get('quaternion_wxyz') is None):
@@ -254,7 +261,7 @@ class Kinematics:
     def __init__(self, cfg):
         self.cfg = cfg
         spec = robot_spec()
-        spec.body('right_palm_force_sensor').add_site(name='real_grasp_site', pos=[0, 0, 0])
+        spec.body(cfg.get('grasp_side', 'right') + '_palm_force_sensor').add_site(name='real_grasp_site', pos=[0, 0, 0])
         self.model = spec.compile()
         self.data = mujoco.MjData(self.model)
         self.jids = np.array([self.model.joint(n).id for n in JOINT_NAMES])

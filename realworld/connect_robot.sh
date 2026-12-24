@@ -42,7 +42,7 @@ if ! ssh "${ssh_options[@]}" "$robot_host" 'sudo -n true' 2>/dev/null; then
     printf '\n'
 fi
 # Capture local time only after the password prompt has finished.
-local_epoch="$(date -u +%s)"
+local_epoch="$(date -u +%s.%N)"
 if [[ "$password_required" == true ]]; then
     if ! printf '%s\n' "$robot_sudo_password" | ssh "${ssh_options[@]}" "$robot_host" \
         "sudo -S -p '' date -u -s '@$local_epoch' >/dev/null"; then
@@ -54,18 +54,26 @@ if [[ "$password_required" == true ]]; then
 else
     ssh "${ssh_options[@]}" "$robot_host" "sudo -n date -u -s '@$local_epoch' >/dev/null"
 fi
-remote_epoch="$(ssh "${ssh_options[@]}" "$robot_host" 'date -u +%s')"
-local_after="$(date -u +%s)"
-if [[ ! "$remote_epoch" =~ ^[0-9]+$ ]]; then
+local_before="$(date -u +%s.%N)"
+remote_epoch="$(ssh "${ssh_options[@]}" "$robot_host" 'date -u +%s.%N')"
+local_after="$(date -u +%s.%N)"
+if [[ ! "$remote_epoch" =~ ^[0-9]+\.[0-9]{9}$ ]]; then
     echo '无法读取机器人时间，同步未确认。' >&2
     exit 1
 fi
-delta=$((remote_epoch - local_after))
-if (( delta < -3 || delta > 3 )); then
-    echo "时间同步未通过：机器人与本机相差约 ${delta} 秒。" >&2
+if ! python3 - "$local_before" "$remote_epoch" "$local_after" <<'PY'
+import sys
+before, remote, after = map(float, sys.argv[1:])
+offset = remote - (before + after) / 2
+uncertainty = (after - before) / 2
+print(f'机器人与本机时差估计 {offset:+.3f} 秒，测量不确定度 ±{uncertainty:.3f} 秒。')
+if uncertainty < 0 or abs(offset) + uncertainty > 0.25:
+    print('时间同步未通过：偏差和测量不确定度之和超过 0.25 秒。', file=sys.stderr)
+    sys.exit(1)
+PY
+then
     exit 1
 fi
-printf '机器人已与本机时间同步，差值约 %s 秒。\n' "$delta"
 printf '%s\n' '注意：这是一次性对时；时间可能漂移，并不等同硬件或 NTP 持续同步。'
 if [[ "$mode" == --connect ]]; then
     exec ssh "$robot_host"

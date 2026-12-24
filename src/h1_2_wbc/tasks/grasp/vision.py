@@ -16,7 +16,7 @@ class VisionGraspMixin:
         self.motion.set_grasp_hand(0)
         for name, value in shape.joints.items():
             if name not in [self.motion.names[i] for i in self.motion.hand]:
-                raise ValueError(f"Observation hand shape joint is not a right-hand motor: {name}")
+                raise ValueError(f"Observation hand shape joint is not an active hand motor: {name}")
             i = self.motion.names.index(name)
             limits = self.motion.model.jnt_range[self.motion.jids[i]]
             if not np.isfinite(value) or not limits[0] <= value <= limits[1]:
@@ -27,14 +27,15 @@ class VisionGraspMixin:
         self.observation_hand_shape_events.append({
             "time_s": float(self.state.time), "shape": shape.name,
         })
-        print(f"observation hand shape: {shape.name}", flush=True)
+        if not getattr(self, 'compact_log', False):
+            print(f"observation hand shape: {shape.name}", flush=True)
 
     def _tick_localizing(self, elapsed):
         """Save the RGB-D pose, then prepare the arm before selecting a grasp."""
         cfg = self.cfg
         observation = self.state.object_observation
         if observation:
-            # Freeze measured right-hand orientation before optional preparation moves.
+            # Freeze measured active hand orientation before optional preparation moves.
             self.observation_reference_rotation = self.motion.data.site('grasp_site').xmat.reshape(3, 3).copy()
             self.position = observation["position"].copy()
             quaternion = np.asarray(observation.get("quaternion"), dtype=float)
@@ -49,12 +50,13 @@ class VisionGraspMixin:
             rotation = quat_matrix(quaternion)
             yaw = float(np.arctan2(rotation[1, 0], rotation[0, 0]))
             if raw_z_up < 0.0 and rotation[2, 2] >= 0.0:
-                print(
-                    "[grasp object frame] corrected upside-down cuboid symmetry; "
-                    f"local_z_dot_up={raw_z_up:.5f}->{rotation[2, 2]:.5f}; "
-                    f"raw_quaternion_wxyz={np.array2string(raw_quaternion, precision=5)}",
-                    flush=True,
-                )
+                if not getattr(self, 'compact_log', False):
+                    print(
+                        "[grasp object frame] corrected upside-down cuboid symmetry; "
+                        f"local_z_dot_up={raw_z_up:.5f}->{rotation[2, 2]:.5f}; "
+                        f"raw_quaternion_wxyz={np.array2string(raw_quaternion, precision=5)}",
+                        flush=True,
+                    )
             self.planning_object_position = self.position.copy()
             self.planning_object_quaternion = quaternion.copy()
             camera_position = observation.get('camera_position')
@@ -69,20 +71,21 @@ class VisionGraspMixin:
             reported_quaternion = np.asarray(observation.get('reported_quaternion', quaternion))
             reported_yaw = Rotation.from_quat(reported_quaternion[[1, 2, 3, 0]]).as_euler('xyz')[2]
             reported_frame = observation.get('reported_frame', observation.get('frame'))
-            print(
-                "calibrated RGB-D object pose: "
-                f"position={np.array2string(reported_position, precision=4)}, "
-                f"yaw={np.degrees(reported_yaw):.2f} deg, "
-                f"quaternion={np.array2string(reported_quaternion, precision=5)}"
-                + (f", frame={reported_frame}" if reported_frame else ''),
-                flush=True,
-            )
+            if not getattr(self, 'compact_log', False):
+                print(
+                    "calibrated RGB-D object pose: "
+                    f"position={np.array2string(reported_position, precision=4)}, "
+                    f"yaw={np.degrees(reported_yaw):.2f} deg, "
+                    f"quaternion={np.array2string(reported_quaternion, precision=5)}"
+                    + (f", frame={reported_frame}" if reported_frame else ''),
+                    flush=True,
+                )
             self.state = replace(
                 self.state,
                 object_position=self.position.copy(),
                 object_quaternion=quaternion.copy(),
             )
-            thumb_index = self.motion.names.index('right_thumb_2_joint')
+            thumb_index = self.motion.names.index(self.motion.side + "_thumb_2_joint")
             thumb_open = float(self.motion.model.jnt_range[self.motion.jids[thumb_index], 0])
             if float(self.motion.target[thumb_index]) > thumb_open:
                 self._open_observation_thumb()
@@ -108,11 +111,12 @@ class VisionGraspMixin:
     def _open_observation_thumb(self):
         """Open the thumb and continue without a separate timed wait."""
         motion = self.motion
-        index = motion.names.index('right_thumb_2_joint')
+        index = motion.names.index(self.motion.side + "_thumb_2_joint")
         goal = float(motion.model.jnt_range[motion.jids[index], 0])
         motion.hold_arm_current()
-        motion.set_hand_targets({'right_thumb_2_joint': goal})
-        print('saved-pose grasp: opening observation thumb; continuing without timed wait', flush=True)
+        motion.set_hand_targets({self.motion.side + "_thumb_2_joint": goal})
+        if not getattr(self, 'compact_log', False):
+            print('saved-pose grasp: opening observation thumb; continuing without timed wait', flush=True)
         self._continue_after_observation()
 
     def _move_to_vision_chest_pose(self):
@@ -121,7 +125,7 @@ class VisionGraspMixin:
         positions = self.cfg.vision_return_arm
         expected = {motion.names[i] for i in motion.arm}
         if set(positions) != expected:
-            raise ValueError('vision_return_arm must contain all seven right-arm joints')
+            raise ValueError('vision_return_arm must contain all seven active arm joints')
         for name, value in positions.items():
             i = motion.names.index(name)
             low, high = motion.model.jnt_range[motion.jids[i]]
@@ -129,7 +133,8 @@ class VisionGraspMixin:
                 raise ValueError(f'Chest preparation exceeds joint limits: {name}')
         self._move_clear_arm_joints(positions)
         self.transition('VISION_RETURN_CHEST')
-        print('saved-pose grasp: returning to chest preparation before grasp selection', flush=True)
+        if not getattr(self, 'compact_log', False):
+            print('saved-pose grasp: returning to chest preparation before grasp selection', flush=True)
 
     def _move_to_vision_ready_pose(self):
         """Retreat after localization before selecting the approach path."""
@@ -143,7 +148,7 @@ class VisionGraspMixin:
             or not np.isclose(np.linalg.det(rotation), 1.0)
         ):
             raise ValueError("Vision ready hand rotation must be a proper rotation matrix")
-        hand = self.motion.data.body("right_base_link").xmat.reshape(3, 3)
+        hand = self.motion.data.body(self.motion.side + "_base_link").xmat.reshape(3, 3)
         site = self.motion.data.site("grasp_site").xmat.reshape(3, 3)
         self.vision_ready_position = position
         self.vision_ready_rotation = rotation @ hand.T @ site
@@ -177,14 +182,15 @@ class VisionGraspMixin:
         else:
             self.motion.move_arm_joints(self.vision_initial_arm)
             self.transition("RETURN_INITIAL")
-        print(
-            "vision localization injected into saved-pose grasp: "
-            f"file={self.pose_path}, object symmetry={self.symmetry_axis.upper()} {self.symmetry_angle:g} deg, "
-            f"safe_lift={np.array2string(self.safe_lift, precision=4)}, "
-            f"above_object={np.array2string(self.above_object, precision=4)}, "
-            f"grasp={np.array2string(self.grasp, precision=4)}",
-            flush=True,
-        )
+        if not getattr(self, 'compact_log', False):
+            print(
+                "vision localization injected into saved-pose grasp: "
+                f"file={self.pose_path}, object symmetry={self.symmetry_axis.upper()} {self.symmetry_angle:g} deg, "
+                f"safe_lift={np.array2string(self.safe_lift, precision=4)}, "
+                f"above_object={np.array2string(self.above_object, precision=4)}, "
+                f"grasp={np.array2string(self.grasp, precision=4)}",
+                flush=True,
+            )
 
     def _vision_observation_ready(self):
         """Require the eye-in-hand waypoint to settle before capturing RGB-D."""
@@ -229,7 +235,7 @@ class VisionGraspMixin:
         if joint_pose is not None:
             names = [motion.names[i] for i in motion.arm]
             if set(joint_pose) != set(names):
-                raise ValueError("vision_observation_arm must specify exactly all seven right-arm joints")
+                raise ValueError("vision_observation_arm must specify exactly all seven active arm joints")
             probe = mujoco.MjData(motion.model)
             probe.qpos[:] = motion.data.qpos
             for i in motion.arm:

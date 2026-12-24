@@ -63,6 +63,8 @@ def build_scene(config, output_dir):
         if geom.get("class") == "robot_collision":
             geom.set("conaffinity", "3" if robot.self_collision else "2")
     sensors = ET.parse(asset_path(config.scene.sensors_xml)).getroot()
+    if config.task.get("grasp_side", "right") == "left":
+        sensors.find(".//body[@name='right_palm_force_sensor']").set("name", "left_palm_force_sensor")
     for src in sensors.iter("body"):
         dst = world.find(f".//body[@name='{src.get('name')}']")
         if dst is None:

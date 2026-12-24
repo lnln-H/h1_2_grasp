@@ -74,6 +74,7 @@ class GraspSelectionMixin:
         return motion_cost, limit_cost, violation_cost
 
     def _select_saved_pose(self, state, *, verbose=True):
+        verbose = verbose and not getattr(self, 'compact_log', False)
         self.selected_above_object = None
         mode = self.cfg.get('grasp_selection_mode', 'ik_preflight')
         if mode == 'rotation_only':
@@ -106,7 +107,7 @@ class GraspSelectionMixin:
         reference_position = self.motion.data.site('grasp_site').xpos.copy()
         candidates = []
         for path, pose, _, offset, _, thumb in self.saved_pose_candidates:
-            thumb = float(self.cfg.get('grasp_hand_open_targets_rad', {}).get('right_thumb_1_joint', thumb))
+            thumb = float(self.cfg.get('grasp_hand_open_targets_rad', {}).get(self.motion.side + '_thumb_1_joint', thumb))
             for axis, angle, position, rotation in self._candidate_grasps(state, pose, offset):
                 position = np.asarray(position, dtype=float)
                 rotation = np.asarray(rotation, dtype=float)
@@ -164,7 +165,7 @@ class GraspSelectionMixin:
             motion.names[i]: float(motion.model.jnt_range[motion.jids[i], 0])
             for i in motion.hand
         }
-        thumb_yaw_name = 'right_thumb_1_joint'
+        thumb_yaw_name = motion.side + '_thumb_1_joint'
         thumb_yaw_index = motion.names.index(thumb_yaw_name)
         self.approach_fingers[thumb_yaw_name] = float(np.clip(
             approach_thumb_yaw, *motion.model.jnt_range[motion.jids[thumb_yaw_index]]))

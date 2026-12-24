@@ -104,7 +104,12 @@ class FoundationPoseView:
         root_foot = kin.tip_matrix(values, 'right_ankle_roll_link', require_complete=True)
         if camera_frame == 'head_color_optical_frame':
             root_camera = kin.tip_matrix(values, 'camera_link', require_complete=True)
-            camera_optical = Pose('camera_link', [0., 0., 0.], [-.5, .5, -.5, .5]).matrix()
+            # Factory TF for the head RealSense 337122072003, composed with optical axes.
+            camera_color = Pose('camera_link', [-0.00020862884412053972, 0.01491854153573513,
+                                               0.000011042822734452784],
+                                [0.0006597930332645771, -0.00026204861933365464,
+                                 0.004543691873550415, 0.99998939037323]).matrix()
+            camera_optical = camera_color @ Pose('head_color_frame', [0., 0., 0.], [-.5, .5, -.5, .5]).matrix()
             root_camera = root_camera @ camera_optical
         else:
             root_wrist = kin.tip_matrix(values, 'right_wrist_yaw_link', require_complete=True)

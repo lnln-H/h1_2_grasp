@@ -30,7 +30,7 @@ def track_foot_cartesian(motion, position, rotation, site_name, orientation_site
     endpoint = getattr(motion, 'arm_posture_reference', None)
     reference = previous if endpoint is None else np.asarray(endpoint, dtype=float)
     solution = motion.ik.solve_cartesian(seed, waypoint, orientation, site_name, orientation_site,
-                                         posture_reference=reference, max_iterations=10,
+                                         posture_reference=reference, max_iterations=20,
                                          accept_unconverged=True, max_step_rad=MAX_IK_ITERATION_STEP_RAD,
                                          max_gain=3.0)
     limits = getattr(motion, 'robot_command_limits', {})

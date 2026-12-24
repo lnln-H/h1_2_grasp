@@ -112,10 +112,11 @@ class GraspPlanningMixin:
         self.selected_above_object = above.copy()
         self.saved_arm_plan = result[-1]
         retreat_vector = above - reference_position - [0., 0., self.cfg.safe_transit_clearance]
-        print('[pregrasp confirmed] selected grasp IK -> object +/-X away from box; '
-              f'retreat_vector={np.array2string(retreat_vector, precision=4)}, '
-              f'extra_face_approach={np.array2string(self.grasp - reference_position, precision=4)}, '
-              f'above_object={np.array2string(above, precision=4)}', flush=True)
+        if not getattr(self, 'compact_log', False):
+            print('[pregrasp confirmed] selected grasp IK -> object +/-X away from box; '
+                  f'retreat_vector={np.array2string(retreat_vector, precision=4)}, '
+                  f'extra_face_approach={np.array2string(self.grasp - reference_position, precision=4)}, '
+                  f'above_object={np.array2string(above, precision=4)}', flush=True)
 
     def _check_arm_path(self, qpos, targets, grasp_rotation, endpoints=None, *, final_endpoint=None, rotations=None):
         motion = self.motion
@@ -178,12 +179,13 @@ class GraspPlanningMixin:
             and minimum_outward >= motion.settings.ik.min_elbow_outward_offset - 1e-6
         )
         if not reachable and self.config.controller.standing.enabled:
-            print(
-                f"standing preflight: position={position_error:.4f} m, "
-                f"rotation={np.degrees(rotation_error):.1f} deg, "
-                f"elbow_clearance={minimum_clearance:.4f} m, outward={minimum_outward:.4f} m",
-                flush=True,
-            )
+            if not getattr(self, 'compact_log', False):
+                print(
+                    f"standing preflight: position={position_error:.4f} m, "
+                    f"rotation={np.degrees(rotation_error):.1f} deg, "
+                    f"elbow_clearance={minimum_clearance:.4f} m, outward={minimum_outward:.4f} m",
+                    flush=True,
+                )
         # Retain this anatomical value for diagnostics only. It is deliberately
         # not a selection constraint because the useful side depends on object
         # yaw and workspace location.
@@ -307,13 +309,14 @@ class GraspPlanningMixin:
             if len(lift_solutions) == 2:
                 best = (*result[:-1], (np.vstack((endpoints, lift_solutions)), metrics))
                 break
-        print(
-            f"cuRobo path pairs: above={len(above_solutions)}, close={len(close_solutions)}, "
-            f"kinematics_rejected={rejected_kinematics}, hand_clearance_rejected={rejected_hand}, "
-            f"descent_elbow_rejected={rejected_elbow}, descent_tracking_rejected={rejected_descent}, "
-            f"lift_rejected={lift_rejected}, passed={best[0]}",
-            flush=True,
-        )
+        if not getattr(self, 'compact_log', False):
+            print(
+                f"cuRobo path pairs: above={len(above_solutions)}, close={len(close_solutions)}, "
+                f"kinematics_rejected={rejected_kinematics}, hand_clearance_rejected={rejected_hand}, "
+                f"descent_elbow_rejected={rejected_elbow}, descent_tracking_rejected={rejected_descent}, "
+                f"lift_rejected={lift_rejected}, passed={best[0]}",
+                flush=True,
+            )
         return best
 
     def _hand_approach_clearance(self, qpos, arm_solutions, grasp_position):

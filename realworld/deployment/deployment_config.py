@@ -20,3 +20,15 @@ def load_config(role, project):
 def configured_path(value, project):
     path = Path(os.path.expandvars(str(value))).expanduser()
     return str(path if path.is_absolute() else Path(project) / path)
+
+
+def pc5_ros_environment(project_root, interface):
+    """Build the shared ROS environment for PC5 driver and vision processes."""
+    return {
+        'ROS_DOMAIN_ID': '0', 'ROS_LOCALHOST_ONLY': '0',
+        'RMW_IMPLEMENTATION': 'rmw_cyclonedds_cpp',
+        'H1_SCENE_ROOT': project_root,
+        'CYCLONEDDS_URI': [
+            '<CycloneDDS><Domain><General><Interfaces><NetworkInterface name="',
+            interface, '"/></Interfaces></General></Domain></CycloneDDS>'],
+    }

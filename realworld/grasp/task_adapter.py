@@ -39,7 +39,7 @@ class MeasuredSnapshot:
 class TaskCommand:
     stage: str
     body: np.ndarray
-    right_hand: np.ndarray
+    active_hand: np.ndarray
     failed: bool
     reason: str
     success: bool
@@ -81,12 +81,12 @@ def body_transform(data, name):
 
 
 def cartesian_waypoint_torque(motion, settings):
-    """Additional waist/right-arm torque in the anchored right-foot frame.
+    """Additional waist/active-arm torque in the anchored right-foot frame.
 
     The adapter model has a floating base, so mj_jacSite/mj_jacBody return the
     full floating-base Jacobian. Subtracting the right-foot motion expresses
     the error/twist in the planted-foot task frame and zeroes the base columns.
-    Only the actuated torso/right-arm columns are passed to J^T wrench; the
+    Only the actuated torso/active-arm columns are passed to J^T wrench; the
     base and leg joints are never commanded by this term.
     """
     waypoint = getattr(motion, 'current_cartesian_waypoint', None)
@@ -117,7 +117,7 @@ def cartesian_waypoint_torque(motion, settings):
     result = np.zeros(len(JOINT_NAMES))
     for index, value in zip(motion.ik_joints, added):
         name = motion.names[index]
-        if name != 'torso_joint' and not name.startswith('right_'):
+        if name != 'torso_joint' and not name.startswith(getattr(motion, 'side', 'right') + '_'):
             raise ValueError(f'Unexpected Cartesian compensation joint: {name}')
         result[JOINT_NAMES.index(name)] = value
     return result
@@ -140,18 +140,28 @@ def foot_sole_height(model, data, side='right'):
     return float(np.min(height))
 
 
+def active_joints(values, side, *, arm=False):
+    """Map legacy right-side defaults once. Native captures already use physical names."""
+    if side == 'right':
+        return dict(values)
+    return {name.replace('right_', 'left_', 1):
+            -value if arm and name.startswith('right_') and name.endswith(('_roll_joint', '_yaw_joint')) else value
+            for name, value in values.items()}
+
+
 class RealTaskAdapter:
     """Run exactly GraspTask; only observation/command conversion lives here."""
 
     def __init__(self, settings, first):
         self.settings = settings
+        self.side = settings.get('grasp_side', 'right')
         self.closed = False
         self.directory = tempfile.TemporaryDirectory(prefix='h1_real_task_')
         try:
             # Same profile as the visual experiment. The private FK model needs
             # a free root to express measured motion relative to the planted foot.
             # This is a coordinate adapter, not a floating-base physics simulation.
-            self.config = load_real_grasp_config(settings['grasp_program'], tuning_path=settings.get('tuning_file'), overrides=(
+            self.config = load_real_grasp_config(settings['grasp_program'], tuning_path=settings.get('tuning_file'), side=self.side, overrides=(
                 f"object_asset={settings['object_asset']}",
                 'simulation.robot.floating_base=true', 'controller.standing.enabled=false',
                 f"simulation.control_hz={float(settings['task_hz'])}",
@@ -172,7 +182,7 @@ class RealTaskAdapter:
             if self.config.task.finish_return_arm is None:
                 self.config.task.finish_return_arm = {
                     name: float(settings['default_q'][i]) for i, name in enumerate(JOINT_NAMES)
-                    if name.startswith('right_') and i >= 20}
+                    if name.startswith(self.side + '_') and i >= 13}
             if self.config.controller.ik.allow_waist:
                 # Finish must restore the waist as well as lower the arm.
                 self.config.task.finish_return_arm['torso_joint'] = float(
@@ -181,10 +191,6 @@ class RealTaskAdapter:
             # sent directly; it is not evidence of measured hand arrival.
             self.config.task.finish_open_seconds = max(
                 float(self.config.task.finish_open_seconds), 1.0 / float(settings['max_hand_speed']))
-            print('[real grasp] '
-                  f'geometry_checks={self.config.task.geometry_checks_enabled}; '
-                  f'object_replanning={self.config.task.object_replanning.enabled}; '
-                  f'allow_waist={self.config.controller.ik.allow_waist}', flush=True)
             for index, name in enumerate(JOINT_NAMES):
                 if name in self.config.controller.initial_arm:
                     self.config.controller.initial_arm[name] = float(first.joints[index])
@@ -192,9 +198,22 @@ class RealTaskAdapter:
                 raise ValueError('Real task requires the shared online-vision program')
             if self.config.task.curobo_elbow_path:
                 raise ValueError('Select the shared upper-body program for physical execution')
+            if self.side == 'left':
+                task = self.config.task
+                if task.get('grasp_selection_mode') != 'rotation_only' or self.config.controller.ik.method != 'foot_cartesian':
+                    raise ValueError('Left grasp requires rotation_only and foot_cartesian')
+                task.grasp_side = 'left'
+                # Keep joint feedback and all world/camera transforms physical.
+                for key in ('vision_observation_arm', 'prepare_arm', 'vision_return_arm', 'finish_return_arm'):
+                    if task.get(key):
+                        task[key] = active_joints(task[key], self.side, arm=True)
+                for key in ('grasp_hand_open_targets_rad', 'grasp_hand_closed_targets_rad'):
+                    task[key] = active_joints(task[key], self.side)
+                for shape in task.vision_observation_hand_shapes:
+                    shape.joints = active_joints(shape.joints, self.side)
             scene, metadata = build_scene(self.config, self.directory.name)
             self.model = mujoco.MjModel.from_xml_path(str(scene))
-            thumb_range = self.model.joint('right_thumb_2_joint').range
+            thumb_range = self.model.joint(self.side + '_thumb_2_joint').range
             self.config.task.vision_thumb_open_speed_rad_s = float(
                 (thumb_range[1] - thumb_range[0]) * settings['max_hand_speed'])
             self.data = mujoco.MjData(self.model)
@@ -237,11 +256,6 @@ class RealTaskAdapter:
             self.data.qpos[object_address:object_address + 3] += horizontal
             mujoco.mj_forward(self.model, self.data)
             self.foot_anchor = body_transform(self.data, 'right_ankle_roll_link')
-            print('[task frame] frame=task_ground; origin=right_ankle_projection_on_sole; '
-                  f'origin_shift_xyz={np.array2string(translation, precision=6)} m; '
-                  'right ankle XY=[0, 0]; right sole Z=0; '
-                  f'vertical_shift={-self.ground_height_before_alignment:+.6f} m; '
-                  f'left sole Z={foot_sole_height(self.model, self.data, "left"):.6f} m', flush=True)
             pelvis = body_transform(self.data, 'pelvis')
             eye = settings['hand_eye']
             self.config.perception.hand_eye.reference_body = eye['reference_body']
@@ -260,6 +274,7 @@ class RealTaskAdapter:
                 self.config.task.vision_camera_look_at = (
                     pelvis[:3, 3] + pelvis[:3, :3] @ settings['observation_look_at_pelvis']).tolist()
             self.task = GraspTask(self.model, metadata, self.config)
+            self.task.compact_log = True
             ik = self.task.motion.ik
             bridge_indices = [JOINT_NAMES.index(name) for name in ik.solver.joint_names]
             # Ranking only: account for the limits used by the existing bridge
@@ -268,8 +283,6 @@ class RealTaskAdapter:
             ik.ranking_high = np.minimum(ik.solver.high, settings['upper'][bridge_indices])
             self.task.motion.ik.execute_unconverged = bool(settings.get('execute_unconverged_ik', False))
             self.task.motion.ik.accept_unconverged_cartesian = self.task.motion.ik.execute_unconverged
-            if self.task.motion.ik.execute_unconverged:
-                print('[real grasp] IK nonconvergence: continue with bounded final iterate', flush=True)
             state = self._observation(first)
             self.task.motion.update(state)
             self.task.motion.hold_current()
@@ -403,8 +416,8 @@ class RealTaskAdapter:
         # Map by joint name, never by the model's arbitrary actuator order.
         targets = dict(zip((self.task.motion.names[i] for i in self.task.motion.robot), action['joint_position']))
         targets.update(zip((self.task.motion.names[i] for i in self.task.motion.all_hand), action['hand_position']))
-        right = hand_joint_names('right')
-        hand = angles_to_normalized(self.model, right, [targets[name] for name in right])
+        active = hand_joint_names(self.side)
+        hand = angles_to_normalized(self.model, active, [targets[name] for name in active])
         reset = self.task.reset_pose_tracker_requested
         self.task.reset_pose_tracker_requested = False
         if reset:
@@ -415,8 +428,12 @@ class RealTaskAdapter:
         if (compensation.get('enabled', False) and not self.task.finished
                 and not self.task.stage.startswith('FINISH_')):
             extra = cartesian_waypoint_torque(self.task.motion, compensation)
+        body = np.array([targets[name] for name in JOINT_NAMES])
+        if self.side == 'left':
+            previous = snapshot.commanded_joints if snapshot.commanded_joints is not None else snapshot.joints
+            body[20:] = previous[20:]
         return TaskCommand(
-            self.task.stage, np.array([targets[name] for name in JOINT_NAMES]), hand,
+            self.task.stage, body, hand,
             self.task.finished and not self.task.success and self.task.stage != 'FINISH_DONE', self.task.reason,
             self.task.success, self.task.verification_status, reset, request_image,
             ({**dict(getattr(self.task, 'vision_observation_diagnostics', {})),

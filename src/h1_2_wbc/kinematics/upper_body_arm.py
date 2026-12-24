@@ -5,7 +5,7 @@ import numpy as np
 from scipy.spatial.transform import Rotation
 
 from .ik import ArmIK
-from .upper_body_ik import UpperBodyIK
+from .upper_body_ik import UpperBodyIK, RIGHT_SHOULDER_ROLL_RANGE_RAD
 
 
 class UpperBodyArmIK(ArmIK):
@@ -18,18 +18,24 @@ class UpperBodyArmIK(ArmIK):
         self.qadr = model.jnt_qposadr[self.joint_ids]
         self.dofs = model.jnt_dofadr[self.joint_ids]
         self.data = mujoco.MjData(model)
-        self.hand_body = model.body("right_base_link").id
+        side = model.joint(int(self.joint_ids[-1])).name.split("_", 1)[0]
+        self.hand_body = model.body(f"{side}_base_link").id
         self.torso_geom = model.geom("torso_collision").id
-        self.elbow_geom = model.geom("right_elbow_link_collision_0").id
+        self.elbow_geom = model.geom(f"{side}_elbow_link_collision_0").id
         self.elbow_body = model.geom_bodyid[self.elbow_geom]
         self.torso_body = model.geom_bodyid[self.torso_geom]
-        self.shoulder_body = model.body("right_shoulder_pitch_link").id
+        self.shoulder_body = model.body(f"{side}_shoulder_pitch_link").id
         self.elbow_clearance_enabled = self.elbow_outward_enabled = False
         self.allow_waist = bool(settings.get("allow_waist", False))
-        self.solver = UpperBodyIK(model, sides=("right",), allow_waist=self.allow_waist)
+        self.solver = UpperBodyIK(model, sides=(side,), allow_waist=self.allow_waist)
+        if side == "left":
+            roll = self.solver.joint_names.index("left_shoulder_roll_joint")
+            low, high = RIGHT_SHOULDER_ROLL_RANGE_RAD
+            self.solver.low[roll] = max(self.solver.low[roll], -high)
+            self.solver.high[roll] = min(self.solver.high[roll], -low)
         if not np.array_equal(self.qadr, self.solver.qpos_ids):
-            raise ValueError("UpperBodyArmIK requires optional torso_joint followed by seven right-arm joints")
-        self.palm_body = model.body("right_palm_force_sensor").id
+            raise ValueError("UpperBodyArmIK requires optional torso_joint followed by seven active arm joints")
+        self.palm_body = model.body(f"{side}_palm_force_sensor").id
         self.solve_calls = 0
         self.solve_history = []
         # Explicit platform opt-in; numerical validity and joint bounds remain mandatory.

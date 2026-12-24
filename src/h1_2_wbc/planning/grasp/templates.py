@@ -122,9 +122,12 @@ class GraspTemplateMixin:
             selection_bias,
             approach_thumb_yaw,
         ) in self._pose_specs():
-            pose = load_grasp_pose(path)
+            source_side = self.cfg.get("teaching_side", "right")
+            pose = load_grasp_pose(path, side=source_side)
+            if self.cfg.get("grasp_side", "right") == "left" and source_side == "right":
+                pose = pose.for_left_hand()
             if pose.editor_pose and set(pose.open_fingers) != expected_joints:
-                raise ValueError(f"Editor pose must contain the six active right-hand joints: {path}")
+                raise ValueError(f"Editor pose must contain the six active hand joints: {path}")
             if not np.allclose(pose.object_size, actual_size, atol=1e-8, rtol=0):
                 raise ValueError(f"Saved grasp object size does not match the scene object: {path}")
             if max_rotation_error_deg is not None and (

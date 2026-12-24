@@ -12,7 +12,7 @@ def load(monkeypatch):
                'sensor_msgs': NS(), 'sensor_msgs.msg': NS(Image=object),
                'std_msgs': NS(), 'std_msgs.msg': NS(String=type('String', (), {})),
                'pose_tracker_msgs': NS(),
-               'pose_tracker_msgs.srv': NS(AddObject=NS(Request=Request), Prompt=NS(Request=Request))}
+               'pose_tracker_msgs.srv': NS(AddObject=NS(Request=Request), Prompt=NS(Request=Request), RemoveObject=NS(Request=Request))}
     for name, module in modules.items(): monkeypatch.setitem(sys.modules, name, module)
     path = Path(__file__).resolve().parents[1] / 'realworld/grasp/fp_box_coordinator.py'
     spec = importlib.util.spec_from_file_location('fp_box_coordinator_test', path)
@@ -39,7 +39,9 @@ def coordinator(mod, tmp_path):
     c.token = c.object_id = None; c.generation = 0; c.last_request = 0.
     c.image_size = None; c.image_received = 0.; c.registered = c.prompted = False
     c.prompt_stamp = None; c.box = None; c.cache_attempted = False; c.inflight = None; c.retry_at = 0.
-    c.add = Client(); c.prompt = Client(); c.publish = lambda: None
+    c.reset_done = False; c.identity = None; c.restore_pending = False
+    c.tracker_identity = lambda: [["pose"], ["mask"]]
+    c.reset_first = Client(); c.reset = Client(); c.add = Client(); c.prompt = Client(); c.publish = lambda: None
     c.get_clock = lambda: NS(now=lambda: NS(nanoseconds=2_000_000_000))
     c.get_logger = lambda: NS(warning=lambda message: None)
     return c
@@ -48,28 +50,32 @@ def coordinator(mod, tmp_path):
 def message(**data): return NS(data=json.dumps(data))
 
 
-def test_pc5_box_saved_reused_and_replaced(monkeypatch, tmp_path):
+def finish(client, c):
+    client.requests[-1][1].complete = True
+    c.tick()
+
+
+def test_first_box_is_restored_on_later_observation(monkeypatch, tmp_path):
     mod = load(monkeypatch); monkeypatch.setattr(mod.time, 'monotonic', lambda: 10.)
-    c = coordinator(mod, tmp_path)
-    request = dict(token='a', object_id='block', image_topic=c.image_topic)
+    c = coordinator(mod, tmp_path); topic = c.image_topic
+    request = dict(token='a', object_id='block', image_topic=topic)
     c.on_request(message(**request)); c.on_image(NS(width=640, height=480)); c.tick()
-    assert c.add.requests[0][0].id == 'block'
-    c.add.requests[-1][1].complete = True; c.tick(); c.tick()
+    assert c.reset.requests[-1][0].id == 'block' and not c.add.requests
+    finish(c.reset, c); c.tick(); finish(c.add, c); c.tick()
     assert not c.prompt.requests
-    c.on_box(message(token='a', image_topic=c.image_topic, image_size=[640, 480], box=[1, 2, 20, 30]))
-    c.tick(); c.prompt.requests[-1][1].complete = True; c.tick()
-    assert c.prompted and c.read_box() == [1, 2, 20, 30]
-    # New coordinator process can reuse the successful box on a fresh frame.
-    d = coordinator(mod, tmp_path); d.on_request(message(**{**request, 'token': 'b'}))
-    d.on_image(NS(width=640, height=480)); d.tick(); d.add.requests[-1][1].complete = True; d.tick(); d.tick()
-    assert d.prompt.requests[-1][0].box == [1., 2., 20., 30.]
-    d.prompt.requests[-1][1].complete = True; d.tick()
-    d.on_box(message(token='b', image_topic=d.image_topic, image_size=[640, 480], box=[4, 5, 40, 50]))
-    assert not d.prompted
-    d.tick(); d.prompt.requests[-1][1].complete = True; d.tick()
-    assert d.read_box() == [4, 5, 40, 50]
-    d.image_size = (1280, 720)
-    assert d.read_box() is None
+    c.on_box(message(token='a', image_topic=topic, image_size=[640, 480], box=[1, 2, 20, 30]))
+    c.tick(); finish(c.reset, c); c.tick(); finish(c.add, c); c.tick()
+    assert c.prompt.requests[-1][0].box == [1., 2., 20., 30.]
+    finish(c.prompt, c); assert c.prompted
+    c.on_request(message(**{**request, 'token': 'b'})); c.tick()
+    assert len(c.reset_first.requests) == 1
+    finish(c.reset_first, c); c.tick(); finish(c.add, c); c.tick()
+    assert len(c.prompt.requests) == 1 and c.prompted
+    d = coordinator(mod, tmp_path); d.on_request(message(**{**request, 'token': 'c'})); d.tick()
+    assert len(d.reset_first.requests) == 1
+    e = coordinator(mod, tmp_path); e.tracker_identity = lambda: [['new'], ['mask']]
+    e.on_request(message(**{**request, 'token': 'd'})); e.tick()
+    assert len(e.reset.requests) == 1 and not e.reset_first.requests
 
 
 def test_old_requests_and_callbacks_cannot_confirm_new_generation(monkeypatch, tmp_path):
@@ -77,12 +83,37 @@ def test_old_requests_and_callbacks_cannot_confirm_new_generation(monkeypatch, t
     c = coordinator(mod, tmp_path); topic = c.image_topic
     c.on_request(message(token='old', object_id='block', image_topic=topic)); c.tick()
     c.on_request(message(token='new', object_id='block', image_topic=topic))
-    c.add.requests[-1][1].complete = True; c.tick()
-    assert not c.registered and not c.prompted
-    c.tick(); assert len(c.add.requests) == 2
-    c.add.requests[-1][1].complete = True; c.tick(); c.on_image(NS(width=640, height=480))
+    finish(c.reset, c)
+    assert not c.reset_done and not c.registered and not c.prompted
+    c.tick(); assert len(c.reset.requests) == 2
+    finish(c.reset, c); c.tick(); finish(c.add, c); c.on_image(NS(width=640, height=480))
     c.on_box(message(token='old', image_topic=topic, image_size=[640, 480], box=[1, 2, 20, 30]))
     c.tick(); assert not c.prompt.requests
+
+
+def test_reset_failure_blocks_registration_and_prompt(monkeypatch, tmp_path):
+    mod = load(monkeypatch); monkeypatch.setattr(mod.time, 'monotonic', lambda: 10.)
+    c = coordinator(mod, tmp_path)
+    c.on_request(message(token='a', object_id='block', image_topic=c.image_topic))
+    c.on_image(NS(width=640, height=480)); c.tick()
+    future = c.reset.requests[-1][1]
+    future.complete = True
+    future.result = lambda: NS(success=False, message='reset failed')
+    c.tick(); c.tick()
+    assert not c.reset_done and not c.registered and not c.prompted
+    assert not c.add.requests and not c.prompt.requests
+
+
+def test_changed_tracker_identity_invalidates_current_result(monkeypatch, tmp_path):
+    mod = load(monkeypatch); monkeypatch.setattr(mod.time, 'monotonic', lambda: 10.)
+    c = coordinator(mod, tmp_path)
+    c.on_request(message(token='a', object_id='block', image_topic=c.image_topic))
+    c.identity = [['pose'], ['mask']]; c.reset_done = c.registered = c.prompted = True
+    c.prompt_stamp = 1.
+    c.tracker_identity = lambda: [['new'], ['mask']]
+    c.tick()
+    assert not c.prompted and not c.registered and c.prompt_stamp is None
+    assert len(c.reset.requests) == 1
 
 
 def test_control_request_waits_until_observation_ready_and_status_is_current(monkeypatch):

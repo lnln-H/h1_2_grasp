@@ -7,6 +7,9 @@ Only --execute calls control services or publishes actuator commands.
 from __future__ import annotations
 
 import argparse
+import json
+import math
+import os
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -64,13 +67,15 @@ def vision_wait_reason(command, prompt, pose_fault):
         if getattr(prompt, 'prompt_future', None) is not None:
             return '等待识别端处理本轮框选'
         if not getattr(prompt, 'prompted', False):
-            return '当前轮次尚无成功的框选提示：等待Laptop提交并由识别端确认'
+            return getattr(prompt, 'box_status', '等待笔记本框选')
     if pose_fault:
-        return 'PC3尚未接受物体位姿：' + str(pose_fault)
+        return '运控端尚未接受物体位姿：' + str(pose_fault)
     return task_pose.get('reason', '等待共同任务处理已接受的位姿')
 
 
 class Deployment:
+    teach_arm = slice(13, 27)
+
     def __init__(self, cfg, policy, stand_only):
         import rclpy
         from rclpy.qos import qos_profile_sensor_data
@@ -82,6 +87,25 @@ class Deployment:
         self.cfg, self.policy, self.stand_only = cfg, policy, stand_only
         self.operator = OperatorControl(cfg['max_yaw'])
         self.node = rclpy.create_node('h1_2_real_grasp')
+        self.navigation = None
+        if type(self) is Deployment and os.environ.get('H1_DIRECT_NAVIGATION') == '1':
+            sys.path.insert(0, str(HERE.parents[1]))
+            from realworld.localization.direct_navigation import DirectNavigation
+            from nav_msgs.msg import Odometry
+            from std_msgs.msg import String
+            self.navigation = DirectNavigation(cfg['navigation_parameters'], policy_yaw_limit=cfg['max_yaw'])
+            self.node.get_logger().info(
+                f'Navigation config: {cfg["navigation_config_path"]}; '
+                f'parameters={cfg["navigation_parameters"]}; effective_yaw_limit={self.navigation.yaw_limit}')
+            self.nav_pose = None
+            self.nav_pose_stamp = None
+            self.nav_pose_at = self.nav_heartbeat_at = -float('inf')
+            self.nav_session = None
+            self.nav_stopped_sessions = deque(maxlen=100)
+            self.sub_nav_pose = self.node.create_subscription(Odometry, '/h1/localization/odometry', self.on_nav_pose, 5)
+            self.sub_nav_control = self.node.create_subscription(String, '/h1/navigation/control', self.on_nav_control, 5)
+            self.nav_status_publisher = self.node.create_publisher(String, '/h1/navigation/status', 5)
+            self.node.create_timer(0.2, self.publish_nav_status)
         from observe_visualization import ObservePosePublisher
         self.observe_visualization = ObservePosePublisher(self.node)
         self.controller = H1_2WholeBodyController(self.node, control_frequency=50, interpolation_order=0)
@@ -106,12 +130,13 @@ class Deployment:
         self.history = deque(maxlen=1000)
         self.state = None
         self.hand = None
+        self.hand_received = float('-inf')
         self.hand_fault = None
         self.finish_requested = False
         self.vision = None
         self.vision_request_active = False
         self.vision_request_started_ros = None
-        self.vision_fault = 'No trusted FoundationPose estimate received'
+        self.vision_fault = '尚未收到可信的 FoundationPose 位姿'
         self.vision_message_diagnostics = None
         self.auto_prompt_target_present = False
         self.observe_warning_at = float('-inf')
@@ -199,7 +224,70 @@ class Deployment:
         try:
             self.operator.packet(msg.wireless_remote, time.monotonic())
         except (ValueError, TypeError) as error:
-            self.node.get_logger().error(f'Invalid remote packet: {error}')
+            self.node.get_logger().error(f'遥控器数据无效：{error}')
+
+    def on_nav_pose(self, msg):
+        p, q = msg.pose.pose.position, msg.pose.pose.orientation
+        stamp = msg.header.stamp.sec + msg.header.stamp.nanosec * 1e-9
+        age = self.node.get_clock().now().nanoseconds * 1e-9 - stamp
+        values = (p.x, p.y, q.x, q.y, q.z, q.w)
+        norm = sum(v * v for v in values[2:])
+        if msg.header.frame_id != 'map' or not all(math.isfinite(v) for v in values) or not 0.9 <= norm <= 1.1 or not -0.1 <= age <= self.navigation.pose_timeout:
+            self.nav_pose = self.nav_pose_stamp = None
+            return
+        yaw = math.atan2(2 * (q.w * q.z + q.x * q.y), 1 - 2 * (q.y * q.y + q.z * q.z))
+        self.nav_pose, self.nav_pose_at = (p.x, p.y, yaw), time.monotonic() - max(0., age)
+        self.nav_pose_stamp = stamp
+
+    def cancel_navigation(self):
+        if getattr(self, 'navigation', None) is not None and self.nav_session is not None:
+            if self.nav_session is not None:
+                self.nav_stopped_sessions.append(self.nav_session)
+            if self.navigation.goal is not None:
+                self.navigation.stop()
+            self.nav_session = None
+            self.operator.move_enabled = self.operator.joystick_ready = False
+            self.operator.clear_walk()
+
+    def publish_nav_status(self):
+        from std_msgs.msg import String
+        msg = String()
+        msg.data = json.dumps({'session': self.nav_session, 'phase': self.navigation.phase,
+                               'result': self.navigation.result})
+        self.nav_status_publisher.publish(msg)
+
+    def on_nav_control(self, msg):
+        try:
+            data = json.loads(msg.data)
+            action, session = data['action'], data['session']
+            if not isinstance(session, str) or not session or len(session) > 80:
+                return
+            now = time.monotonic()
+            if action == 'stop':
+                self.nav_stopped_sessions.append(session)
+                self.cancel_navigation()
+            elif action == 'heartbeat' and session == self.nav_session:
+                age = time.time() - float(data['time'])
+                if math.isfinite(age) and abs(age) <= 1.0:
+                    self.nav_heartbeat_at = now
+            elif action == 'start_heading' and self.nav_session is None:
+                age = time.time() - float(data['time'])
+                if session in self.nav_stopped_sessions or not math.isfinite(age) or abs(age) > 1.0:
+                    return
+                op = self.operator
+                if (self.navigation.goal is not None or self.stage != 'STAND' or op.events or
+                        op.phase != 'POLICY' or op.stop_pending or
+                        op.grasp_enabled or op.move_enabled or op.zero_held or now - op.received >= 0.5 or
+                        max(abs(op.axes)) > 0.05 or self.state is None or now - self.state['received'] > 0.25 or
+                        self.nav_pose is None or now - self.nav_pose_at > self.navigation.pose_timeout or
+                        self.node.count_publishers('/h1/navigation/control') != 1 or
+                        getattr(self, 'teach_active', False) or getattr(self, 'calibration_active', False)):
+                    return
+                self.navigation.start(float(data['x']), float(data['y']), float(data['yaw']))
+                op.clear_walk()
+                self.nav_session, self.nav_heartbeat_at = session, now
+        except (ValueError, TypeError, KeyError, AttributeError):
+            return
 
     def on_hand(self, msg):
         try:
@@ -217,6 +305,7 @@ class Deployment:
             self.hand_fault = str(error) if self.cfg.get('hand_feedback_checks_enabled', True) else None
             return
         self.hand = (q, lost)
+        self.hand_received = time.monotonic()
 
     def synchronized_q(self, stamp):
         if not self.history:
@@ -249,19 +338,19 @@ class Deployment:
         self.auto_prompt_target_present = False
         try:
             if not getattr(self, 'vision_request_active', True):
-                raise ValueError('No active task vision request')
+                raise ValueError('当前没有视觉识别请求')
             if msg.header.frame_id != self.cfg['hand_eye']['camera_frame']:
                 raise ValueError(f'Camera frame mismatch: {msg.header.frame_id!r}')
             # Convert the camera host's clock to the control computer's clock.
             # Use the corrected image instant for matching robot FK history.
             cutoff = getattr(self, 'vision_request_started_ros', None)
             if cutoff is not None and stamp < cutoff:
-                raise ValueError('FoundationPose frame belongs to a previous task request')
+                raise ValueError('FoundationPose 位姿属于之前的识别请求')
             auto = getattr(self, 'auto_prompt', None)
             if auto is not None and (not auto.prompted or auto.prompt_stamp is None or stamp < auto.prompt_stamp):
-                raise ValueError('Waiting for a current-generation prompt and its pose')
+                raise ValueError('等待当前请求的框选和物体位姿')
             if len(matches) != 1:
-                raise ValueError('Configured object_id is missing or duplicated')
+                raise ValueError('配置的物体 ID 缺失或重复')
             obj = matches[0]
             if obj.trust != obj.TRUST_OK or obj.state != 'tracking' or obj.held_frames != 0:
                 raise ValueError(f'FoundationPose object is untrusted or carried without a measurement '
@@ -277,7 +366,7 @@ class Deployment:
             centre = pelvis_object[:3, 3]
             workspace = self.cfg['object_workspace']
             if np.any(centre < workspace['lower']) or np.any(centre > workspace['upper']):
-                raise ValueError('Object outside pelvis-frame workspace')
+                raise ValueError('物体超出机器人工作空间')
             foot_pelvis = np.linalg.inv(self.kin.pelvis_foot(image_q, hands))
             # Pick the camera-facing branch in the planted-foot frame, before
             # the existing jump guard. Freeze the recognition camera position.
@@ -296,7 +385,7 @@ class Deployment:
                     camera_position - matrix[:3, 3])
                 pelvis_object[:3, :3] = foot_pelvis[:3, :3].T @ matrix[:3, :3]
                 if symmetry:
-                    self.node.get_logger().info(
+                    self.node.get_logger().debug(
                         f'[object-axis] corrected cuboid symmetry branch={symmetry}; '
                         'pregrasp approaches from the recognition camera side', throttle_duration_sec=2.0)
             goal = matrix.copy()
@@ -304,7 +393,7 @@ class Deployment:
                 distance = np.linalg.norm(goal[:3, 3] - self.last_visual_goal[:3, 3])
                 angle = Rotation.from_matrix(goal[:3, :3] @ self.last_visual_goal[:3, :3].T).magnitude()
                 if distance > 0.10 or angle > np.deg2rad(45):
-                    raise ValueError('Object pose jumped >10 cm / 45 deg; reacquisition is required')
+                    raise ValueError('物体位姿跳变超过 10 厘米或 45 度，需要重新识别')
             self.last_visual_goal = goal.copy()
             if axis_reference is not None:
                 self.object_axis_reference = goal[:3, :3].copy()
@@ -315,7 +404,7 @@ class Deployment:
             self.vision_arm_reference = np.asarray(image_q[20:27], dtype=float).copy()
             self.vision_fault = None
             self.auto_prompt_target_present = True
-            self.node.get_logger().info(
+            self.node.get_logger().debug(
                 f'[vision-time] accepted image_stamp={stamp:.6f}, age={age:.3f}s, '
                 f'task_generation={self.task_generation}', throttle_duration_sec=5.0)
         except (ValueError, KeyError) as error:
@@ -338,9 +427,9 @@ class Deployment:
 
     def body_health(self):
         if self.state is None:
-            raise RuntimeError('Body feedback missing or invalid')
+            raise RuntimeError('机器人身体反馈缺失或无效')
         if time.monotonic() - self.state['received'] > 0.25:
-            raise RuntimeError('Body feedback is stale (more than 0.25 s)')
+            raise RuntimeError('机器人身体反馈超时（超过 0.25 秒）')
 
     def lowcmd_ownership(self):
         if not self.cfg.get('interface_checks_enabled', True):
@@ -358,6 +447,10 @@ class Deployment:
                 '当前拒绝启动或继续 policy 控制。')
 
     def log(self, message, level='info'):
+        if level == 'error':
+            message = f'\033[31m{message}\033[0m'
+        elif message.startswith('[阶段]'):
+            message = f'\033[33m{message}\033[0m'
         node = getattr(self, 'node', None)
         logger = node.get_logger() if hasattr(node, 'get_logger') else None
         if logger is None:
@@ -372,39 +465,7 @@ class Deployment:
             raise ValueError(f'Unknown log level: {level}')
 
     def print_summary(self):
-        print('Execution checks: '
-              f"measured_arrival={self.cfg.get('motion_feedback_checks_enabled', True)}, "
-              f"interfaces/ownership={self.cfg.get('interface_checks_enabled', True)}, "
-              f"runtime_errors={self.cfg.get('runtime_error_policy', 'stop')}", flush=True)
-        print('\n========== H1_2 Grasp Deploy ==========')
-        print('robot_type:       H1_2')
-        print('num_dof:          27')
-        print('actor_action_dim: 12')
-        print('policy_dt:        0.02')
-        print(f'remote_topic:     {self.cfg["remote_topic"]}')
-        print(f'prompt_mode:      {"task manual" if self.cfg.get("manual_task_prompt") else "auto" if self.cfg.get("auto_prompt_enabled", False) else "manual"}')
-        print('walk command:     [0. 0. 0.]')
-        print(f'arm PD: shoulder/elbow={self.cfg["arm_pd"]["shoulder_elbow"]}, '
-              f'wrist={self.cfg["arm_pd"]["wrist"]}')
-        print('action joints:')
-        for i, name in enumerate(JOINT_NAMES[:12]):
-            print(f'  {i:02d}: {name}')
-        print('\nController bindings:')
-        print('  L2 + START  : start robot control/default posture; policy stays OFF')
-        print('  L1 + R1 + A : init deploy in STILL mode')
-        print('  A           : enable/disable joystick walking (center sticks first)')
-        print('  D-pad       : latch translation; +/-0.05 m/s per press, max 0.3 m/s total')
-        print('  F1          : zero all walk velocity; A off/on restores joystick mode')
-        print('  X           : toggle right arm grasp on/off (left stays nominal)')
-        print('  Hold L2 + Y : teach both arms (gravity + damping); release to hold')
-        print('  Y           : enter/exit hand-eye arm mode; entering holds position')
-        print('  Up / Down   : next / previous waypoint only in calibration mode')
-        print('  Left stick  : translation, linear mapping, max 0.3 m/s total')
-        print('  Right stick : yaw velocity')
-        print('  B           : reset to walking-off, reaching-off')
-        print('  L1 + Up + A : stop robot control')
-        print('  L2+Up+Left  : bridge/client stop combination')
-        print('================================================\n', flush=True)
+        self.log('[阶段] 启动检查')
 
     def debug_ready(self, now):
         try:
@@ -505,9 +566,11 @@ class Deployment:
         return result
 
     def transition(self, stage):
+        changed = stage != self.stage
         self.stage, self.stage_started = stage, time.monotonic()
-        if stage in ('TASK_STARTING', 'FAULT_HOLD'):
-            self.log(f'[grasp] stage={stage}')
+        if changed:
+            self.last_vision_reason = None
+            self.log(f"[阶段] { {'WAIT_START': '等待启动', 'STAND': '站立', 'TASK_STARTING': '开始抓取', 'FAULT_HOLD': '故障保持', 'DEFAULT_TRANSITION': '回到默认姿态', 'RETURN_DEFAULT': '返回默认姿态', 'WAIT_POLICY': '等待站立策略', 'TASK_FINISHING': '结束抓取', 'VISION_OBSERVE': '视觉定位', 'VISION_READY': '移动到视觉观察位', 'VISION_RETURN_CHEST': '返回胸前准备位', 'VISION_RETRY_OPEN': '重新识别前张手', 'VISION_RETRY_RETREAT': '重新识别前后退', 'ABOVE_OBJECT': '预抓取', 'DESCEND': '接近物体', 'CLOSE': '闭合手指', 'TEST_LIFT': '试抬', 'LIFT': '抬起', 'HOLD': '保持抓取', 'HOLD_UNVERIFIED': '保持抓取（未验证）', 'FINISH_OPEN': '松开物体', 'FINISH_OBSERVE': '返回观察位', 'FINISH_LOWER': '放下手臂', 'FINISH_DONE': '抓取流程结束', 'INITIAL': '移动到初始位', 'ELBOW_OPEN': '展开手臂', 'SAFE_LIFT': '抬高手臂', 'REGRASP_LOWER': '重新抓取前下降', 'REGRASP_OPEN': '重新抓取前张手', 'STAND_SETTLE': '稳定站立', 'HANDS_LIFT_CLEAR': '抬高手臂避障', 'HANDS_TO_CHEST': '手臂回胸前', 'OBSERVE': '观察', 'RETURN_INITIAL': '返回初始位', 'PREGRASP': '预抓取', 'APPROACH': '接近物体', 'LOWER': '下降', 'RELEASE': '松手', 'DONE': '完成'}.get(stage, stage)}")
 
     def arm_hold(self, reason):
         self.q_command[12:] = self.state['q'][12:]
@@ -515,7 +578,7 @@ class Deployment:
         if hasattr(self, 'operator'):
             self.operator.grasp_enabled = False
         self.transition('FAULT_HOLD')
-        self.log(f'Grasp suspended; standing continues, hand publication stops: {reason}', 'error')
+        self.log(f'抓取已暂停，保持站立并停止发送手部命令，原因：{reason}', 'error')
 
     def grasp_tick(self, now, dt):
         if self.stage == 'STAND':
@@ -531,10 +594,9 @@ class Deployment:
         self.hand_health()
         if (self.future is not None and not self.future.done()
                 and now - getattr(self, 'last_ik', now) >= 2.0
-                and now - getattr(self, 'worker_wait_log_at', -float('inf')) >= 2.0):
-            self.worker_wait_log_at = now
-            self.log(f'[grasp-wait] 保持上一次目标：任务线程尚未返回；'
-                     f'当前阶段={self.stage}，等待={now-self.last_ik:.1f}s；可能在计算IK或处理任务')
+                and getattr(self, 'worker_wait_logged_for', None) != self.last_ik):
+            self.worker_wait_logged_for = self.last_ik
+            self.log(f'{self.stage} 任务线程超过 2 秒未返回，保持上一次目标', 'warn')
         # No task stages are implemented here. GraspTask runs in one worker;
         # this servo thread only consumes targets and sends bounded commands.
         if self.future is not None and self.future.done():
@@ -551,7 +613,7 @@ class Deployment:
                 self.task_adapter = adapter
                 # A worker result already in flight may predate the finish key.
                 # Keep its adapter, but only apply commands from the finish request.
-                if not self.finish_requested or command.stage.startswith('FINISH_'):
+                if not self.finish_requested or command.stage.startswith('FINISH_') or command.failed:
                     self.observe_visualization.update(adapter)
                     if command.failed:
                         raise GraspTaskFailed(command.reason)
@@ -559,17 +621,12 @@ class Deployment:
                         self.operator.grasp_enabled = False
                         self.reset_shared_task()
                         self.transition('STAND')
-                        if self.cfg.get('motion_feedback_checks_enabled', True):
-                            self.log('[grasp] finish complete: released, observation waypoint, arm lowered')
-                        else:
-                            self.log('[grasp] finish command sequence complete; measured arm arrival was not checked')
                         return
                     entered_observe = command.stage == 'VISION_OBSERVE' and self.stage != 'VISION_OBSERVE'
                     if command.stage != self.stage:
                         self.transition(command.stage)
-                        self.log(f'[shared grasp] stage={command.stage}, verification={command.verification}')
                     self.shared_body_target = command.body.copy()
-                    self.task_hand_goal = command.right_hand.copy()
+                    self.task_hand_goal = command.active_hand.copy()
                     if command.cartesian_torque is None:
                         self.cartesian_torque = self.cartesian_torque_sample_time = None
                     else:
@@ -590,27 +647,12 @@ class Deployment:
                         if auto is not None:
                             auto.begin()
                     auto = getattr(self, 'auto_prompt', None)
-                    if command.stage == 'VISION_OBSERVE' and now-getattr(self, 'vision_wait_log_at', -float('inf')) >= 2.0:
-                        self.vision_wait_log_at = now
-                        prompt = ('disabled' if auto is None else
-                                  f'registered={auto.registered}, prompted={auto.prompted}, '
-                                  f'add_pending={auto.add_future is not None}, prompt_pending={auto.prompt_future is not None}, '
-                                  f'reset_pending={getattr(auto, "reset_future", None) is not None}, '
-                                  f'box_status={getattr(auto, "box_status", "自动提示模式")}')
+                    if command.stage == 'VISION_OBSERVE' and now >= getattr(self, 'vision_wait_log_at', 0):
+                        self.vision_wait_log_at = now + 1.0
                         reason = vision_wait_reason(command, auto, self.vision_fault)
-                        last_pose = getattr(self, 'vision_message_diagnostics', None)
-                        if last_pose is not None:
-                            last_pose = dict(last_pose)
-                            last_pose['received_ago_s'] = round(
-                                now - self.vision_message_received_at, 3)
-                            last_pose['current_image_age_s'] = round(
-                                self.node.get_clock().now().nanoseconds * 1e-9 - last_pose['image_stamp'], 3)
-                        self.log(f'[vision-wait] 当前未进入下一阶段：{reason}; '
-                                 f'request_image={command.request_image}; '
-                                 f'observation={command.vision_diagnostics}; auto={prompt}; '
-                                 f'pose_accept={self.vision_fault or "accepted"}; '
-                                 f'last_pose={last_pose}; '
-                                 '图像年龄和关节匹配差仅供诊断，当前人工框选路径未按配置阈值拒绝')
+                        if reason != getattr(self, 'last_vision_reason', None):
+                            self.last_vision_reason = reason
+                            self.log(f'[阶段] 视觉定位 · {reason}')
                     if auto is not None and command.request_image:
                         camera = self.kin.camera_object(self.state['q'], [0., 0., 0.],
                                                         [1., 0., 0., 0.], self.hand_positions())
@@ -640,11 +682,33 @@ class Deployment:
             self.q_command[start:27] = bounded_step(self.q_command[start:27], self.shared_body_target[start:27],
                                                     self.cfg['max_arm_speed'], dt)
         if self.task_hand_goal is not None:
-            self.hand_command[:6] = check_hand_target(self.task_hand_goal, 6)
-        if now - self.last_hand_publish >= .05:
-            self.hand_command = check_hand_target(self.hand_command, 12)
-            self.controller.send_hand_cmd(left=self.hand_command[6:].tolist(), right=self.hand_command[:6].tolist())
-            self.last_hand_publish = now
+            active = slice(6, 12) if self.cfg.get('grasp_side') == 'left' else slice(0, 6)
+            self.hand_command[active] = check_hand_target(self.task_hand_goal, 6)
+
+    def publish_hand_targets(self, now):
+        """Keep hands open outside the grasp and hold stages."""
+        if self.stage == 'FAULT_HOLD' or now - self.last_hand_publish < .05:
+            return
+        if self.hand_command is None:
+            if self.hand is None or now - self.hand_received > .25:
+                return
+            self.hand_command = self.hand[0].copy()
+        self.hand_health()
+        if self.cfg.get('interface_checks_enabled', True):
+            if (self.node.count_publishers('/inspire/cmd') != 1
+                    or self.node.count_subscribers('/inspire/cmd') == 0):
+                raise RuntimeError('Missing Inspire driver or competing hand command publisher')
+        # Inspire normalization: flexion open = 1, thumb rotation open = 0.
+        open_hand = [1., 1., 1., 1., 1., 0.]
+        inactive = slice(0, 6) if self.cfg.get('grasp_side') == 'left' else slice(6, 12)
+        self.hand_command[inactive] = open_hand
+        grip_stages = {'CLOSE', 'TEST_LIFT', 'REGRASP_LOWER', 'REGRASP_OPEN',
+                       'LIFT', 'HOLD', 'HOLD_UNVERIFIED', 'LOWER', 'DONE'}
+        if self.operator.phase != 'POLICY' or self.stage not in grip_stages:
+            self.hand_command[:] = open_hand * 2
+        self.hand_command = check_hand_target(self.hand_command, 12)
+        self.controller.send_hand_cmd(left=self.hand_command[6:].tolist(), right=self.hand_command[:6].tolist())
+        self.last_hand_publish = now
 
     def start_body(self):
         from bridge_interface.srv import SetDefaultPosition
@@ -661,7 +725,6 @@ class Deployment:
         self.start_attempted, self.stop_attempted = True, False
         self.operator.phase = 'DEFAULT_TRANSITION'
         self.default_started = time.monotonic()
-        self.log('Starting control...')
         self.service(self.controller.body.start_control_client, request)
         self.q_command = self.cfg['default_q'].copy()
         self.policy.reset()
@@ -721,7 +784,7 @@ class Deployment:
         self.vision_request_started_ros = self.node.get_clock().now().nanoseconds * 1e-9
         self.vision = self.vision_object = self.last_visual_goal = None
         self.vision_arm_reference = None
-        self.vision_fault = 'Task reset; waiting for a new vision request'
+        self.vision_fault = '任务已重置，等待新的视觉请求'
         self.last_ik = float('-inf')
         # Running IK cannot be interrupted safely. Its detached completion only
         # disposes the old adapter; it can never publish into the new task.
@@ -729,7 +792,6 @@ class Deployment:
     def cancel_grasp(self, reason='operator request'):
         if getattr(self, 'finish_requested', False):
             return
-        self.log(f'[grasp] finish requested: {reason}')
         self.reset_shared_task(preserve_task=True)
         self.finish_requested = True
         self.operator.grasp_enabled = True
@@ -744,6 +806,9 @@ class Deployment:
 
     def begin_grasp(self):
         from grasp_core import calibration
+        if getattr(self, 'navigation', None) is not None and (
+                self.nav_session is not None or self.operator.move_enabled or self.stage != 'STAND'):
+            raise RuntimeError('Stop navigation and manual walking, then wait for STAND before grasp')
         self.reset_shared_task()
         if self.stand_only:
             raise RuntimeError('Grasp is disabled by --stand-only')
@@ -755,7 +820,8 @@ class Deployment:
                 or self.node.count_publishers('/inspire/cmd') != 1):
             raise RuntimeError('Missing Inspire driver or competing hand command publisher')
         self.hand_command = self.hand_positions()
-        self.task_hand_goal = self.hand_command[:6].copy()
+        self.task_hand_goal = (self.hand_command[6:] if self.cfg.get('grasp_side') == 'left'
+                               else self.hand_command[:6]).copy()
         self.shared_body_target = self.q_command.copy()
         self.vision = self.vision_object = self.last_visual_goal = None
         self.operator.grasp_enabled = True
@@ -826,7 +892,6 @@ class Deployment:
                     else:
                         self.q_command = self.cfg['default_q'].copy()
                         self.transition('STAND')
-                    self.log('Initialized H1_2 deploy in STILL mode.')
                 else:
                     self.log('Start robot control before enabling deploy.', 'warn')
             elif event in ('READY_POSITION', 'ZERO_POSITION'):
@@ -860,7 +925,7 @@ class Deployment:
                             except RuntimeError as error:
                                 self.log(f'Hand-eye point not selected: {error}', 'warn')
                     elif self.operator.step_walk(event, now):
-                        self.log(f'[teleop] step velocity={self.operator.step_velocity} m/s')
+                        self.node.get_logger().debug(f'[teleop] step velocity={self.operator.step_velocity} m/s')
                 elif event == 'TOGGLE_MOVE' and getattr(self, 'calibration_active', False):
                     self.log('Walking disabled in hand-eye mode.', 'warn')
                 elif event == 'TOGGLE_GRASP' and getattr(self, 'calibration_active', False):
@@ -869,7 +934,7 @@ class Deployment:
                     self.operator.move_enabled = not self.operator.move_enabled
                     self.operator.joystick_ready = False
                     self.operator.clear_walk()
-                    self.log(f'[teleop] move_enabled={self.operator.move_enabled}')
+                    self.node.get_logger().debug(f'[teleop] move_enabled={self.operator.move_enabled}')
                 elif event == 'TOGGLE_GRASP':
                     if self.operator.grasp_enabled:
                         self.cancel_grasp(reason='TOGGLE_GRASP')
@@ -878,13 +943,13 @@ class Deployment:
                             self.begin_grasp()
                         except (RuntimeError, ValueError) as error:
                             self.log(f'Grasp not enabled: {error}', 'warn')
-                    self.log(f'[teleop] right_arm_reaching_active={self.operator.grasp_enabled}')
+                    self.node.get_logger().debug(f'[teleop] arm_reaching_active={self.operator.grasp_enabled}')
                 elif event == 'RESET' and getattr(self, 'calibration_active', False):
                     self.calibration_exit('B pressed')
                 elif event == 'RESET':
                     self.operator.move_enabled = self.operator.joystick_ready = False
                     self.cancel_grasp(reason='RESET')
-                    self.log('[teleop] reset command')
+                    self.node.get_logger().debug('[teleop] reset command')
 
     def update_teach_mode(self, now):
         """Return whether arms must stay compliant; never resume PD from stale state."""
@@ -892,7 +957,7 @@ class Deployment:
         fresh = self.state is not None and now - self.state.get('received', -float('inf')) <= 0.25
         if getattr(self, 'teach_active', False):
             if not held and fresh:
-                self.q_command[13:27] = self.state['q'][13:27].copy()
+                self.q_command[self.teach_arm] = self.state['q'][self.teach_arm].copy()
                 self.teach_active = False
                 self.teach_stale_warned = False
                 self.operator.teach_needs_release = True
@@ -903,7 +968,7 @@ class Deployment:
                 self.log('Teach feedback stale: keeping arm Kp zero; waiting for fresh state before PD hold.', 'error')
                 self.teach_stale_warned = True
             if fresh:
-                self.q_command[13:27] = self.state['q'][13:27].copy()
+                self.q_command[self.teach_arm] = self.state['q'][self.teach_arm].copy()
                 self.teach_stale_warned = False
             return True
         ready = (held and self.operator.teach_since is not None
@@ -915,7 +980,7 @@ class Deployment:
             self.operator.teach_needs_release = True
             self.log('Teach not enabled: require STAND, no grasp, and fresh body feedback.', 'warn')
             return False
-        if np.any(np.asarray(self.cfg['kd'])[13:27] <= 0):
+        if np.any(np.asarray(self.cfg['kd'])[self.teach_arm] <= 0):
             self.operator.teach_needs_release = True
             self.log('Teach not enabled: all arm damping gains must be positive.', 'error')
             return False
@@ -923,16 +988,31 @@ class Deployment:
         self.calibration_goal = None
         self.operator.move_enabled = self.operator.joystick_ready = False
         self.operator.events.clear()
-        self.q_command[13:27] = self.state['q'][13:27].copy()
-        self.log('Teach ON: both arms Kp=0, damping and gravity compensation; release L2+Y to hold.')
+        self.q_command[self.teach_arm] = self.state['q'][self.teach_arm].copy()
+        self.log('Teach ON: teaching arm Kp=0, damping and gravity compensation; release L2+Y to hold.')
         return True
 
     def control_tick(self, now, dt):
         """The single guarded policy + motor publication path."""
         if self.exit_requested:
             return
+        nav_running = getattr(self, 'navigation', None) is not None and self.nav_session is not None
+        if nav_running and (self.operator.events or self.operator.stop_pending or self.operator.zero_held or
+                            now - self.operator.received >= 0.5 or max(abs(self.operator.axes)) > 0.05):
+            blocked = any(event in ('TOGGLE_GRASP', 'RESET') for event, _ in self.operator.events)
+            if blocked:
+                self.operator.events = deque((event, stamp) for event, stamp in self.operator.events
+                                             if event not in ('TOGGLE_GRASP', 'RESET'))
+            self.cancel_navigation()
+            if blocked:
+                self.log('Navigation cancelled; confirm the robot has stopped before pressing X to grasp.', 'warn')
         self.operator_tick(now)
-        if self.operator.phase != 'POLICY' or self.operator.stop_pending or self.exit_requested:
+        if self.operator.stop_pending or self.exit_requested:
+            return
+        if self.operator.phase in ('DEFAULT_TRANSITION', 'WAIT_POLICY'):
+            self.publish_hand_targets(now)
+            return
+        if self.operator.phase != 'POLICY':
             return
         if self.cfg.get('interface_checks_enabled', True) and self.node.count_publishers('/robot_cmd') != 1:
             raise RuntimeError('Another body command publisher appeared')
@@ -947,6 +1027,17 @@ class Deployment:
                 np.max(np.abs(self.q_command[20:] - self.state['q'][20:])) > 0.20):
             self.calibration_exit('right-arm tracking error exceeds 0.20 rad')
         command = self.operator.command(now)
+        if getattr(self, 'navigation', None) is not None and self.nav_session is not None:
+            if (now - self.nav_heartbeat_at > 0.5 or self.operator.phase != 'POLICY' or
+                    self.node.count_publishers('/h1/navigation/control') != 1 or
+                    self.operator.move_enabled or self.operator.grasp_enabled or
+                    getattr(self, 'teach_active', False) or getattr(self, 'calibration_active', False)):
+                self.cancel_navigation()
+                command = np.zeros(3, dtype=np.float32)
+            else:
+                command = np.asarray(self.navigation.command(self.nav_pose, now - self.nav_pose_at, self.nav_pose_stamp), dtype=np.float32)
+                if self.navigation.goal is None:
+                    self.cancel_navigation()
         self.q_command[:12] = self.policy.step(
             self.state['q'], self.state['dq'], self.state['quat'], self.state['gyro'],
             self.state['accel'], command, reaching_active=self.operator.grasp_enabled)
@@ -965,6 +1056,7 @@ class Deployment:
             if self.cfg.get('runtime_error_policy') == 'hold_last':
                 raise
             self.arm_hold(error)
+        self.publish_hand_targets(now)
         clipped = clip_body_target(self.cfg, self.q_command)
         limited = np.flatnonzero(clipped != self.q_command)
         if limited.size:
@@ -979,10 +1071,10 @@ class Deployment:
         kp = self.cfg['kp']
         if teaching:
             kp = kp.copy()
-            kp[13:27] = 0.0
+            kp[self.teach_arm] = 0.0
             if now - self.state['received'] > 0.25:
                 # Do not apply a gravity estimate computed from stale feedback.
-                tau[13:27] = 0.0
+                tau[self.teach_arm] = 0.0
         if self.operator.stop_pending or self.exit_requested:
             return
         extra = self.cartesian_extra_torque(now, teaching, kp, tau)
@@ -1025,6 +1117,7 @@ class Deployment:
         stop_requested = getattr(self.operator, 'stop_pending', False)
         try:
             if stop_requested:
+                self.cancel_navigation()
                 self.operator_tick(now)
                 return
             callback_error = getattr(self, 'callback_cycle_fault', None)
@@ -1037,8 +1130,10 @@ class Deployment:
                     raise ValueError(self.body_fault)
             self.control_tick(now, dt)
         except DebugNotReady:
+            self.cancel_navigation()
             self.debug_ready(time.monotonic())
         except Exception as error:
+            self.cancel_navigation()
             if self.cfg.get('runtime_error_policy') != 'hold_last':
                 raise
             for name, value in previous.items():
@@ -1102,17 +1197,29 @@ def main(args=None, deployment_type=Deployment):
     from grasp_core import (Kinematics, JOINT_NAMES, vector, rotation_wxyz, check_body_target, clip_body_target, check_hand_target,
                             bounded_step, calibration, load_settings, make_policy)
     cfg = load_settings(args.config, args.sim_root, getattr(args, 'policy', ''))
+    if deployment_type is Deployment and os.environ.get('H1_DIRECT_NAVIGATION') == '1':
+        sys.path.insert(0, str(HERE.parents[1]))
+        from realworld.localization.direct_navigation import CONFIG_PATH, load_navigation_config
+        cfg['navigation_config_path'] = str(CONFIG_PATH)
+        cfg['navigation_parameters'] = load_navigation_config(CONFIG_PATH)
+        print(f'Navigation config: {CONFIG_PATH}; parameters={cfg["navigation_parameters"]}', flush=True)
+    if not args.execute or deployment_type is not Deployment:
+        print(f"Grasp side: {cfg['grasp_side']}", flush=True)
     if cfg['observation_camera'] == 'head' and not args.stand_only:
         from h1_2_wbc.configuration import load_real_grasp_config
-        head_profile = load_real_grasp_config(cfg['grasp_program'], cfg['object_asset'], cfg['tuning_file'])
+        head_profile = load_real_grasp_config(cfg['grasp_program'], cfg['object_asset'], cfg['tuning_file'], side=cfg.get('grasp_side', 'right'))
         if not head_profile.task.get('vision_observation_arm'):
             raise ValueError('Head camera requires task.vision_observation_arm; wrist-camera IK cannot position a head camera')
-    print(f"Observation camera: {cfg['observation_camera']}; frame: {cfg['hand_eye']['camera_frame']}", flush=True)
+    if not args.execute or deployment_type is not Deployment:
+        print(f"Observation camera: {cfg['observation_camera']}; frame: {cfg['hand_eye']['camera_frame']}", flush=True)
     cfg['manual_task_prompt'] = bool(getattr(args, 'task_dir', None))
     if cfg['manual_task_prompt'] and deployment_type is Deployment and not args.stand_only:
         from h1_2_wbc.configuration import load_real_grasp_config, asset_path
-        profile = load_real_grasp_config(cfg['grasp_program'], cfg['object_asset'], cfg['tuning_file'])
-        taught = Path(cfg['tuning_file']).with_name(Path(cfg['tuning_file']).stem + '_taught.yaml')
+        profile = load_real_grasp_config(cfg['grasp_program'], cfg['object_asset'], cfg['tuning_file'], side=cfg.get('grasp_side', 'right'))
+        from h1_2_wbc.configuration import teaching_path
+        taught = teaching_path(cfg['tuning_file'], cfg['grasp_side'])
+        if not profile.task.get('teaching_side'):
+            taught = Path(cfg['tuning_file']).with_name(Path(cfg['tuning_file']).stem + '_taught.yaml')
         pose = profile.task.grasp_pose
         pose_path = Path(pose).expanduser() if pose else None
         if pose_path is not None and not pose_path.is_absolute():
@@ -1120,7 +1227,8 @@ def main(args=None, deployment_type=Deployment):
             pose_path = project_pose if project_pose.is_file() else asset_path(pose_path)
         if not taught.is_file() or pose_path is None or not pose_path.is_file():
             raise ValueError(f'Task has no complete taught grasp pose: {taught}; teach the task first')
-    print(f"Policy: {cfg['policy']} (config: {cfg['policy_config']})", flush=True)
+    if not args.execute or deployment_type is not Deployment:
+        print(f"Policy: {cfg['policy']} (config: {cfg['policy_config']})", flush=True)
     if args.ik_method is not None:
         cfg['ik_method'] = args.ik_method
     cfg['calibration_waypoints'] = str(args.sim_root.resolve() / 'config/calibration/hand_eye_waypoints_sim.json')

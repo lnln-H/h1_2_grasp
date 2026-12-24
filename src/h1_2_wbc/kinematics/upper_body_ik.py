@@ -16,7 +16,7 @@ ARM_JOINTS = (
 ELBOW_MAX_RAD = 1.44
 # Right shoulder abduction is positive outward, opposite MuJoCo roll.
 RIGHT_SHOULDER_ROLL_RANGE_RAD = tuple(np.deg2rad([-90.0, 5.0]))
-WAIST_YAW_LIMIT_RAD = np.deg2rad(30.0)
+WAIST_YAW_LIMIT_RAD = np.deg2rad(60.0)
 MAX_STEP_RAD = 0.12
 NULLSPACE_GAIN = 0.04
 POSITION_TOL_M = 0.02

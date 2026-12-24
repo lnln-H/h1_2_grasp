@@ -104,7 +104,9 @@ class RotationOnlySelectionTests(unittest.TestCase):
             finally:
                 task.close()
 
-def test_pregrasp_tracking_logs_actual_minus_target_and_throttles(capsys):
+def test_pregrasp_tracking_logs_actual_minus_target_and_throttles(capsys, monkeypatch, tmp_path):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    log = tmp_path / ".ros/log/pregrasp.log"
     from h1_2_wbc.tasks.grasp.execution import GraspExecutionMixin
     site = SimpleNamespace(xpos=np.array([1.1, 2., 3.]),
                            xmat=Rotation.from_euler('z', 90, degrees=True).as_matrix().ravel())
@@ -116,7 +118,8 @@ def test_pregrasp_tracking_logs_actual_minus_target_and_throttles(capsys):
     task = SimpleNamespace(motion=motion, cfg=cfg, above_object=np.array([1., 2., 3.]),
                            pregrasp_rotation=np.eye(3), grasp_rotation=np.eye(3))
     GraspExecutionMixin._print_above_object_diagnostics(task, 0.)
-    output = capsys.readouterr().out
+    assert not capsys.readouterr().out
+    output = log.read_text()
     assert 'position_error_xyz_m=[0.1 0.  0. ]' in output
     assert 'position_error_m=0.100000' in output
     assert 'rotation_error_deg=90.000' in output
@@ -128,11 +131,19 @@ def test_pregrasp_tracking_logs_actual_minus_target_and_throttles(capsys):
         goal_position=task.above_object.copy(), goal_rotation=np.eye(3),
         segment=segment, phase=.5, converged=False)
     GraspExecutionMixin._print_above_object_diagnostics(task, 2.)
-    output = capsys.readouterr().out
-    assert '[pregrasp IK solution]' in output and 'error_m=0.200000' in output
-    assert 'phase=0.500, converged=False' in output and '\033[35m' in output
+    assert not capsys.readouterr().out
+    output = log.read_text()
+    assert '[pregrasp IK solution] position_error_m=0.200000 rotation_error_deg=0.000' in output
+
     GraspExecutionMixin._print_above_object_diagnostics(task, 3.)
     assert capsys.readouterr().out == ''
+    assert log.read_text() == output
+    GraspExecutionMixin._print_above_object_diagnostics(task, 3., status="ready")
+    summary = capsys.readouterr().out
+    assert len(summary.splitlines()) == 1
+    assert "IK 200.0 mm" in summary and "实测 100.0 mm" in summary
+    assert "未启用到位检查" in summary
+    assert "pregrasp joint tracking" in log.read_text()
 
 
 if __name__ == '__main__':

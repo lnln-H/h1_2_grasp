@@ -72,9 +72,19 @@ case "${1:-help}" in
         require_interface
         activate_ros
         source "$sensor_ws/install/local_setup.bash"
-        exec ros2 run livox_ros_driver2 livox_ros_driver2_node --ros-args \
+        lidar_args=(-p xfer_format:=0)
+        if [[ "${2:-}" == custom ]]; then
+            lidar_args=(-p xfer_format:=1 -r /livox/lidar:=/livox/lidar_custom)
+        fi
+        # The plugin has DT_RPATH=/usr/local/lib. Preload only in its child process.
+        sdk="$here/livox_sdk/liblivox_lidar_sdk_shared.so"
+        prefix_args=()
+        if [[ -f "$sdk" ]]; then
+            prefix_args=(--prefix "env LD_PRELOAD=$sdk")
+        fi
+        exec ros2 run "${prefix_args[@]}" livox_ros_driver2 livox_ros_driver2_node --ros-args \
             -p user_config_path:="$lidar_config" \
-            -p xfer_format:=0 -p multi_topic:=0 -p data_src:=0 -p publish_freq:=10.0 -p output_data_type:=0 -p frame_id:=livox_frame
+            "${lidar_args[@]}" -p multi_topic:=0 -p data_src:=0 -p publish_freq:=10.0 -p output_data_type:=0 -p frame_id:=livox_frame
         ;;
     *) echo '用法: bash pc5.sh check|enumerate|cameras [--right --head --left]|hands|lidar' ;;
 esac

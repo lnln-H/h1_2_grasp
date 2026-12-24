@@ -221,9 +221,10 @@ class GraspClearanceMixin:
         event.update(status='planned', waypoint_count=len(path), planning_seconds=perf_counter() - began,
                      joint_names=[motion.names[i] for i in indices], joint_path_rad=path.tolist())
         self.object_replan_events.append(event)
-        print(f'[object replan] stage={self.stage}, planned {len(path)} waypoints, '
-              f'margin={self.execution_object_clearance * 1000:.2f} mm, '
-              f'elapsed={event["planning_seconds"]:.3f}s', flush=True)
+        if not getattr(self, 'compact_log', False):
+            print(f'[object replan] stage={self.stage}, planned {len(path)} waypoints, '
+                  f'margin={self.execution_object_clearance * 1000:.2f} mm, '
+                  f'elapsed={event["planning_seconds"]:.3f}s', flush=True)
         return True
 
     def _move_clear_arm_joints(self, positions):

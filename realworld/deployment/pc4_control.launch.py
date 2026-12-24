@@ -9,8 +9,8 @@ from launch.substitutions import LaunchConfiguration
 
 def generate_launch_description():
     return LaunchDescription([
-        DeclareLaunchArgument('policy', default_value=''),
-        DeclareLaunchArgument('ik_method', default_value='solve_then_interpolate'),
+        DeclareLaunchArgument('policy', default_value='23551'),
+        DeclareLaunchArgument('ik_method', default_value='foot_cartesian'),
         DeclareLaunchArgument('prompt_mode', default_value='manual', choices=['config', 'auto', 'manual']),
         IncludeLaunchDescription(
             PythonLaunchDescriptionSource(str(Path(__file__).with_name('pc3.launch.py'))),
